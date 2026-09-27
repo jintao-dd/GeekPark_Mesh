@@ -65,6 +65,7 @@ def perms(user) -> dict:
         "write": write,
         "publish": can_publish,
         "edm": is_owner,
+        "push": is_owner,
         "sysadmin": is_owner,
         "raw_view": at_least(user, "admin"),
         "delete_draft": write,

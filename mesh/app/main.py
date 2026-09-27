@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 BASE = Path(__file__).resolve().parent
 load_dotenv(BASE.parent / ".env")
 from . import db, ingest, llm, auth, edm, edm_job, embed_job, merge, pipeline, preview_job, qa_structured, search, tokenize
-from . import ask_engine, ask_scope, conversation, presets, chunk_index, embeddings, retriever, ask_turn, ask_query, ask_concurrency, ask_rate, job_store, ask_analysis
+from . import ask_engine, ask_scope, conversation, presets, push_service, chunk_index, embeddings, retriever, ask_turn, ask_query, ask_concurrency, ask_rate, job_store, ask_analysis
 import time
 
 _ASK_CACHE: dict[str, tuple[float, dict]] = {}
@@ -1114,9 +1114,9 @@ def api_ask_presets_list(request: Request):
     if not user:
         con.close()
         raise HTTPException(401)
-    rows = presets.list_for_user(con, user["id"], user.get("team") or "")
+    rows, source = presets.resolve_effective_presets(con, user)
     con.close()
-    return {"presets": rows}
+    return {"presets": rows, "source": source}
 
 
 @app.post("/api/ask/presets")
@@ -3377,6 +3377,256 @@ def edm_admin_send(request: Request, slug: str, to: str = Form(""), test: int = 
     if not ok:
         return RedirectResponse("/admin/edm?err=" + quote(err[:200]), status_code=302)
     return RedirectResponse(f"/admin/edm?saved=1#{slug}", status_code=302)
+
+
+_SOURCE_LABEL = {"user": "个人", "team": "部门", "company": "公司默认", "none": "无"}
+
+
+@app.get("/admin/push", response_class=HTMLResponse)
+def push_admin(
+    request: Request,
+    saved: int = 0,
+    err: str = "",
+    team: str = "",
+    uq: str = "",
+    uid: int = 0,
+):
+    auth.require(request, "owner")
+    from urllib.parse import unquote
+
+    con = db.connect()
+    team_filter = (team or "").strip()
+    user_q = (uq or "").strip()
+    company_presets = presets.list_admin(con, scope="company")
+    team_presets = presets.list_admin(
+        con, scope="team", target_team=team_filter if team_filter else ""
+    )
+    if not team_filter:
+        team_presets = presets.list_admin(con, scope="team")
+
+    user_hits = []
+    if user_q:
+        like = f"%{user_q}%"
+        rows = con.execute(
+            """SELECT id, username, display, team, role, feishu_open_id FROM users
+               WHERE display LIKE ? OR username LIKE ? OR IFNULL(feishu_open_id,'') LIKE ?
+               ORDER BY id LIMIT 30""",
+            (like, like, like),
+        ).fetchall()
+        for r in rows:
+            u = dict(r)
+            eff, src = presets.resolve_effective_presets(con, u)
+            u["effective_n"] = len(eff)
+            u["effective_label"] = _SOURCE_LABEL.get(src, src)
+            user_hits.append(u)
+
+    focus_user = None
+    user_presets = []
+    focus_source_label = "无"
+    if uid:
+        row = con.execute(
+            "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE id=?",
+            (uid,),
+        ).fetchone()
+        if row:
+            focus_user = dict(row)
+            user_presets = presets.list_admin(con, scope="user", user_id=uid)
+            _, src = presets.resolve_effective_presets(con, focus_user)
+            focus_source_label = _SOURCE_LABEL.get(src, src)
+
+    logs = push_service.recent_logs(con, 40)
+    con.close()
+    return templates.TemplateResponse(
+        "push_admin.html",
+        ctx(
+            request,
+            nav="push",
+            company_presets=company_presets,
+            team_presets=team_presets,
+            teams=ingest.TEAMS,
+            team_filter=team_filter,
+            user_q=user_q,
+            user_hits=user_hits,
+            focus_user=focus_user,
+            user_presets=user_presets,
+            focus_source_label=focus_source_label,
+            logs=logs,
+            test_display=presets.PUSH_TEST_DISPLAY,
+            formal_enabled=push_service.formal_enabled(),
+            flash_ok="已保存" if saved else None,
+            flash_err=unquote(err) if err else None,
+        ),
+    )
+
+
+@app.post("/admin/push/presets")
+def push_admin_create_preset(
+    request: Request,
+    scope: str = Form(...),
+    title: str = Form(...),
+    question_template: str = Form(...),
+    target_team: str = Form(""),
+    user_id: int = Form(0),
+    enabled: int = Form(1),
+):
+    cookie = auth.require(request, "owner")
+    from urllib.parse import quote
+
+    scope = (scope or "").strip()
+    title = (title or "").strip()
+    question = (question_template or "").strip()
+    if scope not in ("user", "team", "company") or not title or not question:
+        return RedirectResponse("/admin/push?err=" + quote("参数不完整"), status_code=302)
+    if scope == "team" and not (target_team or "").strip():
+        return RedirectResponse("/admin/push?err=" + quote("部门预设需要选择部门"), status_code=302)
+    if scope == "user" and not user_id:
+        return RedirectResponse("/admin/push?err=" + quote("个人预设需要选中用户"), status_code=302)
+
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    presets.create_preset(
+        con,
+        title=title,
+        question_template=question,
+        scope=scope,
+        user_id=int(user_id) if scope == "user" else None,
+        target_team=(target_team or "").strip() if scope == "team" else "",
+        schedule="manual",
+        created_by=(op or {}).get("id"),
+        enabled=int(enabled),
+    )
+    con.commit()
+    con.close()
+    q = f"/admin/push?saved=1"
+    if scope == "user" and user_id:
+        q += f"&uid={int(user_id)}#user"
+    elif scope == "team" and target_team:
+        from urllib.parse import quote as qenc
+        q += f"&team={qenc(target_team)}#team"
+    elif scope == "company":
+        q += "#company"
+    return RedirectResponse(q, status_code=302)
+
+
+@app.post("/admin/push/presets/{preset_id}/toggle")
+def push_admin_toggle_preset(request: Request, preset_id: int, enabled: int = Form(0)):
+    auth.require(request, "owner")
+    con = db.connect()
+    row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+    if not row:
+        con.close()
+        raise HTTPException(404)
+    presets.update_preset(con, preset_id, enabled=1 if int(enabled) else 0)
+    con.commit()
+    pd = dict(row)
+    con.close()
+    anchor = {"user": "user", "team": "team", "company": "company"}.get(pd.get("scope") or "", "company")
+    extra = ""
+    if pd.get("scope") == "user" and pd.get("user_id"):
+        extra = f"&uid={pd['user_id']}"
+    elif pd.get("scope") == "team" and pd.get("target_team"):
+        from urllib.parse import quote as qenc
+        extra = f"&team={qenc(pd['target_team'])}"
+    return RedirectResponse(f"/admin/push?saved=1{extra}#{anchor}", status_code=302)
+
+
+@app.post("/admin/push/presets/{preset_id}/delete")
+def push_admin_delete_preset(request: Request, preset_id: int):
+    auth.require(request, "owner")
+    con = db.connect()
+    row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+    if not row:
+        con.close()
+        raise HTTPException(404)
+    pd = dict(row)
+    presets.delete_preset(con, preset_id)
+    con.commit()
+    con.close()
+    anchor = {"user": "user", "team": "team", "company": "company"}.get(pd.get("scope") or "", "company")
+    extra = ""
+    if pd.get("scope") == "user" and pd.get("user_id"):
+        extra = f"&uid={pd['user_id']}"
+    elif pd.get("scope") == "team" and pd.get("target_team"):
+        from urllib.parse import quote as qenc
+        extra = f"&team={qenc(pd['target_team'])}"
+    return RedirectResponse(f"/admin/push?saved=1{extra}#{anchor}", status_code=302)
+
+
+@app.post("/admin/push/send-test")
+def push_admin_send_test(
+    request: Request,
+    content_kind: str = Form("effective_presets"),
+    custom_text: str = Form(""),
+):
+    cookie = auth.require(request, "owner")
+    from urllib.parse import quote
+
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    # 安全：忽略任何查询/表单里的收件人字段
+    result = push_service.send_test_push(
+        con,
+        operator_user_id=(op or {}).get("id"),
+        content_kind=(content_kind or "effective_presets").strip(),
+        custom_text=custom_text or "",
+    )
+    try:
+        con.commit()
+    except Exception:
+        pass
+    con.close()
+    if not result.get("ok"):
+        return RedirectResponse(
+            "/admin/push?err=" + quote((result.get("error") or "推送失败")[:200]) + "#send",
+            status_code=302,
+        )
+    return RedirectResponse("/admin/push?saved=1#logs", status_code=302)
+
+
+@app.post("/api/admin/push/send")
+def api_admin_push_send(request: Request, payload: dict):
+    """JSON：仅支持 mode=test；正式推送需 MESH_PUSH_FORMAL_ENABLED（P1）。"""
+    cookie = auth.require(request, "owner")
+    mode = (payload.get("mode") or "test").strip().lower()
+    if mode != "test":
+        if not push_service.formal_enabled():
+            raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
+        raise HTTPException(501, "正式推送 P1 尚未实现")
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    # 故意丢弃 payload 里的 user_ids / open_ids / team / to
+    result = push_service.send_test_push(
+        con,
+        operator_user_id=(op or {}).get("id"),
+        content_kind=(payload.get("content_kind") or "effective_presets").strip(),
+        custom_text=str(payload.get("custom_text") or ""),
+    )
+    try:
+        con.commit()
+    except Exception:
+        pass
+    con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
+@app.get("/api/admin/push/resolve")
+def api_admin_push_resolve(request: Request, user_id: int):
+    auth.require(request, "owner")
+    con = db.connect()
+    row = con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not row:
+        con.close()
+        raise HTTPException(404)
+    user = dict(row)
+    rows, source = presets.resolve_effective_presets(con, user)
+    con.close()
+    return {
+        "user_id": user_id,
+        "source": source,
+        "source_label": _SOURCE_LABEL.get(source, source),
+        "presets": rows,
+    }
 
 
 @app.get("/admin/issue/{slug}/edm", response_class=HTMLResponse)

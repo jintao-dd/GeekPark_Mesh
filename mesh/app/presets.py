@@ -2,24 +2,76 @@
 from __future__ import annotations
 
 import datetime
-import json
-import re
 from typing import Any
 
 from . import ask_engine, db, llm
 from .ask_scope import AskScope
 
+# 飞书测试推送硬闸（不可配置改成他人）
+PUSH_TEST_OPEN_ID = "ou_fd65363b8ed1e5ddb93dd56e86a35b9b"
+PUSH_TEST_DISPLAY = "杜锦涛"
+
+
+def _enabled_rows(con, where: str, args: tuple) -> list[dict]:
+    rows = con.execute(
+        f"SELECT * FROM user_ask_presets WHERE enabled=1 AND ({where}) ORDER BY id",
+        args,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def resolve_effective_presets(con, user: dict) -> tuple[list[dict], str]:
+    """个人 > 部门 > 公司默认。返回 (presets, source)。
+
+    source ∈ user | team | company | none
+    """
+    uid = user.get("id")
+    team = (user.get("team") or user.get("t") or "").strip()
+    if uid is not None:
+        personal = _enabled_rows(con, "scope='user' AND user_id=?", (uid,))
+        if personal:
+            return personal, "user"
+    if team:
+        dept = _enabled_rows(con, "scope='team' AND target_team=?", (team,))
+        if dept:
+            return dept, "team"
+    company = _enabled_rows(con, "scope='company'", ())
+    if company:
+        return company, "company"
+    return [], "none"
+
 
 def list_for_user(con, user_id: int, team: str = "") -> list[dict]:
+    """Ask 侧：返回该用户当前生效的预设（非三层并集）。"""
+    rows, _ = resolve_effective_presets(con, {"id": user_id, "team": team or ""})
+    return rows
+
+
+def list_admin(
+    con,
+    *,
+    scope: str = "",
+    target_team: str = "",
+    user_id: int | None = None,
+    include_disabled: bool = True,
+) -> list[dict]:
+    clauses: list[str] = []
+    args: list[Any] = []
+    if scope:
+        clauses.append("scope=?")
+        args.append(scope)
+    if target_team:
+        clauses.append("target_team=?")
+        args.append(target_team)
+    if user_id is not None:
+        clauses.append("user_id=?")
+        args.append(user_id)
+    if not include_disabled:
+        clauses.append("enabled=1")
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     rows = con.execute(
-        """SELECT * FROM user_ask_presets
-           WHERE enabled=1 AND (
-             (scope='user' AND user_id=?) OR
-             (scope='team' AND target_team=?) OR
-             scope='company'
-           )
-           ORDER BY id""",
-        (user_id, team or ""),
+        f"SELECT * FROM user_ask_presets{where} ORDER BY scope, target_team, user_id, id",
+        tuple(args),
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -37,6 +89,7 @@ def create_preset(
     schedule_dow: int | None = None,
     team_scope: str = "",
     created_by: int | None = None,
+    enabled: int = 1,
 ) -> int:
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     return db.insert_id(
@@ -44,10 +97,10 @@ def create_preset(
         """INSERT INTO user_ask_presets(
            scope, user_id, target_team, title, question_template, schedule,
            schedule_time, schedule_dow, team_scope, enabled, created_by, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?)""",
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             scope, user_id, target_team or None, title, question_template, schedule,
-            schedule_time, schedule_dow, team_scope or None, created_by, now, now,
+            schedule_time, schedule_dow, team_scope or None, int(enabled), created_by, now, now,
         ),
     )
 
@@ -100,6 +153,40 @@ def run_preset(con, preset: dict, user: dict) -> dict:
     return ask_engine.prepare(con, q, scope)
 
 
+def answer_preset(con, preset: dict, user: dict) -> tuple[str, str]:
+    """返回 (question, answer)。"""
+    prepared = run_preset(con, preset, user)
+    q = render_question(preset, user)
+    if prepared.get("direct_answer") is not None:
+        return q, str(prepared["direct_answer"] or "")
+    ans = llm.answer_question(q, prepared["contexts"], mode=prepared.get("mode", "lexical"))
+    return q, str(ans or "")
+
+
+def lookup_test_recipient(con) -> dict | None:
+    """测试推送唯一收件人：杜锦涛。找不到则返回 None（禁止 fallback）。"""
+    oid = PUSH_TEST_OPEN_ID
+    row = con.execute(
+        "SELECT * FROM users WHERE feishu_open_id=? LIMIT 1",
+        (oid,),
+    ).fetchone()
+    if row:
+        return dict(row)
+    row = con.execute(
+        "SELECT * FROM users WHERE display=? OR username=? LIMIT 1",
+        (PUSH_TEST_DISPLAY, PUSH_TEST_DISPLAY),
+    ).fetchone()
+    if not row:
+        return None
+    u = dict(row)
+    # 名字命中但 open_id 不一致时仍拒绝，避免误推
+    stored = (u.get("feishu_open_id") or "").strip()
+    if stored and stored != oid:
+        return None
+    u["feishu_open_id"] = oid
+    return u
+
+
 def _due_now(preset: dict, now: datetime.datetime) -> bool:
     sched = (preset.get("schedule") or "manual").lower()
     if sched in ("manual", "on_publish", ""):
@@ -122,13 +209,13 @@ def _due_now(preset: dict, now: datetime.datetime) -> bool:
 
 
 def run_due_pushes(con) -> int:
-    """后台：到点执行 daily/weekly 预设（结果写入 push_log，飞书推送待 Bot 接入）。"""
+    """后台：到点执行 daily/weekly 预设（结果写入 push_log；飞书出站走 admin 推送页）。"""
     now = datetime.datetime.now()
     n = 0
-    presets = con.execute(
+    preset_rows = con.execute(
         "SELECT * FROM user_ask_presets WHERE enabled=1 AND schedule IN ('daily','weekly')"
     ).fetchall()
-    for p in presets:
+    for p in preset_rows:
         pd = dict(p)
         if not _due_now(pd, now):
             continue
@@ -146,28 +233,97 @@ def run_due_pushes(con) -> int:
             u = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
             users = [u] if u else []
         for u in users:
+            if not u:
+                continue
             user = dict(u)
+            # 定时任务也按生效层过滤：仅当该预设属于用户当前生效集合时才推
+            effective, _ = resolve_effective_presets(con, user)
+            if not any(int(x.get("id") or 0) == int(pd.get("id") or 0) for x in effective):
+                continue
             try:
-                prepared = run_preset(con, pd, user)
-                q = render_question(pd, user)
-                if prepared.get("direct_answer") is not None:
-                    ans = prepared["direct_answer"]
-                else:
-                    ans = llm.answer_question(q, prepared["contexts"], mode=prepared.get("mode", "lexical"))
-                con.execute(
-                    """INSERT INTO preset_push_log(preset_id, user_id, answer_snippet, ok)
-                       VALUES (?,?,?,1)""",
-                    (pd["id"], user["id"], (ans or "")[:500]),
+                q, ans = answer_preset(con, pd, user)
+                insert_push_log(
+                    con,
+                    preset_id=pd["id"],
+                    user_id=user["id"],
+                    answer_snippet=(ans or "")[:500],
+                    ok=1,
+                    mode="schedule",
+                    content_kind="effective_presets",
+                    audience_kind="schedule",
                 )
                 n += 1
             except Exception as e:
-                con.execute(
-                    """INSERT INTO preset_push_log(preset_id, user_id, answer_snippet, ok, error)
-                       VALUES (?,?,?,?,?)""",
-                    (pd["id"], user["id"], "", 0, str(e)[:200]),
+                insert_push_log(
+                    con,
+                    preset_id=pd["id"],
+                    user_id=user["id"],
+                    answer_snippet="",
+                    ok=0,
+                    error=str(e)[:200],
+                    mode="schedule",
+                    content_kind="effective_presets",
+                    audience_kind="schedule",
                 )
         con.execute(
             "UPDATE user_ask_presets SET last_pushed_at=? WHERE id=?",
             (now.strftime("%Y-%m-%d %H:%M:%S"), pd["id"]),
         )
     return n
+
+
+def insert_push_log(
+    con,
+    *,
+    preset_id: int | None,
+    user_id: int | None,
+    answer_snippet: str = "",
+    ok: int = 1,
+    error: str = "",
+    mode: str = "",
+    feishu_open_id: str = "",
+    receive_display: str = "",
+    message_id: str = "",
+    audience_kind: str = "",
+    content_kind: str = "",
+    preset_ids: str = "",
+    operator_user_id: int | None = None,
+) -> None:
+    cols = _push_log_cols(con)
+    fields = {
+        "preset_id": int(preset_id or 0),
+        "user_id": user_id,
+        "answer_snippet": (answer_snippet or "")[:2000],
+        "ok": int(ok),
+        "error": (error or "")[:500] or None,
+    }
+    optional = {
+        "mode": mode,
+        "feishu_open_id": feishu_open_id,
+        "receive_display": receive_display,
+        "message_id": message_id,
+        "audience_kind": audience_kind,
+        "content_kind": content_kind,
+        "preset_ids": preset_ids,
+        "operator_user_id": operator_user_id,
+    }
+    for k, v in optional.items():
+        if k in cols:
+            fields[k] = v
+    keys = list(fields.keys())
+    placeholders = ",".join("?" for _ in keys)
+    con.execute(
+        f"INSERT INTO preset_push_log({', '.join(keys)}) VALUES ({placeholders})",
+        tuple(fields[k] for k in keys),
+    )
+
+
+_PUSH_LOG_COLS_CACHE: set[str] | None = None
+
+
+def _push_log_cols(con) -> set[str]:
+    global _PUSH_LOG_COLS_CACHE
+    try:
+        return set(db._cols(con, "preset_push_log"))  # noqa: SLF001
+    except Exception:
+        return {"preset_id", "user_id", "answer_snippet", "ok", "error", "pushed_at"}

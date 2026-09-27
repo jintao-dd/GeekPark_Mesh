@@ -1,0 +1,180 @@
+"""预设生效优先级 + 测试推送硬闸。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest
+
+from app import db, presets, push_service
+
+
+@pytest.fixture()
+def push_db(tmp_path, monkeypatch):
+    path = str(tmp_path / "push.db")
+    monkeypatch.setenv("MESH_DB", path)
+    monkeypatch.delenv("MESH_DB_URL", raising=False)
+    import app.db_conn as db_conn
+
+    db_conn.DB_PATH = path
+    db_conn.MESH_DB_URL = ""
+    db.DB_PATH = path
+    db.init_db(seed=False)
+    con = db.connect()
+    db.migrate(con)
+    yield con
+    con.close()
+
+
+def _user(con, *, display, team, open_id="", role="viewer"):
+    return db.insert_id(
+        con,
+        """INSERT INTO users(username, display, role, team, pw_hash, feishu_open_id)
+           VALUES (?,?,?,?,?,?)""",
+        (display, display, role, team, "x", open_id or None),
+    )
+
+
+def test_resolve_personal_overrides_team_and_company(push_db):
+    con = push_db
+    uid = _user(con, display="甲", team="编辑部")
+    presets.create_preset(
+        con, title="公司", question_template="公司题", scope="company", created_by=1
+    )
+    presets.create_preset(
+        con, title="部门", question_template="部门题", scope="team",
+        target_team="编辑部", created_by=1,
+    )
+    presets.create_preset(
+        con, title="个人", question_template="个人题", scope="user",
+        user_id=uid, created_by=1,
+    )
+    con.commit()
+    rows, src = presets.resolve_effective_presets(con, {"id": uid, "team": "编辑部"})
+    assert src == "user"
+    assert len(rows) == 1
+    assert rows[0]["title"] == "个人"
+
+
+def test_resolve_team_when_no_personal(push_db):
+    con = push_db
+    uid = _user(con, display="乙", team="商业化团队")
+    presets.create_preset(
+        con, title="公司", question_template="公司题", scope="company", created_by=1
+    )
+    presets.create_preset(
+        con, title="部门", question_template="部门题", scope="team",
+        target_team="商业化团队", created_by=1,
+    )
+    con.commit()
+    rows, src = presets.resolve_effective_presets(con, {"id": uid, "team": "商业化团队"})
+    assert src == "team"
+    assert [r["title"] for r in rows] == ["部门"]
+
+
+def test_resolve_company_default(push_db):
+    con = push_db
+    uid = _user(con, display="丙", team="投资团队")
+    presets.create_preset(
+        con, title="公司", question_template="公司题", scope="company", created_by=1
+    )
+    con.commit()
+    rows, src = presets.resolve_effective_presets(con, {"id": uid, "team": "投资团队"})
+    assert src == "company"
+    assert rows[0]["title"] == "公司"
+
+
+def test_resolve_none(push_db):
+    con = push_db
+    uid = _user(con, display="丁", team="社群")
+    rows, src = presets.resolve_effective_presets(con, {"id": uid, "team": "社群"})
+    assert src == "none"
+    assert rows == []
+
+
+def test_disabled_personal_falls_through(push_db):
+    con = push_db
+    uid = _user(con, display="戊", team="编辑部")
+    pid = presets.create_preset(
+        con, title="个人", question_template="个人题", scope="user",
+        user_id=uid, created_by=1, enabled=0,
+    )
+    presets.create_preset(
+        con, title="部门", question_template="部门题", scope="team",
+        target_team="编辑部", created_by=1,
+    )
+    con.commit()
+    assert pid > 0
+    rows, src = presets.resolve_effective_presets(con, {"id": uid, "team": "编辑部"})
+    assert src == "team"
+    assert rows[0]["title"] == "部门"
+
+
+def test_test_push_hard_gates_recipient(push_db, monkeypatch):
+    con = push_db
+    uid = _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="编辑部",
+        open_id=presets.PUSH_TEST_OPEN_ID,
+        role="owner",
+    )
+    presets.create_preset(
+        con, title="测", question_template="你好 {user}", scope="user",
+        user_id=uid, created_by=uid,
+    )
+    con.commit()
+
+    captured = {}
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        captured["receive_id"] = receive_id
+        captured["receive_id_type"] = receive_id_type
+        captured["msg_type"] = msg_type
+        captured["content"] = content
+        return {"message_id": "om_test_1"}
+
+    # 即使外部想塞别人，send_test_push 也不接受收件人参数
+    out = push_service.send_test_push(
+        con,
+        operator_user_id=uid,
+        content_kind="custom",
+        custom_text="仅测试",
+        send_fn=fake_send,
+    )
+    assert out["ok"] is True
+    assert captured["receive_id"] == presets.PUSH_TEST_OPEN_ID
+    assert captured["receive_id_type"] == "open_id"
+    assert out["receive_id"] == presets.PUSH_TEST_OPEN_ID
+    logs = push_service.recent_logs(con, 5)
+    assert logs
+    assert logs[0]["mode"] == "test"
+    assert logs[0]["feishu_open_id"] == presets.PUSH_TEST_OPEN_ID
+    assert logs[0]["ok"] == 1
+
+
+def test_test_push_refuses_without_recipient(push_db):
+    con = push_db
+    # 库里没有杜锦涛
+    out = push_service.send_test_push(
+        con,
+        content_kind="custom",
+        custom_text="x",
+        send_fn=lambda **kw: {"message_id": "x"},
+    )
+    assert out["ok"] is False
+    assert "找不到测试收件人" in (out.get("error") or "")
+
+
+def test_lookup_rejects_name_with_wrong_openid(push_db):
+    con = push_db
+    _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="编辑部",
+        open_id="ou_someone_else",
+    )
+    con.commit()
+    assert presets.lookup_test_recipient(con) is None

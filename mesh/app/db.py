@@ -7,7 +7,7 @@ from . import db_conn
 
 _log = logging.getLogger("mesh.db")
 DB_PATH = db_conn.DB_PATH
-SCHEMA_VERSION = "1.9.0"
+SCHEMA_VERSION = "1.9.1"
 _DB_WRITE_LOCK = threading.RLock()
 
 IntegrityError = db_conn.IntegrityError
@@ -275,7 +275,15 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   answer_snippet TEXT,
   ok INTEGER DEFAULT 1,
   error TEXT,
-  pushed_at TEXT DEFAULT (datetime('now'))
+  pushed_at TEXT DEFAULT (datetime('now')),
+  mode TEXT,
+  feishu_open_id TEXT,
+  receive_display TEXT,
+  message_id TEXT,
+  audience_kind TEXT,
+  content_kind TEXT,
+  preset_ids TEXT,
+  operator_user_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS crm_sync_state(
   kind TEXT PRIMARY KEY,
@@ -432,11 +440,21 @@ def migrate(con):
         ("issues", "embedding_at", "TEXT"),
         ("issues", "embedding_error", "TEXT"),
     ]
+    _push_log_cols = [
+        ("preset_push_log", "mode", "TEXT"),
+        ("preset_push_log", "feishu_open_id", "TEXT"),
+        ("preset_push_log", "receive_display", "TEXT"),
+        ("preset_push_log", "message_id", "TEXT"),
+        ("preset_push_log", "audience_kind", "TEXT"),
+        ("preset_push_log", "content_kind", "TEXT"),
+        ("preset_push_log", "preset_ids", "TEXT"),
+        ("preset_push_log", "operator_user_id", "INTEGER"),
+    ]
     if is_postgres():
         pg_add = [
             ("items", "owner_provenance", "TEXT"),
             ("items", "llm_owner_team_hint", "TEXT"),
-        ] + _embedding_cols
+        ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
             try:
                 if col not in _cols(con, table):
@@ -472,7 +490,7 @@ def migrate(con):
         ("items", "llm_owner_team_hint", "TEXT"),
         ("users", "avatar_url", "TEXT"),
         ("issues", "published_items_snapshot", "TEXT"),
-    ] + _embedding_cols
+    ] + _embedding_cols + _push_log_cols
     for table, col, decl in add:
         try:
             if col not in _cols(con, table):
@@ -622,7 +640,9 @@ def migrate(con):
         """CREATE TABLE IF NOT EXISTS preset_push_log(
           id INTEGER PRIMARY KEY, preset_id INTEGER NOT NULL, user_id INTEGER,
           answer_snippet TEXT, ok INTEGER DEFAULT 1, error TEXT,
-          pushed_at TEXT DEFAULT (datetime('now')))""",
+          pushed_at TEXT DEFAULT (datetime('now')),
+          mode TEXT, feishu_open_id TEXT, receive_display TEXT, message_id TEXT,
+          audience_kind TEXT, content_kind TEXT, preset_ids TEXT, operator_user_id INTEGER)""",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,

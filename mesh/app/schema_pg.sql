@@ -355,7 +355,15 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   answer_snippet TEXT,
   ok INTEGER DEFAULT 1,
   error TEXT,
-  pushed_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+  pushed_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+  mode TEXT,
+  feishu_open_id TEXT,
+  receive_display TEXT,
+  message_id TEXT,
+  audience_kind TEXT,
+  content_kind TEXT,
+  preset_ids TEXT,
+  operator_user_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS mesh_jobs(

@@ -11,6 +11,9 @@
       {% if perms.edm %}
       <a href="/admin/edm"{% if nav == 'edm' %} class="on"{% endif %}>EDM</a>
       {% endif %}
+      {% if perms.push %}
+      <a href="/admin/push"{% if nav == 'push' %} class="on"{% endif %}>推送</a>
+      {% endif %}
       {% endif %}
       {% if perms.sysadmin %}
       <a href="/admin/users"{% if nav == 'users' %} class="on"{% endif %}>账号</a>

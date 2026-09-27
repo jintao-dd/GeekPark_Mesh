@@ -1,0 +1,281 @@
+{% extends "base.html" %}{% block title %}推送 · GeekPark Mesh{% endblock %}
+{% block head %}
+<style>
+.adm.push-page{max-width:1100px}
+.push-lead{margin:0 0 14px;max-width:780px;color:var(--ink3);font-size:14px;line-height:1.65}
+.push-warn{display:block;margin:0 0 16px;padding:10px 14px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13.5px;line-height:1.5}
+.push-ok{display:inline-block;margin:0 0 14px;padding:8px 12px;border-radius:10px;background:#F4FAEC;color:#3F6E14;font-size:13px}
+.push-err{display:inline-block;margin:0 0 14px;padding:8px 12px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13px}
+.push-sec{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:18px}
+.push-sec h2{margin:0 0 6px;font-size:16px}
+.push-sec .hint{margin:0 0 12px;font-size:13px;color:var(--ink3);line-height:1.55}
+.push-grid{display:grid;gap:10px}
+@media(min-width:720px){.push-grid.cols-2{grid-template-columns:1fr 1fr}}
+.push-grid label{font-size:12.5px;color:var(--ink3);display:flex;flex-direction:column;gap:4px}
+.push-grid input,.push-grid select,.push-grid textarea{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px}
+.push-grid textarea{min-height:64px;resize:vertical}
+.push-row{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.push-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin-top:10px}
+.push-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.push-table th,.push-table td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.push-table th{font-size:12px;color:var(--ink3);font-weight:700;background:#FAFCF7;white-space:nowrap}
+.push-table tr:last-child td{border-bottom:0}
+.push-table .muted{color:var(--ink3);font-size:12px}
+.push-table .q{white-space:pre-wrap;word-break:break-word;max-width:420px}
+.push-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.push-acts form{display:inline;margin:0}
+.push-acts .btn{padding:5px 11px;font-size:12.5px}
+.push-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;background:#F3F4F6;color:var(--ink2)}
+.push-tag.on{background:#ECFDF3;color:#166534}
+.push-tag.off{background:#FEF3F2;color:#B42318}
+</style>
+{% endblock %}
+{% block body %}
+<div class="adm push-page">
+{% with nav='push' %}{% include "adm_top.html" %}{% endwith %}
+<h1>推送</h1>
+<p class="push-lead">预设问题按「个人 &gt; 部门 &gt; 公司默认」生效。有个人预设时只用个人；否则部门；再否则公司默认。飞书主动推送仅 owner 可操作。</p>
+<p class="push-warn">测试推送固定发给 <b>{{ test_display }}</b>（open_id 写死），无法改收件人，也不会发给其他人。</p>
+{% if flash_ok %}<p class="push-ok">{{ flash_ok }}</p>{% endif %}
+{% if flash_err %}<p class="push-err">{{ flash_err }}</p>{% endif %}
+
+<section class="push-sec" id="company">
+  <h2>公司默认预设</h2>
+  <p class="hint">无人/无部门个人覆盖时使用。可用变量：<code>{user}</code> <code>{team}</code> <code>{today}</code></p>
+  <form method="post" action="/admin/push/presets" class="push-grid cols-2">
+    <input type="hidden" name="scope" value="company">
+    <label>标题<input name="title" required placeholder="例如：本周交叉关注"></label>
+    <label>启用
+      <select name="enabled"><option value="1" selected>启用</option><option value="0">停用</option></select>
+    </label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required placeholder="列出其它团队与硅谷BD同时接触的公司或人"></textarea></label>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn pri" type="submit">新增公司默认</button>
+    </div>
+  </form>
+  <div class="push-table-wrap">
+    <table class="push-table">
+      <tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr>
+      {% for p in company_presets %}
+      <tr>
+        <td class="muted">#{{ p.id }}</td>
+        <td><b>{{ p.title }}</b><div class="q muted">{{ p.question_template }}</div></td>
+        <td>{% if p.enabled %}<span class="push-tag on">启用</span>{% else %}<span class="push-tag off">停用</span>{% endif %}</td>
+        <td>
+          <div class="push-acts">
+            <form method="post" action="/admin/push/presets/{{ p.id }}/toggle">
+              <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}">
+              <button class="btn" type="submit">{{ '停用' if p.enabled else '启用' }}</button>
+            </form>
+            <form method="post" action="/admin/push/presets/{{ p.id }}/delete" class="js-confirm" data-title="删除预设" data-body="删除公司默认预设 #{{ p.id }}？" data-ok="删除">
+              <button class="btn" type="submit">删除</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted" style="padding:20px">尚无公司默认预设</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+
+<section class="push-sec" id="team">
+  <h2>部门预设</h2>
+  <p class="hint">当前筛选：<b>{{ team_filter or '全部部门' }}</b></p>
+  <form method="get" action="/admin/push" class="push-row" style="margin-top:0">
+    {% if user_q %}<input type="hidden" name="uq" value="{{ user_q }}">{% endif %}
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3)">部门
+      <select name="team" onchange="this.form.submit()">
+        <option value="">全部</option>
+        {% for t in teams %}
+        <option value="{{ t }}"{% if team_filter==t %} selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+  <form method="post" action="/admin/push/presets" class="push-grid cols-2" style="margin-top:14px">
+    <input type="hidden" name="scope" value="team">
+    <label>部门
+      <select name="target_team" required>
+        {% for t in teams %}
+        <option value="{{ t }}"{% if team_filter==t %} selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>标题<input name="title" required></label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn pri" type="submit">新增部门预设</button>
+    </div>
+  </form>
+  <div class="push-table-wrap">
+    <table class="push-table">
+      <tr><th>ID</th><th>部门</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr>
+      {% for p in team_presets %}
+      <tr>
+        <td class="muted">#{{ p.id }}</td>
+        <td>{{ p.target_team }}</td>
+        <td><b>{{ p.title }}</b><div class="q muted">{{ p.question_template }}</div></td>
+        <td>{% if p.enabled %}<span class="push-tag on">启用</span>{% else %}<span class="push-tag off">停用</span>{% endif %}</td>
+        <td>
+          <div class="push-acts">
+            <form method="post" action="/admin/push/presets/{{ p.id }}/toggle">
+              <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}">
+              <button class="btn" type="submit">{{ '停用' if p.enabled else '启用' }}</button>
+            </form>
+            <form method="post" action="/admin/push/presets/{{ p.id }}/delete" class="js-confirm" data-title="删除预设" data-body="删除部门预设 #{{ p.id }}？" data-ok="删除">
+              <button class="btn" type="submit">删除</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted" style="padding:20px">该筛选下无部门预设</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+
+<section class="push-sec" id="user">
+  <h2>个人预设</h2>
+  <p class="hint">搜人后可为某人配置独立题；有个人题时不再走部门/公司默认。</p>
+  <form method="get" action="/admin/push" class="push-row" style="margin-top:0">
+    {% if team_filter %}<input type="hidden" name="team" value="{{ team_filter }}">{% endif %}
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3);flex:1;min-width:200px">搜人
+      <input name="uq" value="{{ user_q }}" placeholder="显示名 / 用户名 / open_id">
+    </label>
+    <button class="btn" type="submit">搜索</button>
+  </form>
+  {% if user_hits %}
+  <div class="push-table-wrap">
+    <table class="push-table">
+      <tr><th>用户</th><th>部门</th><th>当前生效</th><th>选中</th></tr>
+      {% for u in user_hits %}
+      <tr>
+        <td><b>{{ u.display or u.username }}</b><div class="muted">{{ u.username }} · {{ u.feishu_open_id or '无 open_id' }}</div></td>
+        <td>{{ u.team or '—' }}</td>
+        <td><span class="push-tag">{{ u.effective_label }}</span> · {{ u.effective_n }} 条</td>
+        <td><a class="btn" href="/admin/push?uid={{ u.id }}{% if team_filter %}&team={{ team_filter|urlencode }}{% endif %}{% if user_q %}&uq={{ user_q|urlencode }}{% endif %}#user">配置</a></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+  {% if focus_user %}
+  <p class="hint" style="margin-top:14px">正在配置：<b>{{ focus_user.display or focus_user.username }}</b>（{{ focus_user.team or '无部门' }}）· 当前生效来源 <b>{{ focus_source_label }}</b></p>
+  <form method="post" action="/admin/push/presets" class="push-grid cols-2">
+    <input type="hidden" name="scope" value="user">
+    <input type="hidden" name="user_id" value="{{ focus_user.id }}">
+    <label>标题<input name="title" required></label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn pri" type="submit">新增个人预设</button>
+    </div>
+  </form>
+  <div class="push-table-wrap">
+    <table class="push-table">
+      <tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr>
+      {% for p in user_presets %}
+      <tr>
+        <td class="muted">#{{ p.id }}</td>
+        <td><b>{{ p.title }}</b><div class="q muted">{{ p.question_template }}</div></td>
+        <td>{% if p.enabled %}<span class="push-tag on">启用</span>{% else %}<span class="push-tag off">停用</span>{% endif %}</td>
+        <td>
+          <div class="push-acts">
+            <form method="post" action="/admin/push/presets/{{ p.id }}/toggle">
+              <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}">
+              <button class="btn" type="submit">{{ '停用' if p.enabled else '启用' }}</button>
+            </form>
+            <form method="post" action="/admin/push/presets/{{ p.id }}/delete" class="js-confirm" data-title="删除预设" data-body="删除个人预设 #{{ p.id }}？" data-ok="删除">
+              <button class="btn" type="submit">删除</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted" style="padding:20px">该用户尚无个人预设</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="push-sec" id="send">
+  <h2>飞书推送</h2>
+  <p class="hint">P0 仅开放「测试推送」。正式全员/部门推送需后续打开 <code>MESH_PUSH_FORMAL_ENABLED</code>。</p>
+  <form method="post" action="/admin/push/send-test" class="push-grid" id="form-test-push">
+    <label>内容类型
+      <select name="content_kind" id="content_kind">
+        <option value="effective_presets" selected>杜锦涛当前生效预设的问答结果</option>
+        <option value="custom">自定义通知文案</option>
+      </select>
+    </label>
+    <label id="custom_wrap" style="display:none">自定义文案
+      <textarea name="custom_text" placeholder="仅测试发给杜锦涛"></textarea>
+    </label>
+    <div class="push-row">
+      <button class="btn pri js-confirm-btn" type="submit"
+        data-title="测试推送"
+        data-body="将仅向杜锦涛发送飞书消息，不会发给其他人。确认？"
+        data-ok="推送">测试推送（仅杜锦涛）</button>
+      <span class="muted">正式推送：{% if formal_enabled %}已开闸（P1）{% else %}未开闸{% endif %}</span>
+    </div>
+  </form>
+</section>
+
+<section class="push-sec" id="logs">
+  <h2>最近推送记录</h2>
+  <div class="push-table-wrap">
+    <table class="push-table">
+      <tr><th>时间</th><th>模式</th><th>收件人</th><th>结果</th><th>摘要</th></tr>
+      {% for L in logs %}
+      <tr>
+        <td class="muted">{{ L.pushed_at }}</td>
+        <td>{{ L.mode or '—' }}</td>
+        <td>{{ L.receive_display or L.user_id or '—' }}<div class="muted">{{ L.feishu_open_id or '' }}</div></td>
+        <td>{% if L.ok %}<span class="push-tag on">成功</span>{% else %}<span class="push-tag off">失败</span>{% endif %}
+          {% if L.error %}<div class="muted">{{ L.error }}</div>{% endif %}
+        </td>
+        <td class="q muted">{{ (L.answer_snippet or '')[:160] }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted" style="padding:20px">暂无记录</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+</div>
+<script>
+(function(){
+  var sel = document.getElementById('content_kind');
+  var wrap = document.getElementById('custom_wrap');
+  function sync(){ if(!sel||!wrap) return; wrap.style.display = sel.value==='custom' ? '' : 'none'; }
+  if(sel){ sel.addEventListener('change', sync); sync(); }
+  document.querySelectorAll('form.js-confirm').forEach(function(form){
+    form.addEventListener('submit', async function(e){
+      e.preventDefault();
+      var ok = await MeshDialog.confirm({
+        title: form.dataset.title || '请确认',
+        body: form.dataset.body || '',
+        okText: form.dataset.ok || '确定',
+      });
+      if(ok) form.submit();
+    });
+  });
+  var testForm = document.getElementById('form-test-push');
+  var testBtn = testForm && testForm.querySelector('.js-confirm-btn');
+  if(testForm && testBtn){
+    testForm.addEventListener('submit', async function(e){
+      e.preventDefault();
+      var ok = await MeshDialog.confirm({
+        title: testBtn.dataset.title || '请确认',
+        body: testBtn.dataset.body || '',
+        okText: testBtn.dataset.ok || '确定',
+      });
+      if(ok) testForm.submit();
+    });
+  }
+})();
+</script>
+{% endblock %}
