@@ -309,3 +309,123 @@ def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
     assert not (captured["payload"].get("team") or "").strip()
     assert not (captured["payload"].get("explicit_team") or "").strip()
 
+
+def test_schedule_generate_off_by_default(push_db, monkeypatch):
+    con = push_db
+    uid = _user(con, display="定时甲", team="编辑部", open_id="ou_sched_a")
+    presets.create_preset(
+        con,
+        title="日推",
+        question_template="你好",
+        scope="user",
+        user_id=uid,
+        created_by=uid,
+        schedule="daily",
+        schedule_time="00:00",
+    )
+    con.commit()
+    monkeypatch.delenv("MESH_PUSH_SCHEDULE_GENERATE", raising=False)
+    called = {"n": 0}
+
+    def boom(*a, **k):
+        called["n"] += 1
+        return ("q", "a")
+
+    monkeypatch.setattr(presets, "answer_preset", boom)
+    assert presets.run_due_pushes(con) == 0
+    assert called["n"] == 0
+
+
+def test_formal_preview_and_send_team(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    uid = _user(
+        con, display="编辑甲", team="编辑部", open_id="ou_editor_a", role="editor"
+    )
+    _user(con, display="无OID", team="编辑部", open_id="", role="viewer")
+    presets.create_preset(
+        con,
+        title="部门题",
+        question_template="部门近况",
+        scope="team",
+        target_team="编辑部",
+        created_by=uid,
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *a, **k: ("部门近况", "答：OK"),
+    )
+    prev = push_service.preview_formal_push(
+        con,
+        audience={"kind": "team", "team": "编辑部"},
+        content_kind="effective_presets",
+    )
+    assert prev["ok"] is True
+    assert prev["n_users"] >= 2
+    assert prev["n_with_open_id"] >= 1
+    assert prev["confirm_token"]
+
+    sent_ids = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        sent_ids.append(receive_id)
+        return {"message_id": "om_" + receive_id[-4:]}
+
+    # 篡改受众应被拒，且不消费 token
+    bad = push_service.send_formal_push(
+        con,
+        audience={"kind": "team", "team": "社群"},
+        confirm_token=prev["confirm_token"],
+        content_kind="effective_presets",
+        send_fn=fake_send,
+    )
+    assert bad["ok"] is False
+    assert "不一致" in (bad.get("error") or "")
+
+    out = push_service.send_formal_push(
+        con,
+        operator_user_id=uid,
+        audience={"kind": "team", "team": "编辑部"},
+        confirm_token=prev["confirm_token"],
+        content_kind="effective_presets",
+        send_fn=fake_send,
+    )
+    assert out["ok"] is True
+    assert out["n_sent"] >= 1
+    assert "ou_editor_a" in sent_ids
+    logs = push_service.recent_logs(con, 10)
+    assert any(r.get("mode") == "formal" and r.get("ok") == 1 for r in logs)
+
+
+def test_formal_requires_company_ack(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    _user(con, display="全员甲", team="编辑部", open_id="ou_co_a")
+    con.commit()
+    prev = push_service.preview_formal_push(
+        con, audience={"kind": "company"}, content_kind="custom"
+    )
+    assert prev["ok"] is True
+    out = push_service.send_formal_push(
+        con,
+        audience={"kind": "company"},
+        confirm_token=prev["confirm_token"],
+        content_kind="custom",
+        custom_text="广播",
+        company_ack=False,
+        send_fn=lambda **kw: {"message_id": "x"},
+    )
+    assert out["ok"] is False
+    assert "company_ack" in (out.get("error") or "")
+
+
+def test_formal_disabled_returns_error(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.delenv("MESH_PUSH_FORMAL_ENABLED", raising=False)
+    out = push_service.preview_formal_push(
+        con, audience={"kind": "team", "team": "编辑部"}
+    )
+    assert out["ok"] is False
+    assert "未开闸" in (out.get("error") or "")
+

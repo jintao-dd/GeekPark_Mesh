@@ -1139,6 +1139,7 @@ def api_ask_presets_create(request: Request, payload: dict):
     if scope == "team" and user.get("role") not in ("admin", "owner", "editor"):
         con.close()
         raise HTTPException(403, "团队预设需编辑及以上")
+    # 定时出站未接飞书：Ask API 也只允许 manual，避免种 daily/weekly 误触预生成
     pid = presets.create_preset(
         con,
         title=title,
@@ -1146,9 +1147,9 @@ def api_ask_presets_create(request: Request, payload: dict):
         scope=scope,
         user_id=user["id"] if scope == "user" else payload.get("user_id"),
         target_team=(payload.get("target_team") or user.get("team") or "").strip(),
-        schedule=(payload.get("schedule") or "manual").strip(),
-        schedule_time=(payload.get("schedule_time") or "09:00").strip(),
-        schedule_dow=payload.get("schedule_dow"),
+        schedule="manual",
+        schedule_time="09:00",
+        schedule_dow=None,
         team_scope=(payload.get("team_scope") or "").strip(),
         created_by=user["id"],
     )
@@ -3547,6 +3548,7 @@ def push_admin_send_test(
     content_kind: str = Form("effective_presets"),
     custom_text: str = Form(""),
 ):
+    """Legacy Form：内部转调与 JSON 相同的 send_test_push，整页跳转保留兼容。"""
     cookie = auth.require(request, "owner")
     from urllib.parse import quote
 
@@ -3572,29 +3574,61 @@ def push_admin_send_test(
     return RedirectResponse("/admin/push?saved=1#logs", status_code=302)
 
 
+@app.post("/api/admin/push/preview")
+def api_admin_push_preview(request: Request, payload: dict):
+    """正式推送预览：算受众 + confirm_token；不发飞书、不跑 LLM。"""
+    auth.require(request, "owner")
+    if not push_service.formal_enabled():
+        raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
+    con = db.connect()
+    try:
+        result = push_service.preview_formal_push(
+            con,
+            audience=payload.get("audience") if isinstance(payload.get("audience"), dict) else {},
+            content_kind=(payload.get("content_kind") or "effective_presets").strip(),
+        )
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
 @app.post("/api/admin/push/send")
 def api_admin_push_send(request: Request, payload: dict):
-    """JSON：仅支持 mode=test；正式推送需 MESH_PUSH_FORMAL_ENABLED（P1）。"""
+    """JSON：mode=test|formal。test 硬闸杜锦涛；formal 需 preview token。"""
     cookie = auth.require(request, "owner")
     mode = (payload.get("mode") or "test").strip().lower()
-    if mode != "test":
-        if not push_service.formal_enabled():
-            raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
-        raise HTTPException(501, "正式推送 P1 尚未实现")
     con = db.connect()
     op = auth.ask_user(con, cookie)
-    # 故意丢弃 payload 里的 user_ids / open_ids / team / to
-    result = push_service.send_test_push(
-        con,
-        operator_user_id=(op or {}).get("id"),
-        content_kind=(payload.get("content_kind") or "effective_presets").strip(),
-        custom_text=str(payload.get("custom_text") or ""),
-    )
     try:
-        con.commit()
-    except Exception:
-        pass
-    con.close()
+        if mode == "test":
+            # 故意丢弃 payload 里的 user_ids / open_ids / team / to
+            result = push_service.send_test_push(
+                con,
+                operator_user_id=(op or {}).get("id"),
+                content_kind=(payload.get("content_kind") or "effective_presets").strip(),
+                custom_text=str(payload.get("custom_text") or ""),
+            )
+        elif mode == "formal":
+            if not push_service.formal_enabled():
+                raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
+            result = push_service.send_formal_push(
+                con,
+                operator_user_id=(op or {}).get("id"),
+                content_kind=(payload.get("content_kind") or "effective_presets").strip(),
+                custom_text=str(payload.get("custom_text") or ""),
+                audience=payload.get("audience") if isinstance(payload.get("audience"), dict) else {},
+                confirm_token=str(payload.get("confirm_token") or ""),
+                company_ack=bool(payload.get("company_ack")),
+            )
+        else:
+            raise HTTPException(400, "mode 需为 test 或 formal")
+        try:
+            con.commit()
+        except Exception:
+            pass
+    finally:
+        con.close()
     status = 200 if result.get("ok") else 400
     return JSONResponse(result, status_code=status)
 

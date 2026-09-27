@@ -247,7 +247,15 @@ def _due_now(preset: dict, now: datetime.datetime) -> bool:
 
 
 def run_due_pushes(con) -> int:
-    """后台：到点执行 daily/weekly 预设（结果写入 push_log；飞书出站走 admin 推送页）。"""
+    """后台：到点预生成 daily/weekly（只写 push_log，默认不发飞书）。
+
+    默认关闭 LLM：需显式 MESH_PUSH_SCHEDULE_GENERATE=1。
+    真出站请用 /admin/push 测试/正式推送。
+    """
+    from . import push_service
+
+    if not push_service.schedule_generate_enabled():
+        return 0
     now = datetime.datetime.now()
     n = 0
     preset_rows = con.execute(
