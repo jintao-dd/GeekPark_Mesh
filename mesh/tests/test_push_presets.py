@@ -180,6 +180,36 @@ def test_lookup_rejects_name_with_wrong_openid(push_db):
     assert presets.lookup_test_recipient(con) is None
 
 
+def test_render_expands_our_department_to_user_team():
+    q = presets.render_question(
+        {
+            "question_template": (
+                "除了我们部门之外，其它团队有哪些与“设计”相关的信息？\r\n"
+                "本团队最近做了什么？"
+            )
+        },
+        {"team": "品牌创意团队", "display": "杜锦涛"},
+    )
+    assert "我们部门" not in q
+    assert "本团队" not in q
+    assert "品牌创意团队" in q
+    assert "\r" not in q
+    assert q.count("品牌创意团队") >= 2
+
+
+def test_ask_person_scope_excludes_except_our_team():
+    from app.agent.supervisor import workers as w
+
+    assert w._ask_person_scope("我们部门最近有什么进展", has_resolved=False) == "team"
+    assert (
+        w._ask_person_scope(
+            "除了我们部门之外，其它团队与设计相关的信息？",
+            has_resolved=False,
+        )
+        == "default"
+    )
+
+
 def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
     """推送答题必须走飞书同款 harness，而不是旧 Ask llm.answer_question。"""
     con = push_db
@@ -210,3 +240,6 @@ def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
     assert captured["payload"]["channel"] == "push"
     assert captured["payload"]["feishu_open_id"] == presets.PUSH_TEST_OPEN_ID
     assert captured["payload"]["mesh_user_id"] == uid
+    # 不得把收件人主队塞成 explicit_team，否则「除了本队之外」会被收成只查本队
+    assert not (captured["payload"].get("team") or "").strip()
+    assert not (captured["payload"].get("explicit_team") or "").strip()

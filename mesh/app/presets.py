@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
 
 from . import ask_engine, db
@@ -128,16 +129,33 @@ def delete_preset(con, preset_id: int) -> None:
     con.execute("DELETE FROM user_ask_presets WHERE id=?", (preset_id,))
 
 
+# 推送/预设：把「我们部门」落到收件人 Mesh 业务队（每人部门不同，不能原样丢给模型）
+_OUR_TEAM_DEIXIS_RE = re.compile(
+    r"(我们|咱们)(的)?(团队|部门|组|组里)|本(团队|部门|组)"
+)
+
+
+def expand_our_team_deixis(text: str, team: str) -> str:
+    """将问句中的「我们部门/我们团队/本部门」等替换为具体 Mesh 业务队名。"""
+    t = (team or "").strip()
+    if not t or not (text or "").strip():
+        return text or ""
+    return _OUR_TEAM_DEIXIS_RE.sub(t, text)
+
+
 def render_question(preset: dict, user: dict) -> str:
     tpl = preset.get("question_template") or ""
     team = preset.get("team_scope") or user.get("team") or user.get("t") or ""
     display = user.get("display") or user.get("d") or user.get("username") or user.get("u") or ""
     today = datetime.date.today().isoformat()
-    return (
+    out = (
         tpl.replace("{team}", team)
         .replace("{user}", display)
         .replace("{today}", today)
     )
+    # 统一换行，避免 \r\n 干扰检索/成文
+    out = out.replace("\r\n", "\n").replace("\r", "\n")
+    return expand_our_team_deixis(out, team)
 
 
 def run_preset(con, preset: dict, user: dict, *, date_all: bool = False) -> dict:
@@ -169,6 +187,8 @@ def answer_preset(
 
     open_id = (user.get("feishu_open_id") or "").strip()
     uid = user.get("id")
+    # 不传 team/explicit_team：身份里的 primary_team 已够认「我们队」；
+    # 若再塞 team 会把 query_scope 打成 explicit，把「除了本队之外」误收成只查本队。
     out = run_harness(
         con,
         {
@@ -177,7 +197,6 @@ def answer_preset(
             "mesh_user_id": int(uid) if uid is not None else None,
             "channel": "push",
             "session_id": f"push-preset-{preset.get('id')}-u{uid or 0}",
-            "team": (user.get("team") or user.get("t") or "").strip(),
         },
     )
     ans = str(out.get("display_text") or out.get("text") or "").strip()

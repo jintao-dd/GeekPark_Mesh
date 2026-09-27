@@ -118,15 +118,20 @@ def _tool_args(step: PlanStep) -> dict[str, Any]:
 _TEAM_SCOPE_RE = re.compile(
     r"(我们|咱们)(的)?(团队|部门|组|组里)|团队相关|组里相关|部门相关|本组|本团队"
 )
+# 「除了我们部门之外」是排除本队，不是「查我们队」——收紧误触发
+_EXCLUDE_OUR_TEAM_RE = re.compile(
+    r"除了.{0,16}(我们|咱们)(的)?(团队|部门|组|组里)"
+)
 _SELF_SCOPE_RE = re.compile(
     r"(和|与)?我(有关|相关|的周报|最近|这边|的进展)|关于我|我自己|本人"
 )
 
 
 def _ask_person_scope(q: str, *, has_resolved: bool) -> str:
-    if _TEAM_SCOPE_RE.search(q or ""):
+    text = q or ""
+    if _TEAM_SCOPE_RE.search(text) and not _EXCLUDE_OUR_TEAM_RE.search(text):
         return "team"
-    if _SELF_SCOPE_RE.search(q or ""):
+    if _SELF_SCOPE_RE.search(text):
         return "self"
     if has_resolved:
         return "named"
