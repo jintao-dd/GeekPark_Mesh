@@ -140,13 +140,17 @@
 <section class="push-sec" id="user">
   <h2>个人预设</h2>
   <p class="hint">搜人后可为某人配置独立题；有个人题时不再走部门/公司默认。</p>
-  <form method="get" action="/admin/push" class="push-row" style="margin-top:0">
+  <form method="get" action="/admin/push#user" class="push-row" style="margin-top:0">
     {% if team_filter %}<input type="hidden" name="team" value="{{ team_filter }}">{% endif %}
     <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3);flex:1;min-width:200px">搜人
-      <input name="uq" value="{{ user_q }}" placeholder="显示名 / 用户名 / open_id">
+      <input name="uq" value="{{ user_q }}" placeholder="显示名 / 用户名 / open_id" autocomplete="off">
     </label>
     <button class="btn" type="submit">搜索</button>
   </form>
+  {% if user_search_err %}<p class="push-err">{{ user_search_err }}</p>{% endif %}
+  {% if user_q and not user_hits and not user_search_err %}
+  <p class="hint" style="margin-top:10px">未找到匹配用户「{{ user_q }}」。请确认对方已在 Mesh「账号」里建档（有 display / username / feishu_open_id）。</p>
+  {% endif %}
   {% if user_hits %}
   <div class="push-table-wrap">
     <table class="push-table">

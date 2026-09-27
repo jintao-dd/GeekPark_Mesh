@@ -3405,20 +3405,28 @@ def push_admin(
         team_presets = presets.list_admin(con, scope="team")
 
     user_hits = []
+    user_search_err = ""
     if user_q:
         like = f"%{user_q}%"
-        rows = con.execute(
-            """SELECT id, username, display, team, role, feishu_open_id FROM users
-               WHERE display LIKE ? OR username LIKE ? OR IFNULL(feishu_open_id,'') LIKE ?
-               ORDER BY id LIMIT 30""",
-            (like, like, like),
-        ).fetchall()
-        for r in rows:
-            u = dict(r)
-            eff, src = presets.resolve_effective_presets(con, u)
-            u["effective_n"] = len(eff)
-            u["effective_label"] = _SOURCE_LABEL.get(src, src)
-            user_hits.append(u)
+        try:
+            # COALESCE 双库通用（勿用 IFNULL）；LOWER 兼顾英文用户名大小写
+            rows = con.execute(
+                """SELECT id, username, display, team, role, feishu_open_id FROM users
+                   WHERE LOWER(COALESCE(display,'')) LIKE LOWER(?)
+                      OR LOWER(COALESCE(username,'')) LIKE LOWER(?)
+                      OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?)
+                   ORDER BY id LIMIT 30""",
+                (like, like, like),
+            ).fetchall()
+            for r in rows:
+                u = dict(r)
+                eff, src = presets.resolve_effective_presets(con, u)
+                u["effective_n"] = len(eff)
+                u["effective_label"] = _SOURCE_LABEL.get(src, src)
+                user_hits.append(u)
+        except Exception as e:
+            user_search_err = f"搜人失败：{e}"[:200]
+
 
     focus_user = None
     user_presets = []
@@ -3447,6 +3455,7 @@ def push_admin(
             team_filter=team_filter,
             user_q=user_q,
             user_hits=user_hits,
+            user_search_err=user_search_err or None,
             focus_user=focus_user,
             user_presets=user_presets,
             focus_source_label=focus_source_label,
