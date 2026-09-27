@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from . import ask_engine, db, llm
+from . import ask_engine, db
 from .ask_scope import AskScope
 
 # 飞书测试推送硬闸（不可配置改成他人）
@@ -157,13 +157,31 @@ def run_preset(con, preset: dict, user: dict, *, date_all: bool = False) -> dict
 def answer_preset(
     con, preset: dict, user: dict, *, date_all: bool = True
 ) -> tuple[str, str]:
-    """返回 (question, answer)。推送默认不限时间窗（全部已上线期）。"""
-    prepared = run_preset(con, preset, user, date_all=date_all)
+    """返回 (question, answer)。
+
+    推送与飞书问答同一条 Agent 链路（handle_message / harness），
+    不再走旧 Ask 的 ask_engine + llm.answer_question。
+    date_all 保留兼容；Agent 默认已不限时间，除非问句自带时间词。
+    """
+    del date_all  # Agent 默认全窗；显式时间词由 parse_window 处理
     q = render_question(preset, user)
-    if prepared.get("direct_answer") is not None:
-        return q, str(prepared["direct_answer"] or "")
-    ans = llm.answer_question(q, prepared["contexts"], mode=prepared.get("mode", "lexical"))
-    return q, str(ans or "")
+    from .agent.harness import run_harness
+
+    open_id = (user.get("feishu_open_id") or "").strip()
+    uid = user.get("id")
+    out = run_harness(
+        con,
+        {
+            "text": q,
+            "feishu_open_id": open_id,
+            "mesh_user_id": int(uid) if uid is not None else None,
+            "channel": "push",
+            "session_id": f"push-preset-{preset.get('id')}-u{uid or 0}",
+            "team": (user.get("team") or user.get("t") or "").strip(),
+        },
+    )
+    ans = str(out.get("display_text") or out.get("text") or "").strip()
+    return q, ans
 
 
 def lookup_test_recipient(con) -> dict | None:

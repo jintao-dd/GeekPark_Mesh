@@ -178,3 +178,35 @@ def test_lookup_rejects_name_with_wrong_openid(push_db):
     )
     con.commit()
     assert presets.lookup_test_recipient(con) is None
+
+
+def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
+    """推送答题必须走飞书同款 harness，而不是旧 Ask llm.answer_question。"""
+    con = push_db
+    uid = _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="编辑部",
+        open_id=presets.PUSH_TEST_OPEN_ID,
+    )
+    pid = presets.create_preset(
+        con, title="测", question_template="你好 {user}", scope="user",
+        user_id=uid, created_by=uid,
+    )
+    con.commit()
+    pd = dict(con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone())
+    user = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+
+    captured = {}
+
+    def fake_harness(c, payload):
+        captured["payload"] = payload
+        return {"text": "agent答", "display_text": "agent答·展示"}
+
+    monkeypatch.setattr("app.agent.harness.run_harness", fake_harness)
+    q, ans = presets.answer_preset(con, pd, user)
+    assert "你好" in q and presets.PUSH_TEST_DISPLAY in q
+    assert ans == "agent答·展示"
+    assert captured["payload"]["channel"] == "push"
+    assert captured["payload"]["feishu_open_id"] == presets.PUSH_TEST_OPEN_ID
+    assert captured["payload"]["mesh_user_id"] == uid
