@@ -190,11 +190,14 @@ def test_render_expands_our_department_to_user_team():
         },
         {"team": "品牌创意团队", "display": "杜锦涛"},
     )
-    assert "我们部门" not in q
-    assert "本团队" not in q
-    assert "品牌创意团队" in q
+    # 保留指代 + 标注队名，供模型与 workers scope 正则共用
+    assert "我们部门（品牌创意团队）" in q
+    assert "本团队（品牌创意团队）" in q
     assert "\r" not in q
-    assert q.count("品牌创意团队") >= 2
+    from app.agent.supervisor import workers as w
+
+    assert w._ask_person_scope(q.split("\n")[0], has_resolved=False) == "default"
+    assert w._ask_person_scope(q.split("\n")[1], has_resolved=False) == "team"
 
 
 def test_ask_person_scope_excludes_except_our_team():
@@ -238,7 +241,7 @@ def test_push_channel_shares_open_id_dm_anchor():
 
 
 def test_push_body_keeps_full_answer(push_db, monkeypatch):
-    """推送卡片不得按 1200 字砍单题答案。"""
+    """推送卡片层不得再被 6k 砍掉（body 与 answer_card 对齐到 12k）。"""
     con = push_db
     uid = _user(
         con,
@@ -264,6 +267,12 @@ def test_push_body_keeps_full_answer(push_db, monkeypatch):
     assert ids == [pid]
     assert long_ans in body
     assert "已截断" not in body
+    from app.agent import feishu_cards
+
+    card = feishu_cards.answer_card(display_text=body, title="Mesh 推送", query="")
+    content = card["elements"][0]["text"]["content"]
+    assert long_ans in content
+    assert "已截断" not in content or len(body) <= 12000
 
 
 def test_answer_preset_uses_agent_harness(push_db, monkeypatch):

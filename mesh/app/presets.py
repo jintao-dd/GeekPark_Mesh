@@ -136,11 +136,23 @@ _OUR_TEAM_DEIXIS_RE = re.compile(
 
 
 def expand_our_team_deixis(text: str, team: str) -> str:
-    """将问句中的「我们部门/我们团队/本部门」等替换为具体 Mesh 业务队名。"""
+    """把「我们部门」标成收件人 Mesh 业务队，但保留指代原文。
+
+    写成「我们部门（品牌创意团队）」而不是直接替换成队名：
+    - 模型看得见具体队
+    - workers 里「我们部门 / 除了我们部门之外」的 scope 正则仍能命中
+    """
     t = (team or "").strip()
     if not t or not (text or "").strip():
         return text or ""
-    return _OUR_TEAM_DEIXIS_RE.sub(t, text)
+
+    def _repl(m: re.Match[str]) -> str:
+        raw = m.group(0)
+        if t in raw:
+            return raw
+        return f"{raw}（{t}）"
+
+    return _OUR_TEAM_DEIXIS_RE.sub(_repl, text)
 
 
 def render_question(preset: dict, user: dict) -> str:

@@ -269,7 +269,7 @@ def answer_card(
     template: str = "green",
     query: str = "",
 ) -> dict[str, Any]:
-    body = _clip(display_text, 6000) or "这期没捞到可引用的证据。"
+    body = _clip(display_text, 12000) or "这期没捞到可引用的证据。"
     tips = followup_suggestions(query, display_text=display_text)
     if tips:
         body = body + "\n\n还可以问：\n" + "\n".join(f"· {t}" for t in tips)
