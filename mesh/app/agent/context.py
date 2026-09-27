@@ -9,10 +9,14 @@ from .models import AgentContext, AgentEnvelope, IdentityResult, IssueRef, Permi
 
 
 def _scope_key(envelope: AgentEnvelope, identity: IdentityResult, issue_slug: str = "") -> str:
+    from .models import OPEN_ID_DM_CHANNELS
+
     channel = envelope.channel or "web"
     if channel == "feishu_group":
         base = f"feishu:grp:{envelope.chat_id or 'unknown'}"
-    elif channel in ("feishu_dm", "harness") and (envelope.feishu_open_id or identity.feishu_open_id):
+    elif channel in OPEN_ID_DM_CHANNELS and (
+        envelope.feishu_open_id or identity.feishu_open_id
+    ):
         oid = envelope.feishu_open_id or identity.feishu_open_id
         base = f"feishu:dm:{oid}"
     else:

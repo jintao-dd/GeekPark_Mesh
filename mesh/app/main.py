@@ -1170,6 +1170,7 @@ def _can_run_preset(user: dict, pd: dict) -> bool:
 
 @app.post("/api/ask/presets/{preset_id}/run")
 def api_ask_preset_run(request: Request, preset_id: int):
+    """Ask 页跑预设：与飞书/推送同一 Agent harness，禁止旧 ask_engine+llm.answer_question。"""
     cookie = auth.require(request, "viewer")
     rate_key = cookie.get("u") or (request.client.host if request.client else "anon")
     if not _ask_rate_ok(rate_key):
@@ -1187,34 +1188,13 @@ def api_ask_preset_run(request: Request, preset_id: int):
     if not _can_run_preset(user, pd):
         con.close()
         raise HTTPException(403)
-    prepared = presets.run_preset(con, pd, user)
-    q = presets.render_question(pd, user)
-    scope = ask_scope.resolve(con, user, {
-        "session_id": f"preset-{preset_id}-u{user['id']}",
-        "team": pd.get("team_scope") or user.get("team") or "",
-    })
-    sess = conversation.ensure_session(con, scope, user)
-    with db.write_lock():
-        db.commit_retry(con)
-    con.close()
     try:
-        with ask_concurrency.llm_slot():
-            # 预设问答：禁止会话 Answer 作为成文上下文
-            ans = llm.answer_question(q, prepared["contexts"], mode=prepared["mode"], history=None)
-    except ask_concurrency.AskBusyError as e:
-        return {"answer": str(e), "question": q}
+        q, ans = presets.answer_preset(con, pd, user)
     except Exception:
-        return {"answer": "AI 问答暂不可用", "question": q}
-    con = db.connect()
-    try:
-        conversation.append_turn(
-            con, sess["id"], user_text=q, assistant_text=ans, mode=prepared.get("mode", ""),
-        )
-        with db.write_lock():
-            db.commit_retry(con)
-    finally:
         con.close()
-    return {"question": q, "answer": ans, "mode": prepared.get("mode"), "n_context": prepared.get("n_context", 0)}
+        return {"answer": "AI 问答暂不可用", "question": presets.render_question(pd, user)}
+    con.close()
+    return {"question": q, "answer": ans, "mode": "agent", "n_context": 0}
 
 
 @app.delete("/api/ask/presets/{preset_id}")

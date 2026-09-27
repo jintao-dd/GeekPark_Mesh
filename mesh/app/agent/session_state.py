@@ -153,10 +153,12 @@ def session_key_of(
     session_id: str = "",
     mesh_user_id: int | None = None,
 ) -> str:
+    from .models import OPEN_ID_DM_CHANNELS
+
     ch = (channel or "web").strip()
     if ch == "feishu_group" and chat_id:
         base = f"grp:{chat_id}"
-    elif ch in ("feishu_dm", "harness") and feishu_open_id:
+    elif ch in OPEN_ID_DM_CHANNELS and feishu_open_id:
         base = f"dm:{feishu_open_id}"
     elif ch == "feishu":
         # 兜底：历史卡片事件 channel="feishu"（无 chat_type）。按 chat_id 形态判群/私聊，
@@ -173,6 +175,7 @@ def session_key_of(
     else:
         base = f"anon:{session_id or chat_id or 'x'}"
     # 飞书群/私聊：一会话一键。不要用 reply root / thread 切分，否则确认写必丢 pending。
+    # harness/push 仍可带 session_id，避免污染真实飞书私聊会话。
     if ch in ("feishu_group", "feishu_dm"):
         return base
     if thread_id:

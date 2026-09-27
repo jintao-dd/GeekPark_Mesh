@@ -159,6 +159,7 @@ def render_question(preset: dict, user: dict) -> str:
 
 
 def run_preset(con, preset: dict, user: dict, *, date_all: bool = False) -> dict:
+    """旧 Ask prepare 路径（仅兼容）；成文请用 answer_preset / Agent harness。"""
     q = render_question(preset, user)
     scope = AskScope(
         channel="web",
@@ -177,9 +178,10 @@ def answer_preset(
 ) -> tuple[str, str]:
     """返回 (question, answer)。
 
-    推送与飞书问答同一条 Agent 链路（handle_message / harness），
-    不再走旧 Ask 的 ask_engine + llm.answer_question。
-    date_all 保留兼容；Agent 默认已不限时间，除非问句自带时间词。
+    **与飞书私聊同一条大脑：** `run_harness` → `handle_message`（plan→workers→mouth）。
+    channel 标 `push` 只为可观测/会话隔离；身份锚点与 `feishu_dm`/`harness`
+    同属 OPEN_ID_DM_CHANNELS（按 open_id 认人），不传入 explicit_team。
+    date_all 保留兼容；Agent 默认全窗，除非问句自带时间词。
     """
     del date_all  # Agent 默认全窗；显式时间词由 parse_window 处理
     q = render_question(preset, user)

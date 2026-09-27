@@ -16,7 +16,11 @@ def formal_enabled() -> bool:
 
 
 def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[str, list[int], str]:
-    """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error)。"""
+    """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error)。
+
+    成文完整保留（与飞书私聊同一 mouth 输出）；仅在整卡接近飞书 interactive
+    体积上限时做一次安全截断，避免推送专用的「每题 1200 字」二次砍质量。
+    """
     if not effective:
         return "", [], "该用户无生效预设（个人/部门/公司默认皆空）"
     parts: list[str] = []
@@ -30,14 +34,13 @@ def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[st
         except Exception as e:
             parts.append(f"**{title}**\n生成失败（{e}）")
             continue
-        ans_clip = (ans or "").strip()
-        if len(ans_clip) > 1200:
-            ans_clip = ans_clip[:1180] + "\n…（已截断）"
+        ans_text = (ans or "").strip() or "（空）"
         # 卡片只展示标题 + 答案，不重复展示问题模板
-        parts.append(f"**{title}**\n{ans_clip or '（空）'}")
+        parts.append(f"**{title}**\n{ans_text}")
     body = "\n\n---\n\n".join(parts)
-    if len(body) > 5500:
-        body = body[:5480] + "\n…（已截断）"
+    # 飞书 interactive 卡片正文安全上限（约 30KB 量级；给标题/JSON 留余量）
+    if len(body) > 12000:
+        body = body[:11960] + "\n…（已截断）"
     return body, ids, ""
 
 

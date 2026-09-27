@@ -210,6 +210,62 @@ def test_ask_person_scope_excludes_except_our_team():
     )
 
 
+def test_push_channel_shares_open_id_dm_anchor():
+    """push 与 feishu_dm/harness 同属 open_id 身份锚点，但 session 仍隔离。"""
+    from app.agent.models import OPEN_ID_DM_CHANNELS
+    from app.agent.session_state import session_key_of
+    from app.ask_scope import AskScope
+
+    assert "push" in OPEN_ID_DM_CHANNELS
+    oid = "ou_test_parity"
+    dm = session_key_of(channel="feishu_dm", feishu_open_id=oid, session_id="s1")
+    push = session_key_of(channel="push", feishu_open_id=oid, session_id="push-1")
+    harness = session_key_of(channel="harness", feishu_open_id=oid, session_id="h1")
+    assert dm == f"dm:{oid}"
+    assert push.startswith(f"dm:{oid}")
+    assert harness.startswith(f"dm:{oid}")
+    # 推送不得吞真实私聊会话
+    assert push != dm
+    assert ":spush-1" in push or push.endswith(":spush-1")
+
+    sk_push = AskScope(
+        channel="push", feishu_open_id=oid, user_id=5, web_session_id="push-1"
+    ).scope_key
+    sk_dm = AskScope(channel="feishu_dm", feishu_open_id=oid, user_id=5).scope_key
+    assert sk_push.startswith(f"feishu:dm:{oid}")
+    assert sk_dm == f"feishu:dm:{oid}"
+    assert sk_push != sk_dm
+
+
+def test_push_body_keeps_full_answer(push_db, monkeypatch):
+    """推送卡片不得按 1200 字砍单题答案。"""
+    con = push_db
+    uid = _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="品牌创意团队",
+        open_id=presets.PUSH_TEST_OPEN_ID,
+    )
+    long_ans = "甲" * 2500
+    pid = presets.create_preset(
+        con, title="长答", question_template="问一下", scope="user",
+        user_id=uid, created_by=uid,
+    )
+    con.commit()
+    pd = dict(con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone())
+    user = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *a, **k: ("问一下", long_ans),
+    )
+    body, ids, err = push_service._build_body_from_presets(con, user, [pd])
+    assert err == ""
+    assert ids == [pid]
+    assert long_ans in body
+    assert "已截断" not in body
+
+
 def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
     """推送答题必须走飞书同款 harness，而不是旧 Ask llm.answer_question。"""
     con = push_db
@@ -243,3 +299,4 @@ def test_answer_preset_uses_agent_harness(push_db, monkeypatch):
     # 不得把收件人主队塞成 explicit_team，否则「除了本队之外」会被收成只查本队
     assert not (captured["payload"].get("team") or "").strip()
     assert not (captured["payload"].get("explicit_team") or "").strip()
+

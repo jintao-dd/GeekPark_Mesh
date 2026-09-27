@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# 与飞书私聊同一 open_id 身份锚点的渠道（成文大脑相同；session_id 仍可隔离推送/评测轮次）
+# feishu_dm：真实飞书私聊；harness：HTTP/评测；push：主动推送（必须走同一 handle_message）
+OPEN_ID_DM_CHANNELS = frozenset({"feishu_dm", "harness", "push"})
+
 # Identity status（§4.3）
 STATUS_BOUND = "bound"
 STATUS_BOUND_TEAM_MISSING = "bound_team_missing"
@@ -68,7 +72,7 @@ class AgentEnvelope:
     """入站信封：本地/HTTP Harness 用；飞书接线后只填同样字段。"""
 
     text: str = ""
-    channel: str = "web"  # web | feishu_dm | feishu_group | harness
+    channel: str = "web"  # web | feishu_dm | feishu_group | harness | push
     feishu_open_id: str = ""
     mesh_user_id: int | None = None
     chat_id: str = ""
