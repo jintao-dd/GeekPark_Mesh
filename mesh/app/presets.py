@@ -5,8 +5,7 @@ import datetime
 import re
 from typing import Any
 
-from . import ask_engine, db
-from .ask_scope import AskScope
+from . import db
 
 # 飞书测试推送硬闸（不可配置改成他人）
 PUSH_TEST_OPEN_ID = "ou_fd65363b8ed1e5ddb93dd56e86a35b9b"
@@ -168,21 +167,6 @@ def render_question(preset: dict, user: dict) -> str:
     # 统一换行，避免 \r\n 干扰检索/成文
     out = out.replace("\r\n", "\n").replace("\r", "\n")
     return expand_our_team_deixis(out, team)
-
-
-def run_preset(con, preset: dict, user: dict, *, date_all: bool = False) -> dict:
-    """旧 Ask prepare 路径（仅兼容）；成文请用 answer_preset / Agent harness。"""
-    q = render_question(preset, user)
-    scope = AskScope(
-        channel="web",
-        team=preset.get("team_scope") or user.get("team") or user.get("t") or "",
-        user_id=user.get("id"),
-        role=user.get("role") or user.get("r") or "viewer",
-        user_team=user.get("team") or user.get("t") or "",
-        web_session_id=f"preset-{preset.get('id')}-u{user.get('id')}",
-        date_all=bool(date_all),
-    )
-    return ask_engine.prepare(con, q, scope)
 
 
 def answer_preset(
