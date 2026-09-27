@@ -69,7 +69,7 @@ def resolve_filter_mode(*, issue_mode: str, window: str) -> str:
         # 本周/上周/显式期次口径：仍钉锚定期（Temporal 既有 Hard Rule）
         if win in ("this_week", "last_week", "explicit"):
             return "issue_anchor"
-        # recent（含默认无时间词 → none，走系统 recent 窗）→ 跨已发布
+        # recent → 跨已发布 + 软时间窗；none（无时间词）→ 跨已发布且不限时间
         return "time_window"
     if win in ("recent", "this_week", "last_week", "explicit"):
         return "time_window"

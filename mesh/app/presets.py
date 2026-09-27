@@ -140,7 +140,7 @@ def render_question(preset: dict, user: dict) -> str:
     )
 
 
-def run_preset(con, preset: dict, user: dict) -> dict:
+def run_preset(con, preset: dict, user: dict, *, date_all: bool = False) -> dict:
     q = render_question(preset, user)
     scope = AskScope(
         channel="web",
@@ -149,13 +149,16 @@ def run_preset(con, preset: dict, user: dict) -> dict:
         role=user.get("role") or user.get("r") or "viewer",
         user_team=user.get("team") or user.get("t") or "",
         web_session_id=f"preset-{preset.get('id')}-u{user.get('id')}",
+        date_all=bool(date_all),
     )
     return ask_engine.prepare(con, q, scope)
 
 
-def answer_preset(con, preset: dict, user: dict) -> tuple[str, str]:
-    """返回 (question, answer)。"""
-    prepared = run_preset(con, preset, user)
+def answer_preset(
+    con, preset: dict, user: dict, *, date_all: bool = True
+) -> tuple[str, str]:
+    """返回 (question, answer)。推送默认不限时间窗（全部已上线期）。"""
+    prepared = run_preset(con, preset, user, date_all=date_all)
     q = render_question(preset, user)
     if prepared.get("direct_answer") is not None:
         return q, str(prepared["direct_answer"] or "")

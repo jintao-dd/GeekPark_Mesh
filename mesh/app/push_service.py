@@ -26,14 +26,15 @@ def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[st
         ids.append(pid)
         title = (pd.get("title") or f"预设#{pid}").strip()
         try:
-            q, ans = presets.answer_preset(con, pd, user)
+            _, ans = presets.answer_preset(con, pd, user, date_all=True)
         except Exception as e:
-            parts.append(f"**{title}**\n问：{presets.render_question(pd, user)}\n答：生成失败（{e}）")
+            parts.append(f"**{title}**\n生成失败（{e}）")
             continue
         ans_clip = (ans or "").strip()
         if len(ans_clip) > 1200:
             ans_clip = ans_clip[:1180] + "\n…（已截断）"
-        parts.append(f"**{title}**\n问：{q}\n答：{ans_clip or '（空）'}")
+        # 卡片只展示标题 + 答案，不重复展示问题模板
+        parts.append(f"**{title}**\n{ans_clip or '（空）'}")
     body = "\n\n---\n\n".join(parts)
     if len(body) > 5500:
         body = body[:5480] + "\n…（已截断）"

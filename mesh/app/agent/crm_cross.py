@@ -449,7 +449,7 @@ def cross_crm_weekly(
     if query:
         lines.append(f"查询：{query}")
     if date_from or date_to:
-        lines.append(f"时间窗（周报 date_end / CRM 不限除非另有沟通窗）：{date_from or '…'} → {date_to or '至今'}")
+        lines.append(f"时间窗（周报 date_end / CRM 不限除非另有沟通窗）：{date_from or '不限'} → {date_to or '至今'}")
     if weekly_team:
         lines.append(f"周报侧队过滤：{weekly_team}")
     lines.append(

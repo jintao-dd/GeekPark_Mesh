@@ -17,11 +17,12 @@ _NO_EVIDENCE_ANSWER = (
 
 
 def _lexical_no_evidence_answer(meta: dict) -> str:
-    df, dt = meta.get("date_from"), meta.get("date_to")
+    df = (meta.get("date_from") or "").strip() or None
+    dt = (meta.get("date_to") or "").strip() or None
     if df or dt:
         return (
             f"{_NO_EVIDENCE_ANSWER}\n"
-            f"（本次检索时间范围：{df or '…'} 至 {dt or '…'}）"
+            f"（本次检索时间范围：{df or '不限'} 至 {dt or '至今'}）"
         )
     return _NO_EVIDENCE_ANSWER
 

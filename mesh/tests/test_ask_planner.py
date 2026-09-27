@@ -388,6 +388,22 @@ def test_parse_window_one_year():
     assert days2 == 730
 
 
+def test_parse_window_default_all_unless_explicit():
+    """无时间词 → 全部已上线；「最近」→ 软窗；显式天数仍精确。"""
+    from app import qa_structured, search
+
+    df, dt, days = qa_structured.parse_window("测试推送")
+    assert df is None and dt is None and days == 0
+    assert search.lexical_date_range("商业化跟进了谁") == (None, None)
+
+    df2, dt2, days2 = qa_structured.parse_window("最近有什么动态")
+    assert days2 == qa_structured.SOFT_WINDOW_DAYS
+    assert df2 is not None and dt2 is None
+
+    _, _, days3 = qa_structured.parse_window("近30天接触了谁")
+    assert days3 == 30
+
+
 # ---- 跨团队主体（multi_team）----
 
 def test_rule_multi_team_count(monkeypatch):

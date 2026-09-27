@@ -5,11 +5,25 @@ from typing import Any
 
 from . import db, ingest
 
-DEFAULT_WINDOW_DAYS = int(
+# 「最近/近期」等软时间词的回落窗（天）。默认问答不限时间，见 parse_window。
+# 设为 0 / 负数：软时间词也按全部历史。
+SOFT_WINDOW_DAYS = int(
     os.environ.get("MESH_QA_WINDOW_DAYS")
     or os.environ.get("MESH_QA_LEXICAL_WINDOW_DAYS")
     or "90"
 )
+# 兼容旧名
+DEFAULT_WINDOW_DAYS = SOFT_WINDOW_DAYS
+
+
+def _soft_window(today: datetime.date) -> tuple[str | None, str | None, int]:
+    if SOFT_WINDOW_DAYS <= 0:
+        return None, None, 0
+    return (
+        (today - datetime.timedelta(days=SOFT_WINDOW_DAYS)).isoformat(),
+        None,
+        SOFT_WINDOW_DAYS,
+    )
 
 _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
            "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -54,7 +68,9 @@ def domestic_teams() -> list[str]:
 def parse_window(q: str) -> tuple[str | None, str | None, int]:
     """返回 (date_from, date_to, window_days)。
     date_to=None 表示上界不限；闭区间用于上周/上月/去年。
-    「全部历史」等 → (None, None, 0)。"""
+    「全部历史」等 → (None, None, 0)。
+    无显式时间词 → 默认全部已上线期 (None, None, 0)；
+    「最近/近期」→ 软窗 SOFT_WINDOW_DAYS（默认 90）。"""
     q = q or ""
     if re.search(r"全部历史|所有期|历史以来|不限时间|有史以来|不限日期|全部时期|所有历史|历年", q):
         return None, None, 0
@@ -113,8 +129,9 @@ def parse_window(q: str) -> tuple[str | None, str | None, int]:
         start = end.replace(day=1)
         return start.isoformat(), end.isoformat(), _span(start, end)
     if re.search(r"最近|近期|这段时间", q):
-        return (today - datetime.timedelta(days=DEFAULT_WINDOW_DAYS)).isoformat(), None, DEFAULT_WINDOW_DAYS
-    return (today - datetime.timedelta(days=DEFAULT_WINDOW_DAYS)).isoformat(), None, DEFAULT_WINDOW_DAYS
+        return _soft_window(today)
+    # 默认：全部已上线期（用户未指定时间线）
+    return None, None, 0
 
 
 _LOCAL_ALIASES = {
@@ -943,7 +960,7 @@ def build_structured_preamble(intent: dict, total: int, shown: int) -> dict:
     if not df and not dt:
         win_txt = "不限时间"
     elif dt:
-        win_txt = f"{df or '…'} 至 {dt}（约 {win} 天，闭区间）"
+        win_txt = f"{df or '不限'} 至 {dt}（约 {win} 天，闭区间）"
     else:
         win_txt = f"{df} 起至今（约 {win} 天）"
     if t == "diff":

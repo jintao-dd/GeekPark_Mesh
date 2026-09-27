@@ -293,7 +293,7 @@ def stats_crm(
     if query:
         lines.append(f"查询：{query}")
     if date_from or date_to:
-        lines.append(f"时间窗：{date_from or '…'} → {date_to or '至今'}")
+        lines.append(f"时间窗：{date_from or '不限'} → {date_to or '至今'}")
     for c in caveats:
         lines.append(f"注意：{c}")
     if sample:

@@ -376,8 +376,11 @@ def hybrid_search(
 
 
 def lexical_date_range(q: str) -> tuple[str | None, str | None]:
-    """主题题时间窗 (date_from, date_to)。默认近 MESH_QA_LEXICAL_WINDOW_DAYS。
-    裸「过去」不算显式时间（避免反缩到 30 天）。"""
+    """主题题时间窗 (date_from, date_to)。
+
+    默认不限时间（全部已上线期）。仅当问句含显式时间词（近 N 天/本周/最近…
+    或「全部历史」等）时才收窄或显式放开。裸「过去」不算显式时间。
+    """
     q = q or ""
     if re.search(
         r"全部历史|所有期|历史以来|不限时间|有史以来|不限日期|全部时期|所有历史|历年|"
@@ -386,11 +389,7 @@ def lexical_date_range(q: str) -> tuple[str | None, str | None]:
     ):
         df, dt, _ = qa_structured.parse_window(q)
         return df, dt
-    try:
-        days = int(os.environ.get("MESH_QA_LEXICAL_WINDOW_DAYS", "90") or "90")
-    except Exception:
-        days = 90
-    return (datetime.date.today() - datetime.timedelta(days=days)).isoformat(), None
+    return None, None
 
 
 def lexical_date_from(q: str) -> str | None:

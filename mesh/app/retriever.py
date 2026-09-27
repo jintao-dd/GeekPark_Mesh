@@ -340,6 +340,8 @@ def _resolve_date_window(scope: AskScope, search_q: str) -> tuple[str | None, st
         if scope.date_from or scope.date_to:
             return scope.date_from, scope.date_to
         return None, None
+    if getattr(scope, "date_all", False):
+        return None, None
     if scope.date_from or scope.date_to:
         return scope.date_from, scope.date_to
     return search.lexical_date_range(search_q)
@@ -577,7 +579,7 @@ def hits_to_contexts(hits: list[dict], q: str, *, limit: int = 40) -> list[dict]
 
             "标题": "时间过滤",
 
-            "内容": f"from={date_from or '…'} to={date_to or '…'}",
+            "内容": f"from={date_from or '不限'} to={date_to or '至今'}",
 
         })
 

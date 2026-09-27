@@ -16,6 +16,8 @@ class AskScope:
     team: str = ""
     date_from: str | None = None
     date_to: str | None = None
+    # True：强制不限时间；默认问答已不限时间，仅在需覆盖显式收窄时用
+    date_all: bool = False
     user_id: int | None = None
     feishu_open_id: str = ""
     chat_id: str = ""
