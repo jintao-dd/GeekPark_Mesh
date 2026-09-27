@@ -3638,6 +3638,153 @@ def api_admin_push_resolve(request: Request, user_id: int):
     }
 
 
+@app.get("/api/admin/push/presets")
+def api_admin_push_presets_list(
+    request: Request,
+    scope: str = "",
+    team: str = "",
+    user_id: int = 0,
+):
+    auth.require(request, "owner")
+    scope = (scope or "").strip()
+    con = db.connect()
+    if scope == "company":
+        rows = presets.list_admin(con, scope="company")
+    elif scope == "team":
+        rows = presets.list_admin(
+            con, scope="team", target_team=(team or "").strip() or ""
+        )
+        if not (team or "").strip():
+            rows = presets.list_admin(con, scope="team")
+    elif scope == "user":
+        if not user_id:
+            con.close()
+            return {"presets": []}
+        rows = presets.list_admin(con, scope="user", user_id=int(user_id))
+    else:
+        con.close()
+        raise HTTPException(400, "scope 需为 company/team/user")
+    con.close()
+    return {"presets": rows}
+
+
+@app.post("/api/admin/push/presets")
+def api_admin_push_presets_create(request: Request, payload: dict):
+    cookie = auth.require(request, "owner")
+    scope = (payload.get("scope") or "").strip()
+    title = (payload.get("title") or "").strip()
+    question = (payload.get("question") or payload.get("question_template") or "").strip()
+    target_team = (payload.get("target_team") or "").strip()
+    user_id = int(payload.get("user_id") or 0)
+    enabled = 1 if int(payload.get("enabled") if payload.get("enabled") is not None else 1) else 0
+    if scope not in ("user", "team", "company") or not title or not question:
+        raise HTTPException(400, "参数不完整")
+    if scope == "team" and not target_team:
+        raise HTTPException(400, "部门预设需要选择部门")
+    if scope == "user" and not user_id:
+        raise HTTPException(400, "个人预设需要选中用户")
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    pid = presets.create_preset(
+        con,
+        title=title,
+        question_template=question,
+        scope=scope,
+        user_id=user_id if scope == "user" else None,
+        target_team=target_team if scope == "team" else "",
+        schedule="manual",
+        created_by=(op or {}).get("id"),
+        enabled=enabled,
+    )
+    con.commit()
+    row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone()
+    con.close()
+    return {"ok": True, "id": pid, "preset": dict(row) if row else None}
+
+
+@app.post("/api/admin/push/presets/{preset_id}/toggle")
+async def api_admin_push_presets_toggle(request: Request, preset_id: int):
+    auth.require(request, "owner")
+    body: dict = {}
+    try:
+        raw = await request.json()
+        if isinstance(raw, dict):
+            body = raw
+    except Exception:
+        body = {}
+    con = db.connect()
+    row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+    if not row:
+        con.close()
+        raise HTTPException(404)
+    pd = dict(row)
+    if "enabled" in body:
+        enabled = 1 if int(body.get("enabled") or 0) else 0
+    else:
+        enabled = 0 if int(pd.get("enabled") or 0) else 1
+    presets.update_preset(con, preset_id, enabled=enabled)
+    con.commit()
+    pd["enabled"] = enabled
+    con.close()
+    return {"ok": True, "preset": pd}
+
+
+@app.delete("/api/admin/push/presets/{preset_id}")
+def api_admin_push_presets_delete(request: Request, preset_id: int):
+    auth.require(request, "owner")
+    con = db.connect()
+    row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+    if not row:
+        con.close()
+        raise HTTPException(404)
+    pd = dict(row)
+    presets.delete_preset(con, preset_id)
+    con.commit()
+    con.close()
+    return {"ok": True, "preset": pd}
+
+
+@app.get("/api/admin/push/users")
+def api_admin_push_users(request: Request, q: str = ""):
+    auth.require(request, "owner")
+    user_q = (q or "").strip()
+    if not user_q:
+        return {"users": [], "q": ""}
+    like = f"%{user_q}%"
+    con = db.connect()
+    try:
+        rows = con.execute(
+            """SELECT id, username, display, team, role, feishu_open_id FROM users
+               WHERE LOWER(COALESCE(display,'')) LIKE LOWER(?)
+                  OR LOWER(COALESCE(username,'')) LIKE LOWER(?)
+                  OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?)
+               ORDER BY id LIMIT 30""",
+            (like, like, like),
+        ).fetchall()
+    except Exception as e:
+        con.close()
+        raise HTTPException(500, f"搜人失败：{e}"[:200])
+    out = []
+    for r in rows:
+        u = dict(r)
+        eff, src = presets.resolve_effective_presets(con, u)
+        u["effective_n"] = len(eff)
+        u["effective_label"] = _SOURCE_LABEL.get(src, src)
+        u["effective_source"] = src
+        out.append(u)
+    con.close()
+    return {"users": out, "q": user_q}
+
+
+@app.get("/api/admin/push/logs")
+def api_admin_push_logs(request: Request, limit: int = 40):
+    auth.require(request, "owner")
+    con = db.connect()
+    logs = push_service.recent_logs(con, limit)
+    con.close()
+    return {"logs": logs}
+
+
 @app.get("/admin/issue/{slug}/edm", response_class=HTMLResponse)
 def edm_preview(request: Request, slug: str, legacy: int = 0):
     auth.require(request, "owner")
