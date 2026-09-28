@@ -251,11 +251,11 @@ def _build_body_from_presets(
             continue
         ans_text = (ans or "").strip() or "（空）"
         ans_text = _strip_source_lines(ans_text)
-        # 成文若仍带死链（模型截断 URL），发出前再剥一遍
+        # 成文若仍带死链 / 内部脚手架，发出前再剥一遍
         try:
-            from .agent.supervisor.mouth import strip_broken_links
+            from .agent.supervisor.mouth import strip_broken_links, strip_internal_leak
 
-            ans_text = strip_broken_links(ans_text)
+            ans_text = strip_broken_links(strip_internal_leak(ans_text))
         except Exception:
             pass
         parts.append(ans_text)

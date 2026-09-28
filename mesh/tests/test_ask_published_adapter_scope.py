@@ -182,7 +182,8 @@ def test_structured_summary_keeps_deterministic_count():
             "章节": "结构化检索",
             "标题": "本答案由主体×团队事实表算出，非全文模糊检索",
             "内容": "查询类型：跨团队主体。按主体名去重后，出现在 ≥2 个团队的主体共 21 个，"
-                    "下列展示 21 个。请直接回答 21，不要另算。",
+                    "下列展示 21 个。请直接回答 21，不要另算。"
+                    " 请只根据下列结果回答；不要编造未列出的主体。",
         },
         {
             "期号": "2026-09-15",
@@ -196,6 +197,37 @@ def test_structured_summary_keeps_deterministic_count():
     assert "机器鸭" in out
     # 只列标题、丢掉总数 的旧行为不得回归
     assert "共 21 个" in out
+    # 指令腔不得进用户可见摘要
+    assert "请只根据下列结果回答" not in out
+    assert "不要编造" not in out
+
+
+def test_materials_skips_query_meta_by_issue():
+    """期号=查询说明（章节却是结构化检索）不得进 mouth 材料。"""
+    from app.agent.adapters import _materials_from_contexts
+
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "查询说明",
+                "章节": "结构化检索",
+                "标题": "本答案由主体×团队事实表算出，非全文模糊检索",
+                "内容": "请只根据下列结果回答；不要编造未列出的主体。",
+            },
+            {
+                "期号": "2026.9.15",
+                "章节": "接触",
+                "标题": "机器鸭",
+                "内容": "编辑部推进",
+                "归属团队": "编辑部",
+            },
+        ],
+        "跨团队协作",
+    )
+    assert "[查询说明]" not in out
+    assert "请只根据下列" not in out
+    assert "机器鸭" in out
+    assert "编辑部" in out
 
 
 def test_structured_summary_without_preamble_falls_back_to_rows():

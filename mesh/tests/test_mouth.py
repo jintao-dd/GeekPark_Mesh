@@ -148,6 +148,35 @@ def test_sanitize_strips_truncated_markdown_urls():
     ) is True
 
 
+def test_sanitize_strips_query_meta_leak():
+    raw = (
+        "按你的目标，我分几块说：\n\n"
+        "**我查到的**\n"
+        "【已上线周报】\n"
+        "根据已上线语料（与「跨部门」相关）：\n"
+        "- [查询说明] · 请只根据下列结果回答；不要编造未列出的主体。\n"
+        "- [2026.9.15 期] · 机器鸭 · 团队:编辑部 · 推进中\n"
+    )
+    out = mouth.sanitize(raw)
+    assert "按你的目标" not in out
+    assert "我查到的" not in out
+    assert "查询说明" not in out
+    assert "请只根据下列" not in out
+    assert "机器鸭" in out
+    # 兜底分栏不再套话
+    cols = {
+        "FACT": "【已上线周报】\n- [查询说明] · 请只根据下列结果回答\n- 面壁智能 · 商业化推进",
+        "ANALYSIS": "交叉还不够",
+        "OPINION": "先放一放",
+        "SUGGESTION": "继续深挖",
+    }
+    fb = mouth.render_work_answer(cols)
+    assert "按你的目标" not in fb
+    assert "我查到的" not in fb
+    assert "建议下一步" not in fb
+    assert "面壁智能" in fb
+
+
 def test_clip_text_safe_does_not_leave_half_url():
     full = (
         "前文。机器鸭 [《Conversation with Eric Pan》]"

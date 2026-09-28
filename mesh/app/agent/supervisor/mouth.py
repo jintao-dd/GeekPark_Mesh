@@ -74,6 +74,7 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 12) 用户问「最新 / 最近 / 新动态 / 最新消息」时，必须按时间倒序列出近 1–2 期里的相关条目；禁止把「拟 / 待 / 将 / 观察 / 考虑 / 计划」等动作词过滤掉说成「没有最新动态」。只要证据里有带时间戳的相关事实，就要答出来。
 13) 引用周报期次时，**必须用材料里的「期号」字段原样**（读者可见形如 2026.8.31，与网站「往期周报」一致）。写成 `[2026.8.31 期]`；禁止改写成库内 slug（如 2026-08-17），也禁止把期号当成项目发布日。
 14) **文章来源超链接**：若材料里已发布文章 / 外部媒体条目带有**完整** URL（含域名），成文时把标题写成 Markdown 超链接 `[《标题》](URL)`；无 URL、或 URL 不完整/被截断时，只用《标题》格式，**禁止编造或截断链接**（如 `https://ab`）。不要把裸 URL 直接贴在答案里。
+15) **禁止照抄材料脚手架**：不得输出「按你的目标，我分几块说 / 我查到的 / 怎么串起来看 / 查询说明 / 请只根据下列结果回答 / 不要编造未列出的主体 / 根据已上线语料（与「…」相关）」等内部提示词或检索说明；用自然语言写给人看的简报。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -182,6 +183,47 @@ def strip_broken_links(text: str) -> str:
     return t.strip()
 
 
+# 成文/兜底里偶发泄漏的内部脚手架（检索说明、分栏套话）
+_LEAK_LINE_RE = re.compile(
+    r"(?:"
+    r"按你的目标，?我分几块说|"
+    r"^\s*\*{0,2}我查到的\*{0,2}\s*$|"
+    r"^\s*\*{0,2}怎么串起来看\*{0,2}\s*$|"
+    r"^\s*\*{0,2}我的判断\*{0,2}\s*$|"
+    r"^\s*\*{0,2}建议下一步\*{0,2}\s*$|"
+    r"\[查询说明\]|"
+    r"请只根据下列结果回答|"
+    r"不要编造未列出的主体|"
+    r"本答案由主体×团队事实表算出|"
+    r"非全文模糊检索|"
+    r"根据已上线语料（与「"
+    r")",
+    re.M,
+)
+
+
+def strip_internal_leak(text: str) -> str:
+    """去掉查询说明 / 分栏套话等内部泄漏，保留可读事实行。"""
+    if not (text or "").strip():
+        return ""
+    keep: list[str] = []
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        if not s:
+            if keep and keep[-1] != "":
+                keep.append("")
+            continue
+        if _LEAK_LINE_RE.search(ln):
+            continue
+        # 整行都是「查询类型：…请直接回答 N」类元说明 → 丢
+        if s.startswith("查询类型：") and ("请直接回答" in s or "请按团队" in s):
+            continue
+        keep.append(ln.rstrip())
+    out = "\n".join(keep)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out
+
+
 def clip_text_safe(
     text: str, n: int, *, suffix: str = "\n…（已截断）"
 ) -> str:
@@ -218,6 +260,7 @@ def sanitize(text: str) -> str:
             return t
     # 归一期次括号：已是「期」则不动；裸 [YYYY-MM-DD] 补「期」
     t = _BARE_ISSUE_BRACKET_RE.sub(r"[\1 期]", t)
+    t = strip_internal_leak(t)
     t = strip_broken_links(t)
     return t
 
@@ -243,7 +286,7 @@ def _clean_snippet(text: str) -> str:
     t = re.sub(r"\boc_[a-zA-Z0-9]+\b", "", t)
     t = re.sub(r"[（(]\s*[）)]", "", t)
     t = re.sub(r"[ \t]{2,}", " ", t)
-    return t.strip()
+    return strip_internal_leak(t.strip())
 
 
 def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str] | None = None) -> str:
@@ -385,18 +428,14 @@ def format_columns(
 
 
 def render_work_answer(columns: dict[str, str]) -> str:
-    labels = {
-        "FACT": "我查到的",
-        "ANALYSIS": "怎么串起来看",
-        "OPINION": "我的判断",
-        "SUGGESTION": "建议下一步",
-    }
-    blocks: list[str] = ["按你的目标，我分几块说："]
-    for k in ("FACT", "ANALYSIS", "OPINION", "SUGGESTION"):
-        v = (columns.get(k) or "").strip()
-        if v:
-            blocks.append(f"**{labels[k]}**\n{v}")
-    return sanitize("\n\n".join(blocks).strip())
+    """LLM 失败兜底：只出清洗后的事实，禁止「按你的目标 / 我查到的」套话分栏。"""
+    fact = strip_internal_leak((columns.get("FACT") or "").strip())
+    if not fact:
+        return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
+    # 去掉分栏装饰后若只剩空壳标签
+    if fact in ("【已上线周报】", "【飞书侧】", "【其他】"):
+        return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
+    return sanitize(fact)
 
 
 def _history_block(session: Any, *, limit: int = 6) -> str:

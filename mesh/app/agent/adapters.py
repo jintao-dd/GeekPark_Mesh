@@ -308,6 +308,36 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
     return out
 
 
+_META_ISSUE_KEYS = frozenset({"检索范围", "查询说明", "检索说明", "检索路径"})
+_META_SECTION_KEYS = frozenset({"检索范围", "查询说明", "检索说明", "检索路径"})
+# 查询说明正文里喂给 LLM 的指令腔，绝不能进用户可见答复
+_LLM_INSTR_TAIL_RE = re.compile(
+    r"(?:请只根据下列结果回答|若列表为空，明确说|不要编造未列出的主体).*$"
+)
+
+
+def _is_query_meta_ctx(ctx: dict) -> bool:
+    issue = str(ctx.get("期号") or "").strip()
+    sec = str(ctx.get("章节") or "").strip()
+    title = str(ctx.get("标题") or "").strip()
+    if issue in _META_ISSUE_KEYS or sec in _META_SECTION_KEYS:
+        return True
+    if "非全文模糊检索" in title or title.startswith("本答案由主体"):
+        return True
+    return False
+
+
+def _humanize_query_preamble(body: str) -> str:
+    """保留确定性口径（共 N 个 / 查询类型），剥掉「请只根据下列…」指令尾。"""
+    t = (body or "").strip()
+    if not t:
+        return ""
+    t = _LLM_INSTR_TAIL_RE.sub("", t).strip()
+    t = re.sub(r"请直接回答\s*\d+[，,].*$", "", t).strip()
+    t = re.sub(r"[。；;]\s*$", "。", t)
+    return t
+
+
 def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
     """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
 
@@ -317,8 +347,7 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
     for ctx in (contexts or []):
         if not isinstance(ctx, dict):
             continue
-        sec = str(ctx.get("章节") or "")
-        if sec in ("检索范围", "查询说明", "检索说明", "检索路径"):
+        if _is_query_meta_ctx(ctx):
             continue
         title = (ctx.get("标题") or ctx.get("title") or "").strip()
         body = (ctx.get("内容") or ctx.get("body") or "").strip()
@@ -388,14 +417,14 @@ def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 48) ->
     for ctx in contexts or []:
         if not isinstance(ctx, dict):
             continue
-        sec = str(ctx.get("章节") or "")
         issue = str(ctx.get("期号") or "")
         title = str(ctx.get("标题") or "").strip()
         body = str(ctx.get("内容") or "").strip()
         team = str(ctx.get("归属团队") or ctx.get("团队") or "").strip()
-        if issue == "查询说明" or sec in ("结构化检索", "查询说明"):
-            if not head and body:
-                head = body
+        if _is_query_meta_ctx(ctx) or issue == "查询说明":
+            cleaned = _humanize_query_preamble(body)
+            if not head and cleaned:
+                head = cleaned
             continue
         if not (title or body):
             continue
