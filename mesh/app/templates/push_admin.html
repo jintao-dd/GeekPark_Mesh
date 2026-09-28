@@ -29,6 +29,7 @@
 .push-tag.on{background:#ECFDF3;color:#166534}
 .push-tag.off{background:#FEF3F2;color:#B42318}
 .btn.is-busy{opacity:.55;pointer-events:none}
+.btn.is-muted{opacity:.72}
 </style>
 {% endblock %}
 {% block body %}
@@ -171,10 +172,10 @@
       <div id="formal-push-recipients" class="push-row" style="margin:0;gap:6px"></div>
       <p class="hint" style="margin:8px 0 0">「生效预设」= 每人按自己的个人/部门/公司题<strong>分别成文</strong>（内容可能不同）。「自定义文案」= 正文相同，仅称呼不同。</p>
     </div>
-    <p class="hint" style="grid-column:1/-1;margin:0">全员按飞书 OpenAPI 拉通讯录，不限 Web 登录用户。</p>
+    <p class="hint" style="grid-column:1/-1;margin:0">步骤：选受众 → 点「预览受众」（全员首次约 20 秒）→ 勾确认（若全员）→ 「正式推送」。未预览时点正式推送会提示。</p>
     <div class="push-row" style="grid-column:1/-1">
       <button class="btn" type="button" id="btn-formal-preview">预览受众</button>
-      <button class="btn pri" type="button" id="btn-formal-send" disabled>正式推送</button>
+      <button class="btn pri is-muted" type="button" id="btn-formal-send" title="请先点「预览受众」">正式推送（请先预览）</button>
       <span class="muted" id="formal-preview-summary"></span>
     </div>
     <p class="hint" id="formal-preview-list" style="grid-column:1/-1;display:none"></p>
@@ -604,6 +605,20 @@
   });
 
   var formalState = { token: '', audience: null, summary: '' };
+  function setFormalSendReady(ready){
+    var sendBtn = document.getElementById('btn-formal-send');
+    if (!sendBtn) return;
+    sendBtn.disabled = false; // 始终可点，未预览时点一下会提示
+    if (ready) {
+      sendBtn.classList.remove('is-muted');
+      sendBtn.textContent = '正式推送';
+      sendBtn.title = '';
+    } else {
+      sendBtn.classList.add('is-muted');
+      sendBtn.textContent = '正式推送（请先预览）';
+      sendBtn.title = '请先点「预览受众」';
+    }
+  }
   function syncFormalAudienceUI(){
     var kindEl = document.getElementById('formal-audience-kind');
     if (!kindEl) return;
@@ -616,8 +631,8 @@
     if (usersWrap) usersWrap.style.display = kind === 'users' ? '' : 'none';
     if (kind === 'users') renderPushRecipients();
     formalState.token = '';
-    var sendBtn = document.getElementById('btn-formal-send');
-    if (sendBtn) sendBtn.disabled = true;
+    formalState.audience = null;
+    setFormalSendReady(false);
     var sum = document.getElementById('formal-preview-summary');
     if (sum) sum.textContent = '';
     var list = document.getElementById('formal-preview-list');
@@ -649,6 +664,12 @@
       btnPrev.disabled = true; btnPrev.classList.add('is-busy');
       var audience = buildFormalAudience();
       var ck = (document.getElementById('content_kind') || {}).value || 'effective_presets';
+      if (audience.kind === 'company') {
+        btnPrev.textContent = '预览中（全员通讯录约 20 秒）…';
+        flash(true, '正在拉飞书通讯录，请稍候…');
+      } else {
+        btnPrev.textContent = '预览中…';
+      }
       var data = await api('/api/admin/push/preview', {
         method: 'POST',
         body: { audience: audience, content_kind: ck },
@@ -677,25 +698,29 @@
         list.textContent = names.length ? ('前 ' + names.length + ' 人：' + names.join('、')) : '受众为空';
         list.style.display = '';
       }
-      var sendBtn = document.getElementById('btn-formal-send');
-      if (sendBtn) sendBtn.disabled = !formalState.token || !(data.n_with_open_id > 0);
-      flash(true, '受众已预览，可正式推送');
+      setFormalSendReady(!!formalState.token && (data.n_with_open_id > 0));
+      flash(true, '受众已预览，可点正式推送');
     } catch (err) {
+      setFormalSendReady(false);
       flash(false, String(err.message||err));
     } finally {
       btnPrev.disabled = false; btnPrev.classList.remove('is-busy');
+      btnPrev.textContent = '预览受众';
     }
   });
   var btnFormal = document.getElementById('btn-formal-send');
   if (btnFormal) btnFormal.addEventListener('click', async function(){
     if (!formalState.token || !formalState.audience) {
-      flash(false, '请先预览受众');
+      flash(false, '请先点「预览受众」，再正式推送');
+      var prevBtn = document.getElementById('btn-formal-preview');
+      if (prevBtn) prevBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     var kind = formalState.audience.kind || '';
     var ackEl = document.getElementById('formal-company-ack');
     if (kind === 'company' && !(ackEl && ackEl.checked)) {
       flash(false, '全员推送请勾选确认影响范围');
+      if (ackEl) ackEl.focus();
       return;
     }
     var bodyLines = (document.getElementById('formal-preview-summary') || {}).textContent || '';
@@ -707,6 +732,7 @@
     if (!ok) return;
     try {
       btnFormal.disabled = true; btnFormal.classList.add('is-busy'); btnFormal.textContent = '推送中…';
+      flash(true, '正式推送进行中（每人单独成文，可能较久）…');
       var ck = (document.getElementById('content_kind') || {}).value || 'effective_presets';
       var data = await api('/api/admin/push/send', {
         method: 'POST',
@@ -721,17 +747,19 @@
       });
       // token 服务端已消费；无论成败都需重新预览
       formalState.token = '';
-      var sendBtn2 = document.getElementById('btn-formal-send');
-      if (sendBtn2) sendBtn2.disabled = true;
+      setFormalSendReady(false);
       await reloadLogs();
       if (!data.ok) throw new Error(data.error || '正式推送失败');
       syncFormalAudienceUI();
       flash(true, '正式推送完成：成功 ' + (data.n_sent||0) + '，跳过 ' + (data.n_skipped||0) + '，失败 ' + (data.n_failed||0));
       document.getElementById('logs').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
+      setFormalSendReady(false);
       flash(false, String(err.message||err) + '（请重新预览后再推）');
     } finally {
-      btnFormal.classList.remove('is-busy'); btnFormal.textContent = '正式推送';
+      btnFormal.disabled = false; btnFormal.classList.remove('is-busy');
+      if (!formalState.token) setFormalSendReady(false);
+      else { btnFormal.textContent = '正式推送'; btnFormal.classList.remove('is-muted'); }
     }
   });
 
