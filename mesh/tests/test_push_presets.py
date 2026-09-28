@@ -403,10 +403,24 @@ def test_formal_requires_company_ack(push_db, monkeypatch):
     monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
     _user(con, display="全员甲", team="编辑部", open_id="ou_co_a")
     con.commit()
+
+    def fake_dir(*, force=False):
+        return [], [
+            {"name": "全员甲", "open_id": "ou_co_a", "department_ids": []},
+            {"name": "仅通讯录乙", "open_id": "ou_dir_only", "department_ids": []},
+        ]
+
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory", fake_dir
+    )
     prev = push_service.preview_formal_push(
         con, audience={"kind": "company"}, content_kind="custom"
     )
     assert prev["ok"] is True
+    assert prev["audience_source"] == "feishu_directory"
+    assert prev["n_users"] == 2
+    assert prev["n_matched_mesh"] == 1
+    assert prev["n_directory_only"] == 1
     out = push_service.send_formal_push(
         con,
         audience={"kind": "company"},
@@ -418,6 +432,77 @@ def test_formal_requires_company_ack(push_db, monkeypatch):
     )
     assert out["ok"] is False
     assert "company_ack" in (out.get("error") or "")
+
+
+def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    _user(con, display="甲", team="编辑部", open_id="ou_co_a")
+    presets.create_preset(
+        con,
+        title="公司题",
+        question_template="公司近况",
+        scope="company",
+        created_by=1,
+    )
+    con.commit()
+
+    def fake_dir(*, force=False):
+        return [], [
+            {"name": "甲", "open_id": "ou_co_a", "department_ids": []},
+            {"name": "乙未绑", "open_id": "ou_dir_b", "department_ids": []},
+        ]
+
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory", fake_dir
+    )
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *a, **k: ("公司近况", "答：本周进展"),
+    )
+    prev = push_service.preview_formal_push(
+        con, audience={"kind": "company"}, content_kind="effective_presets"
+    )
+    assert prev["ok"] is True
+    assert prev["n_with_open_id"] == 2
+
+    bodies = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        bodies.append((receive_id, content))
+        return {"message_id": "om_" + receive_id[-4:]}
+
+    out = push_service.send_formal_push(
+        con,
+        audience={"kind": "company"},
+        confirm_token=prev["confirm_token"],
+        content_kind="effective_presets",
+        company_ack=True,
+        send_fn=fake_send,
+    )
+    assert out["ok"] is True
+    assert out["n_sent"] == 2
+    assert {r for r, _ in bodies} == {"ou_co_a", "ou_dir_b"}
+    for rid, card in bodies:
+        title = card.get("header", {}).get("title", {}).get("content") or ""
+        # answer_card 结构：elements[0].text.content
+        text = card["elements"][0]["text"]["content"]
+        assert "公园新事件" in title or "公园新事件" in str(card)
+        assert "随手看看公园新事件" in text
+        assert "生效来源" not in text
+        assert "Mesh 预设推送" not in text
+        if rid == "ou_co_a":
+            assert text.startswith("甲，随手看看公园新事件")
+        if rid == "ou_dir_b":
+            assert text.startswith("乙未绑，随手看看公园新事件")
+
+
+def test_brief_intro_helper():
+    assert push_service.brief_intro("张三") == "张三，随手看看公园新事件"
+    assert push_service.brief_intro("") == "同事，随手看看公园新事件"
+    wrapped = push_service.wrap_push_body("李四", "正文一段")
+    assert wrapped.startswith("李四，随手看看公园新事件")
+    assert "正文一段" in wrapped
 
 
 def test_formal_disabled_returns_error(push_db, monkeypatch):

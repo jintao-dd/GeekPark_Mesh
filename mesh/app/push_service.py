@@ -25,6 +25,10 @@ _COOLDOWN_LOCK = threading.Lock()
 _LAST_COMPANY_FORMAL_AT = 0.0
 _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 
+# 用户可见卡片：简报语气，避免「派任务」感
+PUSH_CARD_TITLE = "公园新事件"
+PUSH_BRIEF_TAIL = "随手看看公园新事件"
+
 
 def formal_enabled() -> bool:
     return (os.environ.get("MESH_PUSH_FORMAL_ENABLED") or "").strip().lower() in (
@@ -33,6 +37,23 @@ def formal_enabled() -> bool:
         "yes",
         "on",
     )
+
+
+def brief_intro(display: str) -> str:
+    """推送开头：带称呼的简报语。"""
+    name = (display or "").strip() or "同事"
+    return f"{name}，{PUSH_BRIEF_TAIL}"
+
+
+def wrap_push_body(display: str, body: str) -> str:
+    """在正文前加称呼开头；已有同开头则不重复。"""
+    text = (body or "").strip()
+    intro = brief_intro(display)
+    if not text:
+        return intro
+    if text.startswith(intro) or text.startswith(f"{(display or '').strip()}，"):
+        return text
+    return f"{intro}\n\n{text}"
 
 
 def schedule_generate_enabled() -> bool:
@@ -104,10 +125,101 @@ def _audience_fingerprint(norm: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
-def resolve_audience_users(con, audience: dict | None) -> tuple[list[dict], dict[str, Any]]:
-    """解析正式推送受众。返回 (users, normalized_audience)。"""
+def _mesh_users_by_open_id(con) -> dict[str, dict[str, Any]]:
+    rows = con.execute(
+        """SELECT id, username, display, team, role, feishu_open_id FROM users
+           WHERE feishu_open_id IS NOT NULL AND feishu_open_id != ''"""
+    ).fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        d = dict(r)
+        oid = str(d.get("feishu_open_id") or "").strip()
+        if oid:
+            out[oid] = d
+    return out
+
+
+def _mesh_team_for_directory_person(
+    person: dict[str, Any],
+    *,
+    parent_lookup: dict[str, str],
+) -> str:
+    try:
+        from .agent.dept_team_map import map_department_ids
+
+        ids = [str(x).strip() for x in (person.get("department_ids") or []) if str(x).strip()]
+        teams = map_department_ids(ids, parent_lookup=parent_lookup)
+        return (teams[0] if teams else "").strip()
+    except Exception:
+        return ""
+
+
+def _resolve_company_from_directory(con) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """全员 = 飞书通讯录（应用可见范围），Mesh users 仅用于绑定预设/日志。"""
+    from .agent.feishu_hands import org_directory as od
+
+    try:
+        departments, people = od.load_directory(force=False)
+    except Exception as e:
+        raise ValueError(f"飞书通讯录不可用：{e}") from e
+    if not people:
+        raise ValueError("飞书通讯录为空（检查应用通讯录权限范围）")
+
+    parent_lookup = {
+        str(d.get("open_department_id") or "").strip(): str(
+            d.get("parent_department_id") or ""
+        ).strip()
+        for d in departments or []
+        if str(d.get("open_department_id") or "").strip()
+    }
+    by_oid = _mesh_users_by_open_id(con)
+    users: list[dict[str, Any]] = []
+    n_matched = 0
+    for p in people:
+        if not isinstance(p, dict):
+            continue
+        oid = str(p.get("open_id") or "").strip()
+        if not oid:
+            continue
+        name = str(p.get("name") or "").strip()
+        mesh = by_oid.get(oid)
+        if mesh:
+            n_matched += 1
+            u = dict(mesh)
+            if name and not (u.get("display") or "").strip():
+                u["display"] = name
+            u["audience_source"] = "feishu_directory+mesh"
+            users.append(u)
+            continue
+        team = _mesh_team_for_directory_person(p, parent_lookup=parent_lookup)
+        users.append(
+            {
+                "id": None,
+                "username": "",
+                "display": name or oid,
+                "team": team,
+                "role": "viewer",
+                "feishu_open_id": oid,
+                "audience_source": "feishu_directory",
+            }
+        )
+    users.sort(key=lambda u: str(u.get("display") or u.get("feishu_open_id") or ""))
+    meta = {
+        "audience_source": "feishu_directory",
+        "n_directory": len(users),
+        "n_matched_mesh": n_matched,
+        "n_directory_only": len(users) - n_matched,
+    }
+    return users, meta
+
+
+def resolve_audience_users(
+    con, audience: dict | None
+) -> tuple[list[dict], dict[str, Any], dict[str, Any]]:
+    """解析正式推送受众。返回 (users, normalized_audience, meta)。"""
     norm = _normalize_audience(audience)
     kind = norm["kind"]
+    meta: dict[str, Any] = {"audience_source": "mesh_users"}
     if kind == "team":
         rows = con.execute(
             """SELECT id, username, display, team, role, feishu_open_id FROM users
@@ -115,22 +227,38 @@ def resolve_audience_users(con, audience: dict | None) -> tuple[list[dict], dict
                ORDER BY id""",
             (norm["team"],),
         ).fetchall()
-    elif kind == "company":
-        rows = con.execute(
-            """SELECT id, username, display, team, role, feishu_open_id FROM users
-               WHERE role IN ('viewer','editor','admin','owner')
-               ORDER BY id"""
-        ).fetchall()
-    else:
-        ids = norm["user_ids"]
-        placeholders = ",".join("?" for _ in ids)
-        rows = con.execute(
-            f"""SELECT id, username, display, team, role, feishu_open_id FROM users
-                WHERE id IN ({placeholders})
-                ORDER BY id""",
-            tuple(ids),
-        ).fetchall()
-    return [dict(r) for r in rows], norm
+        return [dict(r) for r in rows], norm, meta
+    if kind == "company":
+        users, cmeta = _resolve_company_from_directory(con)
+        meta.update(cmeta)
+        return users, norm, meta
+    ids = norm["user_ids"]
+    placeholders = ",".join("?" for _ in ids)
+    rows = con.execute(
+        f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+            WHERE id IN ({placeholders})
+            ORDER BY id""",
+        tuple(ids),
+    ).fetchall()
+    return [dict(r) for r in rows], norm, meta
+
+
+def _recipient_snapshot(users: list[dict]) -> list[dict[str, Any]]:
+    """预览时冻结收件人，正式发送不再重拉通讯录。"""
+    out: list[dict[str, Any]] = []
+    for u in users:
+        out.append(
+            {
+                "id": u.get("id"),
+                "username": u.get("username") or "",
+                "display": u.get("display") or u.get("username") or "",
+                "team": u.get("team") or "",
+                "role": u.get("role") or "viewer",
+                "feishu_open_id": (u.get("feishu_open_id") or "").strip(),
+                "audience_source": u.get("audience_source") or "",
+            }
+        )
+    return out
 
 
 def _purge_expired_tokens(now: float | None = None) -> None:
@@ -146,6 +274,7 @@ def issue_confirm_token(
     content_kind: str,
     fingerprint: str,
     n_users: int,
+    recipients: list[dict[str, Any]] | None = None,
 ) -> str:
     token = secrets.token_urlsafe(24)
     with _TOKEN_LOCK:
@@ -156,6 +285,7 @@ def issue_confirm_token(
             "audience": audience,
             "content_kind": (content_kind or "effective_presets").strip(),
             "n_users": int(n_users),
+            "recipients": list(recipients or []),
         }
     return token
 
@@ -165,26 +295,27 @@ def consume_confirm_token(
     *,
     audience: dict[str, Any],
     content_kind: str,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, list[dict[str, Any]]]:
     tok = (token or "").strip()
     if not tok:
-        return False, "缺少 confirm_token（请先预览受众）"
+        return False, "缺少 confirm_token（请先预览受众）", []
     fp = _audience_fingerprint(audience)
     ck = (content_kind or "effective_presets").strip()
     with _TOKEN_LOCK:
         _purge_expired_tokens()
         row = _CONFIRM_TOKENS.get(tok)
         if not row:
-            return False, "confirm_token 无效或已过期，请重新预览"
+            return False, "confirm_token 无效或已过期，请重新预览", []
         if float(row.get("exp") or 0) < time.time():
             _CONFIRM_TOKENS.pop(tok, None)
-            return False, "confirm_token 已过期，请重新预览"
+            return False, "confirm_token 已过期，请重新预览", []
         if not hmac.compare_digest(str(row.get("fingerprint") or ""), fp):
-            return False, "受众与预览不一致，请重新预览"
+            return False, "受众与预览不一致，请重新预览", []
         if str(row.get("content_kind") or "") != ck:
-            return False, "内容类型与预览不一致，请重新预览"
+            return False, "内容类型与预览不一致，请重新预览", []
+        recipients = list(row.get("recipients") or [])
         _CONFIRM_TOKENS.pop(tok, None)
-    return True, ""
+    return True, "", recipients
 
 
 def preview_formal_push(
@@ -197,15 +328,20 @@ def preview_formal_push(
     if not formal_enabled():
         return {"ok": False, "error": "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）"}
     try:
-        users, norm = resolve_audience_users(con, audience)
+        users, norm, meta = resolve_audience_users(con, audience)
     except ValueError as e:
         return {"ok": False, "error": str(e)}
     with_oid = [u for u in users if (u.get("feishu_open_id") or "").strip()]
     without = [u for u in users if not (u.get("feishu_open_id") or "").strip()]
     fp = _audience_fingerprint(norm)
     ck = (content_kind or "effective_presets").strip()
+    snap = _recipient_snapshot(users)
     token = issue_confirm_token(
-        audience=norm, content_kind=ck, fingerprint=fp, n_users=len(users)
+        audience=norm,
+        content_kind=ck,
+        fingerprint=fp,
+        n_users=len(users),
+        recipients=snap,
     )
     preview = []
     for u in users[:20]:
@@ -217,6 +353,7 @@ def preview_formal_push(
                 "team": u.get("team") or "",
                 "feishu_open_id": (oid[:8] + "…") if oid else "",
                 "has_open_id": bool(oid),
+                "audience_source": u.get("audience_source") or meta.get("audience_source") or "",
             }
         )
     return {
@@ -228,6 +365,9 @@ def preview_formal_push(
         "n_users": len(users),
         "n_with_open_id": len(with_oid),
         "n_skip_no_open_id": len(without),
+        "n_matched_mesh": int(meta.get("n_matched_mesh") or 0),
+        "n_directory_only": int(meta.get("n_directory_only") or 0),
+        "audience_source": meta.get("audience_source") or "mesh_users",
         "preview": preview,
         "fingerprint": fp,
     }
@@ -258,7 +398,8 @@ def _send_one_user(
     operator_user_id: int | None,
     audience_kind: str,
     send_fn: SendFn,
-    header_prefix: str,
+    mode: str = "formal",
+    card_template: str = "blue",
 ) -> dict[str, Any]:
     open_id = (user.get("feishu_open_id") or "").strip()
     display = user.get("display") or user.get("username") or f"user#{user.get('id')}"
@@ -270,7 +411,7 @@ def _send_one_user(
             answer_snippet="",
             ok=0,
             error="无 feishu_open_id，已跳过",
-            mode="formal",
+            mode=mode,
             feishu_open_id="",
             receive_display=str(display),
             audience_kind=audience_kind,
@@ -290,8 +431,9 @@ def _send_one_user(
         body = (custom_text or "").strip()
         if not body:
             return {"ok": False, "error": "自定义文案为空", "user_id": user.get("id")}
+        body = wrap_push_body(str(display), body)
     else:
-        effective, source = presets.resolve_effective_presets(con, user)
+        effective, _source = presets.resolve_effective_presets(con, user)
         body, preset_ids, err = _build_body_from_presets(con, user, effective)
         if err:
             presets.insert_push_log(
@@ -301,7 +443,7 @@ def _send_one_user(
                 answer_snippet="",
                 ok=0,
                 error=err,
-                mode="formal",
+                mode=mode,
                 feishu_open_id=open_id,
                 receive_display=str(display),
                 audience_kind=audience_kind,
@@ -315,15 +457,12 @@ def _send_one_user(
                 "user_id": user.get("id"),
                 "error": err,
             }
-        src_label = {"user": "个人", "team": "部门", "company": "公司默认"}.get(
-            source, source
-        )
-        body = f"{header_prefix}· 生效来源：{src_label}\n\n{body}"
+        body = wrap_push_body(str(display), body)
 
     card = feishu_cards.answer_card(
         display_text=body,
-        title="Mesh 推送",
-        template="blue",
+        title=PUSH_CARD_TITLE,
+        template=card_template,
         query="",
     )
     try:
@@ -340,7 +479,7 @@ def _send_one_user(
             user_id=user.get("id"),
             answer_snippet=body[:500],
             ok=1,
-            mode="formal",
+            mode=mode,
             feishu_open_id=open_id,
             receive_display=str(display),
             message_id=mid,
@@ -364,7 +503,7 @@ def _send_one_user(
             answer_snippet=body[:500],
             ok=0,
             error=str(e)[:200],
-            mode="formal",
+            mode=mode,
             feishu_open_id=open_id,
             receive_display=str(display),
             audience_kind=audience_kind,
@@ -386,22 +525,30 @@ def send_formal_push(
     company_ack: bool = False,
     send_fn: SendFn | None = None,
 ) -> dict[str, Any]:
-    """正式推送：必须 confirm_token；受众与预览指纹一致；无 open_id 跳过记 log。"""
+    """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。"""
     if not formal_enabled():
         return {"ok": False, "error": "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）"}
     content_kind = (content_kind or "effective_presets").strip()
     if content_kind == "custom" and not (custom_text or "").strip():
         return {"ok": False, "error": "自定义文案为空"}
     try:
-        users, norm = resolve_audience_users(con, audience)
+        norm = _normalize_audience(audience)
     except ValueError as e:
         return {"ok": False, "error": str(e)}
 
-    ok_tok, tok_err = consume_confirm_token(
+    ok_tok, tok_err, recipients = consume_confirm_token(
         confirm_token, audience=norm, content_kind=content_kind
     )
     if not ok_tok:
         return {"ok": False, "error": tok_err}
+    if recipients:
+        users = recipients
+    else:
+        # 兼容旧 token（无快照）：再解析一次
+        try:
+            users, _norm2, _meta = resolve_audience_users(con, audience)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
 
     if norm["kind"] == "company":
         if not _truthy(company_ack):
@@ -414,7 +561,6 @@ def send_formal_push(
             return {"ok": False, "error": cool_err}
 
     sender = send_fn or feishu_api.send_message
-    header = "Mesh 预设推送（正式）"
     sent_ok = 0
     skipped = 0
     failed = 0
@@ -428,7 +574,8 @@ def send_formal_push(
             operator_user_id=operator_user_id,
             audience_kind=norm["kind"],
             send_fn=sender,
-            header_prefix=header,
+            mode="formal",
+            card_template="blue",
         )
         details.append(one)
         if one.get("ok"):
@@ -481,97 +628,40 @@ def send_test_push(
                 f"（需 feishu_open_id={presets.PUSH_TEST_OPEN_ID}）"
             ),
         }
-    open_id = presets.PUSH_TEST_OPEN_ID  # 硬闸：永不改用其它 id
-    display = presets.PUSH_TEST_DISPLAY
+    # 硬闸：永不改用其它 id / 显示名
+    user = dict(recipient)
+    user["feishu_open_id"] = presets.PUSH_TEST_OPEN_ID
+    user["display"] = presets.PUSH_TEST_DISPLAY
 
     content_kind = (content_kind or "effective_presets").strip()
-    preset_ids: list[int] = []
-    body = ""
-    err = ""
-    if content_kind == "custom":
-        body = (custom_text or "").strip()
-        if not body:
-            return {"ok": False, "error": "自定义文案为空"}
-    else:
-        effective, source = presets.resolve_effective_presets(con, recipient)
-        body, preset_ids, err = _build_body_from_presets(con, recipient, effective)
-        if err:
-            presets.insert_push_log(
-                con,
-                preset_id=preset_ids[0] if preset_ids else 0,
-                user_id=recipient.get("id"),
-                answer_snippet="",
-                ok=0,
-                error=err,
-                mode="test",
-                feishu_open_id=open_id,
-                receive_display=display,
-                audience_kind="test",
-                content_kind=content_kind,
-                operator_user_id=operator_user_id,
-            )
-            return {"ok": False, "error": err, "source": source, "receive_id": open_id}
-        header = (
-            "Mesh 预设推送（测试）· 生效来源："
-            + {"user": "个人", "team": "部门", "company": "公司默认"}.get(source, source)
-        )
-        body = f"{header}\n\n{body}"
+    if content_kind == "custom" and not (custom_text or "").strip():
+        return {"ok": False, "error": "自定义文案为空"}
 
-    card = feishu_cards.answer_card(
-        display_text=body,
-        title="Mesh 推送",
-        template="green",
-        query="",
+    one = _send_one_user(
+        con,
+        user=user,
+        content_kind=content_kind,
+        custom_text=custom_text,
+        operator_user_id=operator_user_id,
+        audience_kind="test",
+        send_fn=send_fn or feishu_api.send_message,
+        mode="test",
+        card_template="green",
     )
-    sender = send_fn or feishu_api.send_message
-    try:
-        sent = sender(
-            receive_id=open_id,
-            receive_id_type="open_id",
-            msg_type="interactive",
-            content=card,
-        )
-        mid = str((sent or {}).get("message_id") or "")
-        presets.insert_push_log(
-            con,
-            preset_id=preset_ids[0] if preset_ids else 0,
-            user_id=recipient.get("id"),
-            answer_snippet=body[:500],
-            ok=1,
-            mode="test",
-            feishu_open_id=open_id,
-            receive_display=display,
-            message_id=mid,
-            audience_kind="test",
-            content_kind=content_kind,
-            preset_ids=",".join(str(x) for x in preset_ids),
-            operator_user_id=operator_user_id,
-        )
+    if one.get("ok"):
         return {
             "ok": True,
-            "receive_id": open_id,
-            "receive_display": display,
-            "message_id": mid,
-            "preset_ids": preset_ids,
-            "n_chars": len(body),
+            "receive_id": presets.PUSH_TEST_OPEN_ID,
+            "receive_display": presets.PUSH_TEST_DISPLAY,
+            "message_id": one.get("message_id") or "",
+            "preset_ids": [],
+            "n_chars": int(one.get("n_chars") or 0),
         }
-    except Exception as e:
-        presets.insert_push_log(
-            con,
-            preset_id=preset_ids[0] if preset_ids else 0,
-            user_id=recipient.get("id"),
-            answer_snippet=body[:500],
-            ok=0,
-            error=str(e)[:200],
-            mode="test",
-            feishu_open_id=open_id,
-            receive_display=display,
-            audience_kind="test",
-            content_kind=content_kind,
-            preset_ids=",".join(str(x) for x in preset_ids),
-            operator_user_id=operator_user_id,
-        )
-        return {"ok": False, "error": str(e)[:300], "receive_id": open_id}
+    return {
+        "ok": False,
+        "error": one.get("error") or one.get("reason") or "推送失败",
+        "receive_id": presets.PUSH_TEST_OPEN_ID,
+    }
 
 
 def recent_logs(con, limit: int = 30) -> list[dict]:
