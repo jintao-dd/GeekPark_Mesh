@@ -1,6 +1,7 @@
 """预设生效优先级 + 测试推送硬闸。"""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -536,13 +537,24 @@ def test_brief_intro_helper():
     assert push_service.brief_intro("张三") == "Hi，张三，塞你张小纸条——"
     assert push_service.brief_intro("") == "Hi，同事，塞你张小纸条——"
     assert push_service.brief_intro("杜锦涛").startswith("Hi，锦涛，")
-    wrapped = push_service.wrap_push_body("李四", "正文一段")
+    wrapped = push_service.wrap_push_body("李四", "正文一段\n\n——")
     assert wrapped.startswith("Hi，李四，塞你张小纸条——")
     assert "正文一段" in wrapped
     assert "八成跟你脱不开干系" in wrapped
     assert "What's New" in wrapped
     assert "by GeekPark Mesh" in wrapped
     assert "字迹潦草" in wrapped
+    # 三条分隔线都在；文末 —— 被剥掉，不跟分隔线叠
+    assert wrapped.count(push_service.PUSH_SEP) == 3
+    assert not wrapped.rstrip().endswith("——")
+    # 结构：正文后 sep → CTA → 链 → sep → 免责 → by
+    i_body = wrapped.index("正文一段")
+    i_cta = wrapped.index("What's New")
+    i_disclaimer = wrapped.index("字迹潦草")
+    seps = [m.start() for m in re.finditer(re.escape(push_service.PUSH_SEP), wrapped)]
+    assert len(seps) == 3
+    assert seps[0] < i_body < seps[1] < i_cta < seps[2] < i_disclaimer
+
 
 
 def test_multi_users_audience_push(push_db, monkeypatch):

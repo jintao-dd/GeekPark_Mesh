@@ -30,7 +30,8 @@ _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 PUSH_CARD_TITLE = "Mesh 小纸条"
 PUSH_BRIEF_TAIL = "塞你张小纸条——"
 PUSH_INTRO_LINE = "最近有这么几件事，八成跟你脱不开干系，展开看看："
-PUSH_SEP = "-------------------------"
+# 飞书 lark_md 会把纯 ASCII --- 吃成 HR；用全角－保证卡片里仍能看见这条线
+PUSH_SEP = "－－－－－－－－－－－－－－－"
 PUSH_CTA_HEAD = (
     "近期别的团队还有哪些大小事正在发生？\n"
     "极客公园 What's New 一键直达↓"
@@ -40,6 +41,7 @@ PUSH_DISCLAIMER = (
 )
 PUSH_SIGN = "by GeekPark Mesh"
 PUSH_ISSUE_LIMIT_DEFAULT = 2
+_RE_TRAILING_EMDASH = re.compile(r"(?:\n\s*)?[—－-]{2,}\s*$")
 
 # 内置常用称呼映射；roster 里的 aliases 是反向的 alias→canonical，
 # 这里取 canonical→友好称呼（取 aliases 第一个）。
@@ -125,13 +127,13 @@ def whats_new_link_lines(con, *, limit: int | None = None) -> list[str]:
             continue
         label = issue_display_date(iss) or slug
         url = f"{base}/{slug}" if base else f"/{slug}"
-        # 飞书 lark_md：可点链接 + 括号日期
-        lines.append(f"🔗 [{url}]({url})（{label}）")
+        # 与约定模板一致：🔗 链接（发布日期）
+        lines.append(f"🔗 {url}（{label}）")
     return lines
 
 
 def wrap_push_body(display: str, body: str, *, con=None) -> str:
-    """小纸条成文：招呼 + 导语 + 分隔 + 正文 + What's New 链 + 免责 + 署名。"""
+    """小纸条成文：招呼 + 导语 + 分隔×3 + 正文 + What's New 链 + 免责 + 署名。"""
     text = (body or "").strip()
     # 已是完整模板则不重复包
     if PUSH_SIGN in text and "塞你张小纸条" in text:
@@ -143,6 +145,8 @@ def wrap_push_body(display: str, body: str, *, con=None) -> str:
         text = text[len(intro) :].lstrip("\n")
     elif text.startswith(f"Hi，{nick}"):
         text = re.sub(r"^Hi，[^\n]+\n*", "", text, count=1).strip()
+    # mouth 常在文末甩「——」，避免和分隔线叠在一起
+    text = _RE_TRAILING_EMDASH.sub("", text).rstrip()
     core = text or "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
     parts = [
         intro,
@@ -167,6 +171,7 @@ def wrap_push_body(display: str, body: str, *, con=None) -> str:
     parts.extend(
         [
             PUSH_SEP,
+            "",
             PUSH_DISCLAIMER,
             "",
             PUSH_SIGN,
@@ -660,7 +665,7 @@ def _send_one_user(
             con,
             preset_id=used_ids[0] if used_ids else 0,
             user_id=user.get("id"),
-            answer_snippet=body[:500],
+            answer_snippet=body[:2000],
             ok=1,
             mode=mode,
             feishu_open_id=open_id,
@@ -683,7 +688,7 @@ def _send_one_user(
             con,
             preset_id=used_ids[0] if used_ids else 0,
             user_id=user.get("id"),
-            answer_snippet=body[:500] if body else "",
+            answer_snippet=body[:2000] if body else "",
             ok=0,
             error=str(e)[:300],
             mode=mode,
