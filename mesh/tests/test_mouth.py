@@ -104,3 +104,31 @@ def test_sanitize_marks_bare_issue_brackets_as_period():
     assert "[2026-09-15 期]" in out
     # 已带「期」的不重复叠字
     assert "[2026-09-15 期 期]" not in out
+
+
+def test_humanize_ref_skips_item_and_maps_display():
+    from app.agent.feishu_reply import _humanize_ref, _issue_periods_from_refs
+
+    assert _humanize_ref("ev:item:4251") == ""
+    assert _humanize_ref("ev:chunk:abc") == ""
+    assert _humanize_ref("ev:ctx:2026-08-17:3", display_map={"2026-08-17": "2026.8.31"}) == "2026.8.31 期"
+    periods = _issue_periods_from_refs(
+        ["ev:item:1", "ev:ctx:2026-08-17:0", "ev:2026-09-15:item:2"],
+        display_map={"2026-08-17": "2026.8.31", "2026-09-15": "2026.9.22"},
+    )
+    assert "item" not in "".join(periods)
+    assert "2026.8.31" in periods
+    assert "2026.9.22" in periods
+
+
+def test_rewrite_slugs_to_display_periods():
+    from app.issue_period import rewrite_slugs_to_display_periods
+
+    mapping = {"2026-08-17": "2026.8.31", "2026-09-15": "2026.9.22"}
+    out = rewrite_slugs_to_display_periods(
+        "- [2026-08-17 期] 3D 打印\n来源：2026-09-15 期",
+        mapping,
+    )
+    assert "[2026.8.31 期]" in out
+    assert "2026.9.22 期" in out
+    assert "2026-08-17" not in out

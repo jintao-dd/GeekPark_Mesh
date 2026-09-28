@@ -191,11 +191,29 @@ def _highlight(body: str, needle: str, width: int = 60) -> str:
     return frag.replace(marked, f"<mark>{marked}</mark>", 1)
 
 
-def ask_contexts_from_hits(hits: list[dict], limit: int = 40) -> list[dict]:
+def ask_contexts_from_hits(hits: list[dict], limit: int = 40, *, display_map: dict | None = None) -> list[dict]:
+    from .issue_period import display_period_for_slug, load_published_display_map, normalize_issue_slug
+
+    if display_map is None:
+        try:
+            from . import db
+
+            con = db.connect()
+            try:
+                display_map = load_published_display_map(con)
+            finally:
+                con.close()
+        except Exception:
+            display_map = {}
+
     ctxs = []
     for h in hits[:limit]:
+        slug = normalize_issue_slug(h.get("issue_slug") or "") or (h.get("issue_slug") or "")
+        # 读者/成文用往期菜单同款期号；issue_slug 保留库内主键供溯源
+        period = display_period_for_slug(slug, display_map) if slug else ""
         ctx: dict = {
-            "期号": h.get("issue_slug") or "",
+            "期号": period or slug,
+            "issue_slug": slug,
             "章节": h.get("section") or "",
             "标题": h.get("title") or "",
             "内容": (h.get("body") or "")[:600],

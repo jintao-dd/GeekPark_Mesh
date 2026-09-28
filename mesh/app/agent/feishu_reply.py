@@ -136,9 +136,15 @@ def _failure_kind(
     return "ok"
 
 
-def _humanize_ref(ref: str) -> str:
-    """对外可见的核对标签。内部条目号 / ev:ctx 返回空串（不展示）。"""
-    from ..issue_period import normalize_issue_ref
+def _humanize_ref(ref: str, *, display_map: dict[str, str] | None = None) -> str:
+    """对外可见的核对标签。内部条目号 / ev:item / ev:chunk 返回空串（不展示）。"""
+    from ..issue_period import (
+        display_period_for_slug,
+        is_issue_date_slug,
+        normalize_issue_ref,
+        normalize_issue_slug,
+    )
+
     r = normalize_issue_ref(ref or "").strip()
     if not r:
         return ""
@@ -151,14 +157,18 @@ def _humanize_ref(ref: str) -> str:
         # crm:take:Alice / crm:person:… → 保留短标签，去掉协议前缀
         rest = r.replace("crm:", "", 1)
         return ("CRM·" + rest)[:48]
-    # ev:2026-8-17:item:4251 / ev:ctx:2026-09-15:4 → 只留期次，不晒内部 id，并规范格式
+    # 内部证据指针：禁止把 item/chunk 误当成期号
+    if re.match(r"^ev:(?:item|chunk|rel)(:|$)", r, re.I):
+        return ""
+    # ev:2026-8-17:item:4251 / ev:ctx:2026-09-15:4 → 读者可见期号
     m = re.match(r"^ev:(?:ctx:)?([^:]+)", r, re.I)
     if m:
-        from ..issue_period import normalize_issue_slug
-        slug = normalize_issue_slug(m.group(1))
-        if slug and slug.lower() != "ctx":
-            return f"{slug} 周报"
-        return ""
+        token = m.group(1)
+        if not is_issue_date_slug(token):
+            return ""
+        slug = normalize_issue_slug(token)
+        label = display_period_for_slug(slug, display_map)
+        return f"{label} 期" if label else ""
     # 裸 item:123 / 条目号 → 不对外
     if re.search(r"(?:^|[:/])item[:/]?\d+", r, re.I):
         return ""
@@ -169,12 +179,14 @@ def _humanize_ref(ref: str) -> str:
     return r[:48]
 
 
-def _user_facing_check_lines(refs: list[str], *, limit: int = 4) -> list[str]:
+def _user_facing_check_lines(
+    refs: list[str], *, limit: int = 4, display_map: dict[str, str] | None = None
+) -> list[str]:
     """去重后的人话核对行（内部用；飞书正文默认不再展示「可核对」块）。"""
     seen: set[str] = set()
     out: list[str] = []
     for r in refs:
-        label = _humanize_ref(r)
+        label = _humanize_ref(r, display_map=display_map)
         if not label or label in seen:
             continue
         seen.add(label)
@@ -184,24 +196,59 @@ def _user_facing_check_lines(refs: list[str], *, limit: int = 4) -> list[str]:
     return out
 
 
-def _issue_slugs_from_refs(refs: list[str], *, limit: int = 6) -> list[str]:
-    """从 evidence refs 抽出去重后的周报期次 slug（YYYY-MM-DD）。"""
-    from ..issue_period import normalize_issue_slug
+def _issue_periods_from_refs(
+    refs: list[str], *, limit: int = 6, display_map: dict[str, str] | None = None
+) -> list[str]:
+    """从 evidence refs 抽出读者可见期号（与往期菜单一致）。"""
+    from ..issue_period import display_period_for_slug, is_issue_date_slug, normalize_issue_slug
 
     seen: set[str] = set()
     out: list[str] = []
     for r in refs or []:
-        label = _humanize_ref(str(r))
-        if not label.endswith(" 周报"):
+        label = _humanize_ref(str(r), display_map=display_map)
+        # _humanize_ref 对期号返回「2026.8.31 期」
+        if label.endswith(" 期"):
+            lab = label[: -len(" 期")].strip()
+        elif label.endswith(" 周报"):
+            # 兼容旧测试/旧路径
+            raw = label[: -len(" 周报")].strip()
+            lab = display_period_for_slug(raw, display_map) if is_issue_date_slug(raw) else ""
+        else:
             continue
-        slug = normalize_issue_slug(label[: -len(" 周报")])
-        if not slug or slug in seen:
+        if not lab or lab in seen:
             continue
-        seen.add(slug)
-        out.append(slug)
+        seen.add(lab)
+        out.append(lab)
         if len(out) >= limit:
             break
+    # 再扫一遍 refs，防止 humanize 漏掉的日期 slug
+    if len(out) < limit:
+        for r in refs or []:
+            m = re.match(r"^ev:(?:ctx:)?([^:]+)", str(r), re.I)
+            if not m or not is_issue_date_slug(m.group(1)):
+                continue
+            lab = display_period_for_slug(normalize_issue_slug(m.group(1)), display_map)
+            if not lab or lab in seen:
+                continue
+            seen.add(lab)
+            out.append(lab)
+            if len(out) >= limit:
+                break
     return out
+
+
+def _load_display_map() -> dict[str, str]:
+    try:
+        from .. import db
+        from ..issue_period import load_published_display_map
+
+        con = db.connect()
+        try:
+            return load_published_display_map(con)
+        finally:
+            con.close()
+    except Exception:
+        return {}
 
 
 def _rewrite_body_for_failure(body: str, kind: str) -> str:
@@ -234,6 +281,8 @@ def format_display_text(
     payload: dict[str, Any] | None = None,
 ) -> str:
     """组装飞书/产品侧可见正文：Answer + 期次 + Claim 对齐证据。"""
+    from ..issue_period import display_period_for_slug, rewrite_slugs_to_display_periods
+
     body = (answer.text or "").strip()
     if answer.refused and answer.intent == "refuse":
         return body
@@ -256,6 +305,10 @@ def format_display_text(
         if r and r not in seen:
             seen.add(r)
             uniq_refs.append(r)
+
+    display_map = _load_display_map()
+    if display_map and kind not in ("no_hit", "system_error", "timeout", "permission"):
+        body = rewrite_slugs_to_display_periods(body, display_map)
 
     blocks: list[str] = [body]
     meta_lines: list[str] = []
@@ -305,7 +358,7 @@ def format_display_text(
         else:
             meta_lines.append("来源：硅谷 CRM（Notion）")
         # 交叉命中时把涉及周报期次并进「来源」一行，替代旧「可核对」列表
-        periods = _issue_slugs_from_refs(uniq_refs)
+        periods = _issue_periods_from_refs(uniq_refs, display_map=display_map)
         if periods and cross_op:
             meta_lines.append("涉及周报期次：" + "、".join(periods))
         if meta_lines:
@@ -314,18 +367,19 @@ def format_display_text(
             blocks.extend(meta_lines)
         return "\n".join(blocks).strip()
 
-    periods = _issue_slugs_from_refs(uniq_refs)
+    periods = _issue_periods_from_refs(uniq_refs, display_map=display_map)
+    issue_disp = display_period_for_slug(issue, display_map) if issue else ""
     if issue and kind in ("ok", "supported", ""):
-        if periods and (len(periods) > 1 or periods[0] != issue):
+        if periods and (len(periods) > 1 or periods[0] != issue_disp):
             merged = []
-            for p in ([issue] + periods):
+            for p in ([issue_disp] + periods):
                 if p and p not in merged:
                     merged.append(p)
             meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(merged[:6]))
         else:
-            meta_lines.append(f"来源：{issue} 期已上线周报")
+            meta_lines.append(f"来源：{issue_disp or issue} 期已上线周报")
     elif issue and kind not in ("",):
-        meta_lines.append(f"来源期次：{issue}")
+        meta_lines.append(f"来源期次：{issue_disp or issue}")
     elif periods and kind in ("ok", "supported", ""):
         meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(periods[:6]))
 

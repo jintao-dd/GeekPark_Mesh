@@ -167,7 +167,7 @@ def _expand_person_contexts(
 
 
 def _evidence_from_contexts(contexts: list[dict], slug: str) -> list[str]:
-    from ..issue_period import normalize_issue_slug
+    from ..issue_period import is_issue_date_slug, normalize_issue_slug
     refs: list[str] = []
     for i, ctx in enumerate(contexts or []):
         if not isinstance(ctx, dict):
@@ -182,7 +182,11 @@ def _evidence_from_contexts(contexts: list[dict], slug: str) -> list[str]:
         elif iid is not None and str(iid).strip():
             refs.append(f"ev:item:{iid}")
         else:
-            issue = normalize_issue_slug(ctx.get("期号") or ctx.get("issue") or slug or "")
+            # 优先库内 slug；期号可能已是读者可见标签（2026.8.31）
+            raw = ctx.get("issue_slug") or ctx.get("期号") or ctx.get("issue") or slug or ""
+            issue = normalize_issue_slug(raw)
+            if not is_issue_date_slug(issue):
+                issue = normalize_issue_slug(slug) or ""
             refs.append(f"ev:ctx:{issue or 'na'}:{i}")
     # 去重保序
     seen: set[str] = set()

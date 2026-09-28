@@ -43,6 +43,87 @@ def normalize_issue_slug(value: Any) -> str:
     return s
 
 
+def is_issue_date_slug(value: Any) -> bool:
+    """是否为规范后的 YYYY-MM-DD 期号 token（排除 item/chunk 等）。"""
+    s = normalize_issue_slug(value)
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", s or ""))
+
+
+def load_published_display_map(con) -> dict[str, str]:
+    """slug(YYYY-MM-DD) → 读者可见期号（如 2026.8.31）。
+
+    往期周报下拉用的是 display，Ask/飞书若只写 slug 会对不上。
+    """
+    out: dict[str, str] = {}
+    try:
+        rows = con.execute(
+            "SELECT slug, period_label, date_end, published_at, updated_at, status "
+            "FROM issues WHERE status='published'"
+        ).fetchall()
+    except Exception:
+        return out
+    for r in rows:
+        d = dict(r)
+        slug = normalize_issue_slug(d.get("slug")) or str(d.get("slug") or "").strip()
+        if not slug:
+            continue
+        label = issue_display_date(d) or str(d.get("period_label") or "").strip()
+        if label:
+            out[slug] = label
+            # 也收一份不补零 slug，方便旧材料命中
+            raw = str(d.get("slug") or "").strip()
+            if raw and raw not in out:
+                out[raw] = label
+    return out
+
+
+def display_period_for_slug(slug: str, mapping: dict[str, str] | None = None) -> str:
+    """优先映射到读者可见期号；没有映射则退回规范 slug。"""
+    s = normalize_issue_slug(slug) or str(slug or "").strip()
+    if not s:
+        return ""
+    if mapping:
+        if s in mapping:
+            return mapping[s]
+        raw = str(slug or "").strip()
+        if raw in mapping:
+            return mapping[raw]
+    return s
+
+
+def rewrite_slugs_to_display_periods(text: str, mapping: dict[str, str] | None) -> str:
+    """把正文里的 slug 期号改写成往期菜单同款显示（不改非日期 token）。"""
+    if not text or not mapping:
+        return text or ""
+
+    def _label_for(raw: str) -> str:
+        return display_period_for_slug(raw, mapping)
+
+    def _br(m: re.Match[str]) -> str:
+        raw = m.group(1)
+        lab = _label_for(raw)
+        # 已是「期」后缀则保持
+        return f"[{lab} 期]"
+
+    t = text
+    # [2026-08-17] / [2026-08-17 期]
+    t = re.sub(
+        r"\[((?:20\d{2})[-/.](?:0?\d|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01]))\](?:\s*期)?",
+        _br,
+        t,
+    )
+    # 2026-08-17 期（无括号）
+    def _bare(m: re.Match[str]) -> str:
+        return f"{_label_for(m.group(1))} 期"
+
+    t = re.sub(
+        r"(?<![0-9])((?:20\d{2})-(?:0?\d|1[0-2])-(?:0?[1-9]|[12]\d|3[01]))\s*期",
+        _bare,
+        t,
+    )
+    return t
+
+
 def normalize_issue_ref(ref: str) -> str:
     """规范 evidence ref 里的期号段：ev:ctx:2026-8-17:4 → ev:ctx:2026-08-17:4。"""
     r = (ref or "").strip()

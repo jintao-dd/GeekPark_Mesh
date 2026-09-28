@@ -374,13 +374,27 @@ def _hardware_sql(alias: str = "") -> tuple[str, list]:
     return f"({ors})", params
 
 
-def _rows_to_contexts(rows: list, limit: int = RESULT_LIMIT) -> tuple[list[dict], int]:
-    from .issue_period import normalize_issue_slug
+def _rows_to_contexts(rows: list, limit: int = RESULT_LIMIT, *, display_map: dict | None = None) -> tuple[list[dict], int]:
+    from .issue_period import display_period_for_slug, load_published_display_map, normalize_issue_slug
+    if display_map is None:
+        try:
+            from . import db
+
+            con = db.connect()
+            try:
+                display_map = load_published_display_map(con)
+            finally:
+                con.close()
+        except Exception:
+            display_map = {}
     total = len(rows)
     ctxs = []
     for r in rows[:limit]:
+        slug = normalize_issue_slug(r["issue_slug"]) or r["issue_slug"]
+        period = display_period_for_slug(slug, display_map) if slug else ""
         ctxs.append({
-            "期号": normalize_issue_slug(r["issue_slug"]) or r["issue_slug"],
+            "期号": period or slug,
+            "issue_slug": slug,
             "章节": r.get("section") or "",
             "标题": r["name"],
             "内容": " · ".join(filter(None, [
