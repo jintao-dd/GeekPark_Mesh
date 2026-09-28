@@ -585,6 +585,71 @@ def test_strip_feishu_unless_live_asked_weekly_question():
     assert len(kept3) == 2
 
 
+def test_db_tools_run_serial_not_threadpooled(monkeypatch):
+    """同批多个 ask.published 不得共享 con 并行（会空召回）。"""
+    import app.agent.supervisor.loop as loopmod
+    from app.agent.supervisor.types import PlanStep, TaskGraph
+
+    def _boom(*a, **k):
+        raise AssertionError("DB tools must not use ThreadPoolExecutor")
+
+    monkeypatch.setattr(loopmod, "ThreadPoolExecutor", _boom)
+
+    def fake_invoke(tool, con, identity, permission, context, args):
+        from app.agent.models import ToolResult
+
+        return ToolResult(
+            ok=True,
+            tool_id=tool,
+            payload={"answer": f"ok:{args.get('query')}", "n_hits": 1},
+            evidence_refs=["ev:1"],
+        )
+
+    def fake_render(result, intent, status):
+        return (str((result.payload or {}).get("answer") or ""), [], list(result.evidence_refs or []))
+
+    graph = TaskGraph(
+        goal="英文站",
+        mode="work",
+        steps=[
+            PlanStep(
+                id="a",
+                worker="published",
+                tool="ask.published",
+                args={"query": "英文站"},
+                parallel_group="fanout",
+            ),
+            PlanStep(
+                id="b",
+                worker="published",
+                tool="ask.published",
+                args={"query": "发文"},
+                parallel_group="fanout",
+            ),
+            PlanStep(
+                id="c",
+                worker="published",
+                tool="ask.published",
+                args={"query": "文章"},
+                parallel_group="fanout",
+            ),
+        ],
+    )
+    envs, tools, *_ = loopmod._execute_graph(
+        graph,
+        con=None,
+        identity=None,
+        permission=None,
+        context=None,
+        invoke_tool=fake_invoke,
+        render_tool_result=fake_render,
+        user_text="我们英文站都发了什么文章",
+    )
+    assert tools == ["ask.published", "ask.published", "ask.published"]
+    assert len(envs) == 3
+    assert all(e.ok and e.evidence_refs for e in envs)
+
+
 def test_enrich_ask_acting_team_focuses_bucket(monkeypatch):
     from app.agent.supervisor import workers
     from app.agent.supervisor.types import PlanStep

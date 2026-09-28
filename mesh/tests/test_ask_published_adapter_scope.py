@@ -229,6 +229,27 @@ def test_materials_from_contexts_includes_team_and_body():
     assert "团队:" in out or "品牌创意" in out
 
 
+def test_materials_from_contexts_surfaces_article_url():
+    from app.agent.adapters import _materials_from_contexts
+
+    url = "https://about.geekpark.net/wang-xingxing-s-unitree-ipo-afterparty-speech/"
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "2026.8.31",
+                "章节": "外部媒体",
+                "标题": "宇树科技",
+                "内容": f"《Wang Xingxing's Unitree IPO Afterparty Speech》极客公园英文站 8/19 {url}",
+                "归属团队": "英文站",
+                "链接": url,
+            }
+        ],
+        "英文站发了什么",
+    )
+    assert "链接:" + url in out
+    assert "英文站" in out
+
+
 def test_hydrate_contexts_fills_body_from_items():
     from app.agent.adapters import _hydrate_contexts
 

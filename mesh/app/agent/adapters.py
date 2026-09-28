@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from ..ask_scope import AskScope
@@ -198,8 +199,28 @@ def _evidence_from_contexts(contexts: list[dict], slug: str) -> list[str]:
     return out[:40]
 
 
+_URL_RE = re.compile(r"https?://[^\s)\]>\"'，,；;]+", re.I)
+
+
+def _extract_urls(*blobs: str) -> list[str]:
+    """从正文里抽出完整 URL；截断尾巴（无 TLD 收尾）的丢掉。"""
+    out: list[str] = []
+    for blob in blobs:
+        for m in _URL_RE.findall(blob or ""):
+            u = m.rstrip(".,;:。、")
+            # 明显被截断的（末尾还在 path 中间、无域名点）跳过
+            if len(u) < 12 or "://" not in u:
+                continue
+            host = u.split("://", 1)[-1].split("/", 1)[0]
+            if "." not in host:
+                continue
+            if u not in out:
+                out.append(u)
+    return out
+
+
 def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
-    """用 items 表补全正文/团队/角色，避免成文只剩标题词。"""
+    """用 items 表补全正文/团队/角色/链接，避免成文只剩标题词。"""
     import json
 
     out: list[dict] = []
@@ -211,7 +232,14 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
         body = str(row.get("内容") or row.get("body") or "").strip()
         team = str(row.get("归属团队") or row.get("团队") or "").strip()
         title = str(row.get("标题") or row.get("title") or "").strip()
-        need = (not body) or (len(body) < 40) or (title and body == title) or (not team)
+        urls = _extract_urls(body, str(row.get("链接") or ""))
+        need = (
+            (not body)
+            or (len(body) < 40)
+            or (title and body == title)
+            or (not team)
+            or (not urls)
+        )
         if need and iid is not None and str(iid).strip().isdigit() and con is not None:
             try:
                 r = con.execute(
@@ -232,10 +260,14 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                 if "text" in rd or "raw_snippet" in rd or "owner_team" in rd or "team" in rd:
                     text = (rd.get("text") or "").strip()
                     snip = (rd.get("raw_snippet") or "").strip()
-                    rich = snip or text
+                    # 取更长侧作正文；URL 从两侧并集抽取，避免 raw_snippet 截断丢链
+                    rich = snip if len(snip) >= len(text) else text
+                    if not rich:
+                        rich = snip or text
                     if rich and (not body or len(rich) > len(body)):
-                        row["内容"] = rich[:800]
+                        row["内容"] = rich[:900]
                         body = row["内容"]
+                    urls = _extract_urls(body, text, snip, *urls)
                     ot = (rd.get("owner_team") or rd.get("team") or "").strip()
                     if ot and not team:
                         row["归属团队"] = ot
@@ -254,12 +286,16 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                             row[key] = "、".join(str(x) for x in vals[:8] if str(x).strip())
                     if rd.get("source_label") and not row.get("来源提示"):
                         row["来源提示"] = str(rd.get("source_label") or "")[:120]
+        if urls:
+            row["链接"] = urls[0]
+            if len(urls) > 1:
+                row["链接列表"] = urls[:4]
         out.append(row)
     return out
 
 
 def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
-    """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色，禁止只吐标题词。"""
+    """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接，禁止只吐标题词。"""
     lines: list[str] = []
     for ctx in (contexts or []):
         if not isinstance(ctx, dict):
@@ -273,6 +309,11 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 1
         team = (ctx.get("归属团队") or ctx.get("团队") or "").strip()
         roles = (ctx.get("角色") or "").strip()
         ents = (ctx.get("实体") or "").strip()
+        urls = _extract_urls(
+            str(ctx.get("链接") or ""),
+            " ".join(str(u) for u in (ctx.get("链接列表") or []) if u),
+            body,
+        )
         if not (title or body):
             continue
         # 正文若只是重复标题，尽量仍带出团队/角色
@@ -294,9 +335,16 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 1
             bits.append(f"角色/动作:{roles}")
         if ents and ents not in (title or ""):
             bits.append(f"实体:{ents}")
+        if urls:
+            # 链接单独字段，避免正文截断把 URL 砍半；mouth 规则 14 会写成 Markdown
+            bits.append("链接:" + urls[0])
+            for u in urls[1:3]:
+                bits.append("链接:" + u)
         if body_use and body_use not in (title or ""):
-            bits.append(body_use[:420])
-        elif not body_use and not team and not roles:
+            # 正文截断时尽量保住已抽出的链接不被再砍
+            clipped = body_use[:420]
+            bits.append(clipped)
+        elif not body_use and not team and not roles and not urls:
             # 真的只有标题时也标明缺口，避免成文假装材料够用
             bits.append("（条目缺正文摘要）")
         lines.append("- " + " · ".join(bits))

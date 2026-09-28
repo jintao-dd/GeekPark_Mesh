@@ -19,6 +19,17 @@ from .types import DEFAULT_BUDGET, PlanStep, SupervisorResult, TaskGraph, Tiered
 
 log = logging.getLogger("uvicorn.error")
 
+# 共用同一 DB 连接时禁止并行：psycopg2 连接非线程安全。
+# 历史故障：planner 同批扇出 3×ask.published → execute~300ms、evidence=0、成文「周报没有返回」。
+_DB_SERIAL_TOOLS = frozenset(
+    {
+        "ask.published",
+        "ask.relations_summary",
+        "crm.search",
+        "context.list_issues",
+    }
+)
+
 
 def supervisor_enabled() -> bool:
     v = (os.environ.get("MESH_SUPERVISOR") or "1").strip().lower()
@@ -115,11 +126,15 @@ def _execute_graph(
                 tools_called.append(step.tool)
                 return env
 
-            if len(group_steps) == 1:
-                env = _run_one(group_steps[0])
-                done[env.step_id] = env
+            must_serial = len(group_steps) == 1 or any(
+                (s.tool or "").strip() in _DB_SERIAL_TOOLS for s in group_steps
+            )
+            if must_serial:
+                for s in group_steps:
+                    env = _run_one(s)
+                    done[env.step_id] = env
             else:
-                # I/O-bound 工具步骤可提高到 8 并行；由环境变量覆盖
+                # 仅飞书等无共享 con 写路径的 I/O 步骤并行；由环境变量覆盖
                 max_workers = int(os.environ.get("MESH_SUPERVISOR_STEP_WORKERS") or 8)
                 with ThreadPoolExecutor(max_workers=min(max_workers, len(group_steps))) as pool:
                     futs = {pool.submit(_run_one, s): s for s in group_steps}
