@@ -111,10 +111,12 @@ def _guard_common(
         if req_issue != cref.slug:
             return _deny(tool_id, "issue_ref_mismatch")
 
-    # team scope 不得绕过 Permission.query_scope
+    # team_focus 是「默认关注队」提示，不是已上线周报的硬 ACL。
+    # ask.published / relations 允许 planner 带任意队桶过滤（全公司 published 可读）。
+    # 其它工具仍禁止用 args.team 绕开 permission.query_scope。
     req_team = str(args.get("team") or args.get("team_focus") or "").strip()
-    allowed_focus = (permission.query_scope or {}).get("team_focus")
-    if req_team:
+    if req_team and tool_id not in ("ask.published", "ask.relations_summary"):
+        allowed_focus = (permission.query_scope or {}).get("team_focus")
         if not allowed_focus or req_team != allowed_focus:
             # explicit 已写入 permission.query_scope 才可
             if (permission.query_scope or {}).get("mode") != "explicit":

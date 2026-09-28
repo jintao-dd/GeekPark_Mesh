@@ -420,6 +420,13 @@ def run_step(
             mats = str(payload.get("materials") or "").strip()
             if mats:
                 text = mats
+        if not ok and err:
+            log.warning(
+                "worker tool denied/fail tool=%s err=%s step=%s",
+                step.tool,
+                err[:120],
+                step.id,
+            )
         ids = _extract_ids(payload)
         need_replan = False
         replan_reason = ""
@@ -429,6 +436,7 @@ def run_step(
             "not_found",
             "open_id_required_for_user",
             "chat_id_required_for_members",
+            "team_scope_bypass",
         ):
             need_replan = True
             replan_reason = err

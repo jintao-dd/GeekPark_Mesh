@@ -32,7 +32,10 @@ def _perm(team="品牌创意团队"):
     return PermissionDecision(
         agent_access=True,
         tool_acl=["ask.published"],
-        data_visibility={"published_only": True, "forbid": ["draft", "raw"]},
+        data_visibility={
+            "published_only": True,
+            "forbid": ["draft", "raw", "unpublished", "source", "sources"],
+        },
         query_scope={"mode": "primary", "team_focus": team},
         published_only=True,
     )
@@ -227,6 +230,20 @@ def test_materials_from_contexts_includes_team_and_body():
     assert "播客数据合作" in out
     # 旧行为：只有 "- [期] 小宇宙" 这种标题词行
     assert "团队:" in out or "品牌创意" in out
+
+
+def test_ask_published_allows_cross_team_arg_not_bypass():
+    """品牌创意同学问视频号/英文站时，planner 带 team= 不应被 team_scope_bypass。"""
+    from app.agent import tools as toolsmod
+
+    blocked = toolsmod._guard_common(
+        "ask.published",
+        _ident(team="品牌创意团队"),
+        _perm(team="品牌创意团队"),
+        _ctx(),
+        args={"query": "视频号团队最近数据怎么样", "team": "视频号团队"},
+    )
+    assert blocked is None
 
 
 def test_materials_from_contexts_surfaces_article_url():

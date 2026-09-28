@@ -429,7 +429,9 @@ def test_tool_defends_draft_surface_and_issue_bypass(db_ready):
             context,
             {"q": "x", "team": "投资团队"},
         )
-        assert r3.denied and r3.error == "team_scope_bypass"
+        # 已上线周报允许跨队桶过滤；team_focus 不是硬 ACL
+        assert r3.error != "team_scope_bypass"
+        assert not (r3.denied and r3.error == "team_scope_bypass")
     finally:
         con.close()
 
