@@ -131,6 +131,63 @@ def prepare(
         intent_out = st.get("intent") or {}
         total = int(st.get("total") or 0)
         if total == 0:
+            # 事实表 0 ≠ 周报无料（问法常被误分到 by_team/cooccur）。
+            # 回退一次非结构化检索；仍空才用固定空话术，杜绝假空收口。
+            mode2, hits2, meta2 = retriever.retrieve(
+                con,
+                sq,
+                scope,
+                intent=None,
+                query_vec=query_vec,
+                seed_chunk_ids=seed_ids or None,
+                seed_item_ids=seed_items or None,
+            )
+            meta2 = dict(meta2 or {})
+            if exec_mode == "lexical":
+                meta2["used_vector"] = False
+            ctxs2 = retriever.hits_to_contexts(hits2 or [], sq)
+            n2 = len(
+                [
+                    c
+                    for c in ctxs2
+                    if isinstance(c, dict)
+                    and str(c.get("章节") or "") not in ("检索范围", "查询说明", "检索说明")
+                ]
+            )
+            if n2 > 0:
+                ctxs2.insert(
+                    0,
+                    {
+                        "期号": "",
+                        "章节": "检索说明",
+                        "标题": "检索路径",
+                        "内容": (
+                            "结构化事实表本轮 0 命中，已回退全文检索；"
+                            "下列材料来自已上线周报检索，非主体×团队聚合结果。"
+                        ),
+                    },
+                )
+                report_mode = "hybrid" if meta2.get("used_vector") else "lexical"
+                return {
+                    "mode": report_mode,
+                    "n_context": n2,
+                    "n_hits": n2,
+                    "date_from": meta2.get("date_from"),
+                    "date_to": meta2.get("date_to"),
+                    "contexts": ctxs2,
+                    "direct_answer": None,
+                    "scope": scope.scope_key,
+                    "team_scope": scope.team_filter,
+                    "latency_ms": int((time.time() - t0) * 1000),
+                    "search_q": sq,
+                    "retrieval_plan": {
+                        **_plan_meta(),
+                        "structured_empty_fallback": True,
+                        "prior_structured_intent": intent_out,
+                    },
+                    "retrieval_execution_mode": exec_mode,
+                    "structured_empty_fallback": True,
+                }
             return {
                 "mode": "structured",
                 "n_context": 0,

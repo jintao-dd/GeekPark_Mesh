@@ -182,9 +182,10 @@ def test_stats_shape():
 
 
 def test_should_record_matrix(monkeypatch):
-    # 默认：真实飞书落库，评测/HTTP 不落
+    # 默认：真实飞书 + 推送落库，评测/HTTP 不落
     assert qa_log.should_record("feishu_dm") is True
     assert qa_log.should_record("feishu_group") is True
+    assert qa_log.should_record("push") is True
     assert qa_log.should_record("harness") is False
     assert qa_log.should_record("web") is False
     assert qa_log.should_record("") is False
@@ -195,6 +196,7 @@ def test_should_record_matrix(monkeypatch):
     # 全局关
     monkeypatch.setenv("MESH_QA_LOG", "0")
     assert qa_log.should_record("feishu_dm") is False
+    assert qa_log.should_record("push") is False
     assert qa_log.should_record("harness") is False
 
 

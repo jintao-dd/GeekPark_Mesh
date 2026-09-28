@@ -79,7 +79,7 @@ def test_latest_guard_falls_back_when_retry_still_negative(monkeypatch):
 
 
 def test_latest_guard_not_triggered_for_non_latest_question(monkeypatch):
-    """非最新类问题，不触发 guard。"""
+    """非最新类问题且否定话术不够「假空」特征时，不触发 guard。"""
     calls: list[tuple[str, str]] = []
 
     def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
@@ -96,6 +96,30 @@ def test_latest_guard_not_triggered_for_non_latest_question(monkeypatch):
     )
     assert len(calls) == 1
     assert meta.get("source") == "llm_mouth"
+
+
+def test_false_empty_guard_retries_when_materials_rich(monkeypatch):
+    """材料很长却答「0 条」→ 假空纠偏。"""
+    calls: list[tuple[str, str]] = []
+
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        calls.append((system, user))
+        if len(calls) == 1:
+            return "跨部门协作项目共 **0 条**，没有可用的对应记录。"
+        return "- IF 大会：商业化启动，编辑部配合主论坛"
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    rich = "- IF 大会（商业化 + 编辑部）：" + ("协作细节。" * 20)
+    text, meta, _ = mouth.synthesize_work(
+        user_text="列出跨部门协作项目",
+        envelopes=[_env("published", rich)],
+        graph=TaskGraph(goal="列出跨部门协作项目", mode="work"),
+    )
+    assert len(calls) == 2
+    assert "IF 大会" in text
+    assert meta.get("source") == "llm_mouth_retry_false_empty"
 
 
 def test_sanitize_marks_bare_issue_brackets_as_period():

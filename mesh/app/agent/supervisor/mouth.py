@@ -29,7 +29,9 @@ _NEGATIVE_ANSWER_RE = re.compile(
     r"没有[最新|新|相关]|没有最新动态|没有消息|没有进展|没有.*动态|"
     r"无[最新|新|相关]|无最新动态|无消息|无进展|"
     r"未[有|见]|未有最新|未见.*动态|"
-    r"(?:拿不出|给不出|凑不满|找不到).{0,8}(?:公司|人|创业者|条目|匹配)",
+    r"(?:拿不出|给不出|凑不满|找不到).{0,8}(?:公司|人|创业者|条目|匹配)|"
+    r"(?:共\s*)?0\s*条|没有可用的对应记录|均为\s*\*\*0\s*条\*\*|命中\s*\*\*0\s*条\*\*|"
+    r"没有可列出的记录|无法列出项目",
     re.I,
 )
 
@@ -400,53 +402,54 @@ def synthesize_work(
             for e in envelopes
             if e.ok and (e.text or "").strip() and not (e.payload or {}).get("empty")
         ]
+        rich_material = bool(grounded) and max(len(e.text or "") for e in grounded) > 80
+
+        # Guard 先于短答塌缩：材料非空却报「没有/0 条」→ 纠偏重抽。
+        if _looks_like_negative_answer(text) and _has_grounded_evidence(envelopes):
+            is_latest = _looks_like_latest_question(user_text)
+            if is_latest or rich_material:
+                why = "latest" if is_latest else "false_empty"
+                log.warning("supervisor mouth negative-%s guard triggered, retrying", why)
+                retry_system = (
+                    system
+                    + "\n\n【硬性纠偏】工作材料里已有可读事实。\n"
+                    "禁止回答「0 条 / 没有可用记录 / 无法列出」。\n"
+                    "必须依据材料列出具体项目、主体或要点；材料不足时只写材料里确有的部分。\n"
+                    "若用户问「最新/最近」，按时间倒序列出最近条目。"
+                )
+                try:
+                    out2 = llm.call(
+                        retry_system,
+                        user,
+                        max_tokens=_mouth_max_tokens(cross=is_cross),
+                        json_mode=False,
+                        task="answer",
+                    )
+                    text2 = sanitize(str(out2 or "").strip())
+                    if text2 and not _looks_like_negative_answer(text2):
+                        text = text2
+                        meta["source"] = f"llm_mouth_retry_{why}"
+                    else:
+                        log.warning("retry still negative, falling back to rule columns")
+                        text = render_work_answer(columns)
+                        meta["source"] = f"rule_columns_{why}_guard"
+                except Exception as e2:
+                    log.warning("%s guard retry failed: %s", why, e2)
+                    text = render_work_answer(columns)
+                    meta["source"] = f"rule_columns_{why}_guard_err"
+
         # cross 材料通常很长；短答更像塌缩，阈值略抬高
         min_chars = 96 if is_cross else 48
         if (
             grounded
             and text
             and len((text or "").strip()) < min_chars
-            and max(len(e.text or "") for e in grounded) > 80
+            and rich_material
+            and meta.get("source") == "llm_mouth"
         ):
             log.warning("supervisor mouth contradicted non-empty materials")
             text = render_work_answer(columns)
             meta["source"] = "rule_columns_contradiction"
-
-        # Guard：用户问「最新/最近」且答案写「没有」，但 evidence 非空 → 很可能是成文把有效事实降档了。
-        # 用更严的系统 prompt 重抽一次；仍失败则回落规则分栏（规则分栏会把证据列出来）。
-        if (
-            _looks_like_latest_question(user_text)
-            and _looks_like_negative_answer(text)
-            and _has_grounded_evidence(envelopes)
-            and not is_cross
-        ):
-            log.warning("supervisor mouth negative-latest guard triggered, retrying")
-            retry_system = (
-                system
-                + "\n\n【硬性纠偏】用户明确问「最新/最近/新动态」。\n"
-                "只要材料里存在带时间戳的相关事实，就必须列出，绝不能说「没有」。\n"
-                "若确实只有旧材料，也按时间倒序列出最近 1–2 条，并说明时间。"
-            )
-            try:
-                out2 = llm.call(
-                    retry_system,
-                    user,
-                    max_tokens=_mouth_max_tokens(cross=is_cross),
-                    json_mode=False,
-                    task="answer",
-                )
-                text2 = sanitize(str(out2 or "").strip())
-                if text2 and not _looks_like_negative_answer(text2):
-                    text = text2
-                    meta["source"] = "llm_mouth_retry_latest"
-                else:
-                    log.warning("retry still negative, falling back to rule columns")
-                    text = render_work_answer(columns)
-                    meta["source"] = "rule_columns_latest_guard"
-            except Exception as e2:
-                log.warning("latest guard retry failed: %s", e2)
-                text = render_work_answer(columns)
-                meta["source"] = "rule_columns_latest_guard_err"
 
         return text, meta, columns
     except Exception as e:

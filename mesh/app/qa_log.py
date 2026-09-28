@@ -33,10 +33,12 @@ FEEDBACK_BAD = "bad"
 SOURCE_FEISHU = "feishu"  # 真实飞书私聊 / 群聊
 SOURCE_EVAL = "eval"  # 评测脚本 / 压测 / 本地 harness
 SOURCE_HTTP = "http"  # 外部 HTTP 调用
+SOURCE_PUSH = "push"  # 预设推送（飞书卡片）
 
 # 真实飞书渠道：只有这些默认落库
 _FEISHU_CHANNELS = ("feishu_dm", "feishu_group")
-
+# 推送默认落库，便于回放假空 / 路径分叉
+_PUSH_CHANNELS = ("push",)
 
 def _truthy(v: Any) -> bool:
     return str(v or "").strip().lower() in ("1", "true", "yes", "on")
@@ -58,11 +60,11 @@ def _eval_collect_enabled() -> bool:
 
 
 def should_record(channel: str) -> bool:
-    """判定该渠道是否应落库。真实飞书默认落；其余需显式开。"""
+    """判定该渠道是否应落库。真实飞书与推送默认落；其余需显式开。"""
     if not _collect_enabled():
         return False
     ch = (channel or "").strip()
-    if ch in _FEISHU_CHANNELS:
+    if ch in _FEISHU_CHANNELS or ch in _PUSH_CHANNELS:
         return True
     return _eval_collect_enabled()
 
@@ -71,6 +73,8 @@ def source_of(channel: str) -> str:
     ch = (channel or "").strip()
     if ch in _FEISHU_CHANNELS:
         return SOURCE_FEISHU
+    if ch in _PUSH_CHANNELS:
+        return SOURCE_PUSH
     if ch == "harness":
         return SOURCE_EVAL
     if ch == "web":
