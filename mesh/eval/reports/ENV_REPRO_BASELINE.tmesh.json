@@ -1,15 +1,15 @@
 {
   "baseline_kind": "environment_reproducibility",
-  "timestamp": "2026-09-17T01:36:48.759715+00:00",
+  "timestamp": "2026-09-28T05:11:35.721666+00:00",
   "in_container": true,
   "identity": {
-    "git_commit": "ddb983447763",
-    "git_commit_short": "ddb983447763",
+    "git_commit": "0893412f563f",
+    "git_commit_short": "0893412f563f",
     "git_dirty": false,
-    "image_tag": "2026-09-17-ddb983447763",
-    "image_id": "sha256:ede764f01015e9e08839531f09177b3d8eaa17f9089361a7b42f52d62434fdaa",
-    "image_digest": "geekpark-mesh@sha256:ede764f01015e9e08839531f09177b3d8eaa17f9089361a7b42f52d62434fdaa",
-    "build_date": "2026-09-17T01:32:05.0540946Z"
+    "image_tag": "2026-09-28-0893412f563f",
+    "image_id": "sha256:b99812cc083b9534de093218b6f0497344aa8181bcefd1fb9ec70fe5196a7ce7",
+    "image_digest": "geekpark-mesh@sha256:b99812cc083b9534de093218b6f0497344aa8181bcefd1fb9ec70fe5196a7ce7",
+    "build_date": "2026-09-28T05:10:49.5367881Z"
   },
   "runtime": {
     "python": "3.12.14",
@@ -37,18 +37,18 @@
   "llm": {
     "env": {
       "MESH_LLM_PROVIDER": "openai_compat",
-      "MESH_LLM_BASE_URL": "https://kspmas.ksyun.com/v1",
-      "MESH_LLM_MODEL": "mco-6",
-      "MESH_LLM_MODEL_ANSWER": "mco-6",
-      "MESH_LLM_MODEL_SEMANTIC": "mco-6",
-      "MESH_LLM_MODEL_SENSITIVE": "mco-6",
+      "MESH_LLM_BASE_URL": "https://api.modelink.ai/v1",
+      "MESH_LLM_MODEL": "anthropic/claude-4.8-opus",
+      "MESH_LLM_MODEL_ANSWER": "openai/gpt-5.4",
+      "MESH_LLM_MODEL_SEMANTIC": "anthropic/claude-4.8-opus",
+      "MESH_LLM_MODEL_SENSITIVE": "anthropic/claude-4.8-opus",
       "MESH_EMBED_BASE_URL": "https://kspmas.ksyun.com/v1",
       "MESH_EMBED_MODEL": "qwen3-embedding-8b"
     },
     "task_models": {
-      "answer": "mco-6",
-      "semantic": "mco-6",
-      "sensitive": "mco-6"
+      "answer": "deepseek/deepseek-v4.1-flash",
+      "semantic": "anthropic/claude-4.8-opus",
+      "sensitive": "anthropic/claude-4.8-opus"
     }
   },
   "embedding": {
@@ -67,7 +67,7 @@
     "MESH_JOB_INLINE": "0"
   },
   "versions": {
-    "schema_version": "1.9.0",
+    "schema_version": "1.9.1",
     "ranking_version": "v1.4",
     "claim_support_version": "v2.4c-2_semantic_extension_frozen",
     "retrieval_version": "lexical_fts_recall_frozen",
@@ -76,14 +76,14 @@
   },
   "prompts": {
     "prompt_files": 30,
-    "prompt_set_sha256_16": "723fba4db8c2e0c21bee490f",
+    "prompt_set_sha256_16": "28d64ad9cb1a776dc5d92581",
     "files": [
       "00_base_rules.md:29f748b7267fd004",
       "05_owner_attrib.md:cd0da515ca45192c",
-      "90_output_items.md:f6552c8c3d25ab0e",
+      "90_output_items.md:9c73b195acec11bc",
       "91_output_issue.md:0a73162455d8901e",
       "WXVIDEO.md:94193e80ebdbd9bf",
-      "card_team.md:da7e88f1f5c69ebb",
+      "card_team.md:48adb64e69aada65",
       "edm_subject.md:40c6ca4063d7e5da",
       "extract_T1.md:250c4395aec6842b",
       "extract_T10.md:d2e7c5e951e1af2f",
@@ -93,17 +93,17 @@
       "extract_T2.md:9d38476c30f4e042",
       "extract_T3.md:ad1abbf6a3538259",
       "extract_T4.md:0f5d6eff4a748d79",
-      "extract_T5.md:ead415996e6ad2e6",
+      "extract_T5.md:cfe7a8b2e2320177",
       "extract_T6.md:1a5f95ff8764d254",
-      "extract_T7.md:4f4686eac71a2e9b",
+      "extract_T7.md:6db8b7df9a868613",
       "extract_T8.md:6388032dcfc88dd0",
       "extract_T9.md:b76afa75088bbdf7",
-      "issue_draft.md:dfbc54fbf7b5ec57",
+      "issue_draft.md:9884994622e40f85",
       "issue_draft_candidates.md:01333afa8010b597",
       "issue_relation_decisions.md:410ecfcb1e5a1266",
       "issue_relation_narratives.md:c3d865c0c393d71d",
       "issue_relation_writer.md:4ef823aa69c55a60",
-      "qa.md:62a5b0e3a7cd7501",
+      "qa.md:ea3c9cd6aa22e726",
       "team_gp.md:1c9bfa5a4f7ad3cb",
       "team_podcast.md:50631e99f72ddfb7",
       "team_svbd.md:ad7b14dadb3f9b6b",
