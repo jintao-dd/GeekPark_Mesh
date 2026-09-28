@@ -41,9 +41,14 @@ PUSH_DISCLAIMER = (
     # 飞书 lark_md 把 ASCII *...* 吃成斜体并隐掉星号；全角＊可原样显示
     "＊( 嘘：AI 小纸条字迹潦草、偶尔串行，若有对不上的，记得自己复核一下 )＊"
 )
-PUSH_SIGN = "by GeekPark Mesh"
+# 落款：Markdown 链在飞书 lark_md 里通常带下划线；首页固定生产域名
+PUSH_HOME_URL = "https://mesh.geekpark.ai"
+PUSH_SIGN = f"by [GeekPark Mesh]({PUSH_HOME_URL})"
 PUSH_ISSUE_LIMIT_DEFAULT = 2
 _RE_TRAILING_EMDASH = re.compile(r"(?:\n\s*)?[—－-]{2,}\s*$")
+# 成文常用 Markdown 列表符 → 小纸条统一 ▶︎（含嵌套缩进）
+_RE_MD_LIST_BULLET = re.compile(r"^(\s*)[-*•]\s+", re.M)
+PUSH_LIST_MARK = "▶︎ "
 
 # 内置常用称呼映射；roster 里的 aliases 是反向的 alias→canonical，
 # 这里取 canonical→友好称呼（取 aliases 第一个）。
@@ -134,11 +139,19 @@ def whats_new_link_lines(con, *, limit: int | None = None) -> list[str]:
     return lines
 
 
+def restyle_push_bullets(text: str) -> str:
+    """把 Markdown 列表前缀 -/* /• 统一成 ▶︎，分隔线里的连字符不动。"""
+    return _RE_MD_LIST_BULLET.sub(rf"\1{PUSH_LIST_MARK}", text or "")
+
+
 def wrap_push_body(display: str, body: str, *, con=None) -> str:
     """小纸条成文：招呼 + 导语 + 分隔×3 + 正文 + What's New 链 + 免责 + 署名。"""
     text = (body or "").strip()
     # 已是完整模板则不重复包
     if PUSH_SIGN in text and "塞你张小纸条" in text:
+        return text
+    # 兼容旧落款（无链接）的已包装正文
+    if "by GeekPark Mesh" in text and "塞你张小纸条" in text and PUSH_HOME_URL not in text:
         return text
     intro = brief_intro(display)
     nick = friendly_name(display)
@@ -149,7 +162,9 @@ def wrap_push_body(display: str, body: str, *, con=None) -> str:
         text = re.sub(r"^Hi，[^\n]+\n*", "", text, count=1).strip()
     # mouth 常在文末甩「——」，避免和分隔线叠在一起
     text = _RE_TRAILING_EMDASH.sub("", text).rstrip()
-    core = text or "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
+    core = restyle_push_bullets(
+        text or "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
+    )
     parts = [
         intro,
         PUSH_INTRO_LINE,

@@ -526,7 +526,8 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
         assert "塞你张小纸条" in text
         assert "生效来源" not in text
         assert "Mesh 预设推送" not in text
-        assert "by GeekPark Mesh" in text
+        assert "GeekPark Mesh" in text
+        assert f"[GeekPark Mesh]({push_service.PUSH_HOME_URL})" in text
         if rid == "ou_co_a":
             assert "Hi，甲，塞你张小纸条——" in text
         if rid == "ou_dir_b":
@@ -542,7 +543,8 @@ def test_brief_intro_helper():
     assert "正文一段" in wrapped
     assert "八成跟你脱不开干系" in wrapped
     assert "What's New" in wrapped
-    assert "by GeekPark Mesh" in wrapped
+    assert "GeekPark Mesh" in wrapped
+    assert f"[GeekPark Mesh]({push_service.PUSH_HOME_URL})" in wrapped
     assert "字迹潦草" in wrapped
     assert wrapped.count("＊") >= 2
     assert "*( 嘘：" not in wrapped
@@ -559,6 +561,15 @@ def test_brief_intro_helper():
     seps = [m.start() for m in re.finditer(re.escape(push_service.PUSH_SEP), wrapped)]
     assert len(seps) == 3
     assert seps[0] < i_body < seps[1] < i_cta < seps[2] < i_disclaimer
+    # 列表前缀统一 ▶︎；分隔线不被改写
+    bulleted = push_service.wrap_push_body(
+        "王五", "- 第一条\n* 第二条\n  - 嵌套\n不是列表 - 中间减号"
+    )
+    assert "▶︎ 第一条" in bulleted
+    assert "▶︎ 第二条" in bulleted
+    assert "  ▶︎ 嵌套" in bulleted
+    assert "不是列表 - 中间减号" in bulleted
+    assert bulleted.count(push_service.PUSH_SEP) == 3
 
 
 
