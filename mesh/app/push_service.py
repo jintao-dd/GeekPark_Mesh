@@ -272,7 +272,16 @@ def _normalize_audience(audience: dict | None) -> dict[str, Any]:
     kind = str(a.get("kind") or "").strip().lower()
     if kind not in ("team", "company", "users"):
         raise ValueError("audience.kind 需为 team / company / users")
-    team = str(a.get("team") or "").strip()
+    teams: list[str] = []
+    raw_teams = a.get("teams")
+    if isinstance(raw_teams, list):
+        for x in raw_teams:
+            t = str(x or "").strip()
+            if t and t not in teams:
+                teams.append(t)
+    single = str(a.get("team") or "").strip()
+    if single and single not in teams:
+        teams.insert(0, single)
     raw_ids = a.get("user_ids") or []
     if not isinstance(raw_ids, list):
         raise ValueError("audience.user_ids 须为数组")
@@ -283,11 +292,16 @@ def _normalize_audience(audience: dict | None) -> dict[str, Any]:
         except (TypeError, ValueError):
             continue
     user_ids = sorted(set(user_ids))
-    if kind == "team" and not team:
-        raise ValueError("audience.kind=team 时需要 team")
+    if kind == "team" and not teams:
+        raise ValueError("audience.kind=team 时需要 team / teams（可多选）")
     if kind == "users" and not user_ids:
         raise ValueError("audience.kind=users 时需要 user_ids")
-    return {"kind": kind, "team": team, "user_ids": user_ids}
+    return {
+        "kind": kind,
+        "team": teams[0] if len(teams) == 1 else "",
+        "teams": teams,
+        "user_ids": user_ids,
+    }
 
 
 def _audience_fingerprint(norm: dict[str, Any]) -> str:
@@ -397,11 +411,18 @@ def resolve_audience_users(
     kind = norm["kind"]
     meta: dict[str, Any] = {"audience_source": "mesh_users"}
     if kind == "team":
+        teams = list(norm.get("teams") or [])
+        if not teams and norm.get("team"):
+            teams = [str(norm["team"])]
+        if not teams:
+            return [], norm, meta
+        placeholders = ",".join("?" for _ in teams)
         rows = con.execute(
-            """SELECT id, username, display, team, role, feishu_open_id FROM users
-               WHERE team=? AND role IN ('viewer','editor','admin','owner')
-               ORDER BY id""",
-            (norm["team"],),
+            f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+                WHERE team IN ({placeholders})
+                  AND role IN ('viewer','editor','admin','owner')
+                ORDER BY team, id""",
+            tuple(teams),
         ).fetchall()
         return [dict(r) for r in rows], norm, meta
     if kind == "company":

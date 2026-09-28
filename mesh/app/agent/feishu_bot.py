@@ -840,30 +840,78 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
         t_agent = time.time()
         con = db.connect()
         try:
-            env = envelope_from_payload(payload)
-            answer = handle_message(con, env)
-            d = answer.to_dict()
-            reply = str(d.get("display_text") or d.get("text") or "").strip()
-            # 质量采集：落库每轮问答（含答案/证据/answer_status），失败不影响回复
-            try:
-                from .. import qa_log
+            from . import dm_canary as dm_canary_mod
 
-                qa_log.record_answer(
-                    con,
-                    envelope={
-                        "channel": payload.get("channel") or "",
-                        "feishu_open_id": payload.get("feishu_open_id") or "",
-                        "chat_id": payload.get("chat_id") or "",
-                        "session_id": d.get("context", {}).get("session_id") if isinstance(d.get("context"), dict) else "",
-                    },
-                    answer=d,
-                    question=query,
-                    latency_ms=int((time.time() - t_agent) * 1000),
-                    request_id=str(payload.get("inbound_message_id") or ""),
-                )
-                con.commit()
-            except Exception as _e:
-                log.debug("qa_log feishu record skip: %s", _e)
+            blocked, refuse_text = dm_canary_mod.maybe_refuse(con, payload)
+            if blocked:
+                reply = refuse_text
+                d = {
+                    "text": reply,
+                    "display_text": reply,
+                    "intent": "refuse",
+                    "refused": True,
+                    "deny_reason": "dm_canary",
+                    "trace": {"dm_canary": True},
+                    "context": {},
+                }
+                if (
+                    feishu_api.bot_reply_enabled()
+                    and mode == "cardkit"
+                    and card_id
+                ):
+                    _stream_canary_reply(
+                        card_id=card_id,
+                        seq=seq,
+                        text=reply,
+                        card_lock=card_lock,
+                        stream_state=stream_state,
+                        answer_started=answer_started,
+                    )
+                # 质量采集：灰度拒也记一笔，便于统计谁在敲门
+                try:
+                    from .. import qa_log
+
+                    qa_log.record_answer(
+                        con,
+                        envelope={
+                            "channel": payload.get("channel") or "",
+                            "feishu_open_id": payload.get("feishu_open_id") or "",
+                            "chat_id": payload.get("chat_id") or "",
+                            "session_id": "",
+                        },
+                        answer=d,
+                        question=query,
+                        latency_ms=int((time.time() - t_agent) * 1000),
+                        request_id=str(payload.get("inbound_message_id") or ""),
+                    )
+                    con.commit()
+                except Exception as _e:
+                    log.debug("qa_log canary record skip: %s", _e)
+            else:
+                env = envelope_from_payload(payload)
+                answer = handle_message(con, env)
+                d = answer.to_dict()
+                reply = str(d.get("display_text") or d.get("text") or "").strip()
+                # 质量采集：落库每轮问答（含答案/证据/answer_status），失败不影响回复
+                try:
+                    from .. import qa_log
+
+                    qa_log.record_answer(
+                        con,
+                        envelope={
+                            "channel": payload.get("channel") or "",
+                            "feishu_open_id": payload.get("feishu_open_id") or "",
+                            "chat_id": payload.get("chat_id") or "",
+                            "session_id": d.get("context", {}).get("session_id") if isinstance(d.get("context"), dict) else "",
+                        },
+                        answer=d,
+                        question=query,
+                        latency_ms=int((time.time() - t_agent) * 1000),
+                        request_id=str(payload.get("inbound_message_id") or ""),
+                    )
+                    con.commit()
+                except Exception as _e:
+                    log.debug("qa_log feishu record skip: %s", _e)
         finally:
             con.close()
             progressmod.reset_progress_callback(prog_token)
@@ -993,6 +1041,54 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
         }
     finally:
         done.set()
+
+
+def _stream_canary_reply(
+    *,
+    card_id: str,
+    seq: feishu_api.CardSeq,
+    text: str,
+    card_lock: threading.Lock,
+    stream_state: dict[str, Any],
+    answer_started: threading.Event | None = None,
+) -> None:
+    """灰度拒文：假流式上屏（带昵称的友好短句）。"""
+    body = (text or "").strip()
+    if not body or not card_id:
+        return
+    if answer_started is not None:
+        answer_started.set()
+    try:
+        with card_lock:
+            feishu_api.update_card_settings(
+                card_id=card_id,
+                settings={
+                    "config": {
+                        "streaming_mode": True,
+                        "streaming_config": feishu_cards.streaming_config(),
+                    }
+                },
+                sequence=seq.next(),
+            )
+    except Exception as e:
+        log.debug("feishu canary streaming_config skip: %s", e)
+    try:
+        for prefix in feishu_cards.fake_stream_prefixes(body, min_chunk=10):
+            with card_lock:
+                feishu_api.stream_card_text(
+                    card_id=card_id,
+                    element_id=feishu_cards.BODY_ELEMENT_ID,
+                    content=prefix,
+                    sequence=seq.next(),
+                )
+            stream_state["streamed_any"] = True
+            stream_state["final_acc"] = prefix
+            stream_state["pushed_text"] = prefix
+            time.sleep(0.035)
+    except feishu_api.StreamingModeClosedError:
+        pass
+    except Exception as e:
+        log.debug("feishu canary stream skip: %s", e)
 
 
 def _spawn_message_job(payload: dict[str, Any]) -> None:

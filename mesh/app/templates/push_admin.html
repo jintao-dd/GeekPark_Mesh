@@ -162,10 +162,11 @@
         <option value="users">指定用户（可多选）</option>
       </select>
     </label>
-    <label id="formal-team-wrap" style="display:none">部门
-      <select id="formal-team">
+    <label id="formal-team-wrap" style="display:none">部门（可多选）
+      <select id="formal-team" multiple size="6" style="min-height:120px">
         {% for t in teams %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
       </select>
+      <span class="hint" style="margin-top:4px">按住 Ctrl（Windows）或 ⌘（Mac）点选多个部门</span>
     </label>
     <label id="formal-company-ack-wrap" style="grid-column:1/-1">
       <span style="display:flex;align-items:center;gap:8px;margin-top:6px">
@@ -733,9 +734,15 @@
       if (!ids.length) throw new Error('请先搜人并点「加入推送」加人（可多选）');
       return { kind: 'users', team: '', user_ids: ids };
     }
-    var team = (document.getElementById('formal-team') || {}).value || '';
-    if (!team) throw new Error('请选择部门');
-    return { kind: 'team', team: team, user_ids: [] };
+    var teamSel = document.getElementById('formal-team');
+    var teams = [];
+    if (teamSel) {
+      teams = Array.prototype.slice.call(teamSel.selectedOptions || [])
+        .map(function(o){ return String(o.value || '').trim(); })
+        .filter(Boolean);
+    }
+    if (!teams.length) throw new Error('请至少选择一个部门（可多选）');
+    return { kind: 'team', team: teams[0], teams: teams, user_ids: [] };
   }
   var kindSel = document.getElementById('formal-audience-kind');
   if (kindSel) {
