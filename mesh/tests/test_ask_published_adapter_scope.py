@@ -203,3 +203,97 @@ def test_structured_summary_without_preamble_falls_back_to_rows():
         "q",
     )
     assert "xAI" in out
+
+
+def test_materials_from_contexts_includes_team_and_body():
+    """成文材料不得只剩标题词——必须带团队/正文。"""
+    from app.agent.adapters import _materials_from_contexts
+
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "2026.9.16",
+                "章节": "接触",
+                "标题": "小宇宙",
+                "内容": "品牌创意团队推进播客数据合作，对接运营与内容排期",
+                "归属团队": "品牌创意团队",
+                "角色": "合作推进",
+            }
+        ],
+        "小宇宙有什么内容",
+    )
+    assert "小宇宙" in out
+    assert "品牌创意团队" in out
+    assert "播客数据合作" in out
+    # 旧行为：只有 "- [期] 小宇宙" 这种标题词行
+    assert "团队:" in out or "品牌创意" in out
+
+
+def test_hydrate_contexts_fills_body_from_items():
+    from app.agent.adapters import _hydrate_contexts
+
+    class _Con:
+        def execute(self, sql, params=()):
+            class R:
+                def fetchone(self_inner):
+                    return {
+                        "text": "短句",
+                        "raw_snippet": "品牌创意与小宇宙谈播客数据与广告合作，负责人跟进排期",
+                        "owner_team": "品牌创意团队",
+                        "team": "品牌创意团队",
+                        "entities": '["小宇宙"]',
+                        "roles": '["合作推进"]',
+                        "signals": "[]",
+                        "source_label": "",
+                    }
+
+            return R()
+
+    out = _hydrate_contexts(
+        _Con(),
+        [{"期号": "2026-09-16", "标题": "小宇宙", "内容": "小宇宙", "条目ID": 42}],
+    )
+    assert out[0]["归属团队"] == "品牌创意团队"
+    assert "播客数据" in (out[0].get("内容") or "")
+    assert "合作推进" in (out[0].get("角色") or "")
+
+
+def test_ask_published_payload_carries_materials():
+    def fake_prepare(con, q, scope, history=None, *, search_q=None, context_refs=None):
+        return {
+            "contexts": [
+                {
+                    "期号": "2026-09-16",
+                    "章节": "条目",
+                    "标题": "小宇宙",
+                    "内容": "品牌创意推进播客合作",
+                    "归属团队": "品牌创意团队",
+                    "条目ID": 1,
+                }
+            ],
+            "n_hits": 1,
+            "n_context": 1,
+            "mode": "lexical",
+            "search_q": search_q or q,
+        }
+
+    with mock.patch("app.agent.adapters.ask_engine.prepare", fake_prepare), mock.patch(
+        "app.agent.claim_support.assess_claim_support",
+        return_value={"support": "supported", "reason": "ok"},
+    ), mock.patch(
+        "app.agent.claim_support.abstain_answer_for_unsupported_claim",
+        return_value=None,
+    ), mock.patch(
+        "app.agent.claim_support.enrich_contexts_for_denial_counter_evidence",
+        side_effect=lambda *a, **k: a[3] if len(a) > 3 else k.get("contexts") or [],
+    ):
+        out = ask_published(
+            _FakeCon(),
+            _ident(),
+            _perm(),
+            _ctx(),
+            {"query": "小宇宙有什么内容"},
+        )
+    mats = out.payload.get("materials") or ""
+    assert "小宇宙" in mats
+    assert "品牌创意" in mats or "播客合作" in mats

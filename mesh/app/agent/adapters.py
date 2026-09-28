@@ -198,26 +198,119 @@ def _evidence_from_contexts(contexts: list[dict], slug: str) -> list[str]:
     return out[:40]
 
 
-def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 5) -> str:
+def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
+    """用 items 表补全正文/团队/角色，避免成文只剩标题词。"""
+    import json
+
+    out: list[dict] = []
+    for ctx in contexts or []:
+        if not isinstance(ctx, dict):
+            continue
+        row = dict(ctx)
+        iid = row.get("条目ID") or row.get("item_id")
+        body = str(row.get("内容") or row.get("body") or "").strip()
+        team = str(row.get("归属团队") or row.get("团队") or "").strip()
+        title = str(row.get("标题") or row.get("title") or "").strip()
+        need = (not body) or (len(body) < 40) or (title and body == title) or (not team)
+        if need and iid is not None and str(iid).strip().isdigit() and con is not None:
+            try:
+                r = con.execute(
+                    """
+                    SELECT text, raw_snippet, owner_team, team, entities, roles, signals, source_label
+                    FROM items WHERE id=?
+                    """,
+                    (int(iid),),
+                ).fetchone()
+            except Exception:
+                r = None
+            if r:
+                try:
+                    rd = dict(r)
+                except Exception:
+                    rd = {}
+                # FakeCon / 非 items 行：没有正文列就跳过补全
+                if "text" in rd or "raw_snippet" in rd or "owner_team" in rd or "team" in rd:
+                    text = (rd.get("text") or "").strip()
+                    snip = (rd.get("raw_snippet") or "").strip()
+                    rich = snip or text
+                    if rich and (not body or len(rich) > len(body)):
+                        row["内容"] = rich[:800]
+                        body = row["内容"]
+                    ot = (rd.get("owner_team") or rd.get("team") or "").strip()
+                    if ot and not team:
+                        row["归属团队"] = ot
+                        team = ot
+                    for key, col in (("实体", "entities"), ("角色", "roles"), ("信号", "signals")):
+                        if row.get(key):
+                            continue
+                        raw = rd.get(col)
+                        if not raw:
+                            continue
+                        try:
+                            vals = json.loads(raw) if isinstance(raw, str) else raw
+                        except Exception:
+                            vals = None
+                        if isinstance(vals, list) and vals:
+                            row[key] = "、".join(str(x) for x in vals[:8] if str(x).strip())
+                    if rd.get("source_label") and not row.get("来源提示"):
+                        row["来源提示"] = str(rd.get("source_label") or "")[:120]
+        out.append(row)
+    return out
+
+
+def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
+    """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色，禁止只吐标题词。"""
     lines: list[str] = []
-    for ctx in (contexts or [])[:max_items]:
+    for ctx in (contexts or []):
         if not isinstance(ctx, dict):
             continue
         sec = str(ctx.get("章节") or "")
-        if sec in ("检索范围", "查询说明", "检索说明"):
+        if sec in ("检索范围", "查询说明", "检索说明", "检索路径"):
             continue
         title = (ctx.get("标题") or ctx.get("title") or "").strip()
         body = (ctx.get("内容") or ctx.get("body") or "").strip()
         issue = (ctx.get("期号") or "").strip()
-        bit = title or body[:80]
-        if not bit:
+        team = (ctx.get("归属团队") or ctx.get("团队") or "").strip()
+        roles = (ctx.get("角色") or "").strip()
+        ents = (ctx.get("实体") or "").strip()
+        if not (title or body):
             continue
-        prefix = f"[{issue}] " if issue else ""
-        lines.append(f"- {prefix}{bit}")
+        # 正文若只是重复标题，尽量仍带出团队/角色
+        body_use = body
+        if title and body_use:
+            # 去掉开头重复的「标题 · 团队」前缀噪音
+            if body_use.startswith(title):
+                rest = body_use[len(title) :].lstrip(" ·|-")
+                if rest:
+                    body_use = rest
+        bits = []
+        if issue:
+            bits.append(f"[{issue}]")
+        if title:
+            bits.append(title)
+        if team:
+            bits.append(f"团队:{team}")
+        if roles:
+            bits.append(f"角色/动作:{roles}")
+        if ents and ents not in (title or ""):
+            bits.append(f"实体:{ents}")
+        if body_use and body_use not in (title or ""):
+            bits.append(body_use[:420])
+        elif not body_use and not team and not roles:
+            # 真的只有标题时也标明缺口，避免成文假装材料够用
+            bits.append("（条目缺正文摘要）")
+        lines.append("- " + " · ".join(bits))
+        if len(lines) >= max_items:
+            break
     if not lines:
         return "未在已上线周报中找到与问题直接相关的记录。"
     head = f"根据已上线语料（与「{q[:40]}」相关）："
     return head + "\n" + "\n".join(lines)
+
+
+def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
+    """兼容旧调用：与 materials 同口径（含团队/正文）。"""
+    return _materials_from_contexts(contexts, q, max_items=max_items)
 
 
 def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
@@ -236,13 +329,17 @@ def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 12) ->
         issue = str(ctx.get("期号") or "")
         title = str(ctx.get("标题") or "").strip()
         body = str(ctx.get("内容") or "").strip()
+        team = str(ctx.get("归属团队") or ctx.get("团队") or "").strip()
         if issue == "查询说明" or sec in ("结构化检索", "查询说明"):
             if not head and body:
                 head = body
             continue
         if not (title or body):
             continue
-        lines.append(f"- {title}：{body[:200]}" if body else f"- {title}")
+        label = title
+        if team:
+            label = f"{title}（{team}）" if title else team
+        lines.append(f"- {label}：{body[:280]}" if body else f"- {label}")
         if len(lines) >= max_items:
             break
     if not head and not lines:
@@ -371,6 +468,8 @@ def ask_published(
     contexts = claim_support_mod.enrich_contexts_for_denial_counter_evidence(
         con, scope, q, contexts
     )
+    # 用 items 表补正文/团队/角色，避免成文材料只剩标题词
+    contexts = _hydrate_contexts(con, contexts)
     evidence = _normalize_evidence_refs(_evidence_from_contexts(contexts, slug))
     n_hits = max(
         int(prepared.get("n_hits") or prepared.get("n_context") or 0),
@@ -424,6 +523,12 @@ def ask_published(
         answer = "未在已上线周报中找到与问题直接相关的记录。"
 
     answer = temporal_mod.apply_hard_rules(answer, sem)
+    # mouth 成文用的完整材料（含团队/正文），与 answer 摘要分离
+    materials = (
+        _materials_from_contexts(contexts, q)
+        if contexts
+        else ""
+    )
 
     if n_hits > 0 and evidence:
         status = "grounded"
@@ -443,6 +548,7 @@ def ask_published(
         tool_id="ask.published",
         payload={
             "answer": answer,
+            "materials": materials,
             "mode": prepared.get("mode") or "hybrid",
             "n_hits": n_hits,
             "n_context": prepared.get("n_context"),

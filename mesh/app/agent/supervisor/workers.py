@@ -415,6 +415,11 @@ def run_step(
         text = (fact_text or "").strip()
         if text.startswith("{") and '"action"' in text[:40]:
             text = str(payload.get("answer") or payload.get("snippet") or text)[:2000]
+        # 周报：优先把 hydrate 后的完整材料喂给 mouth，避免只剩标题词摘要
+        if str(step.tool) in ("ask.published", "ask.relations_summary"):
+            mats = str(payload.get("materials") or "").strip()
+            if mats:
+                text = mats
         ids = _extract_ids(payload)
         need_replan = False
         replan_reason = ""

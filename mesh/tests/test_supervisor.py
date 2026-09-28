@@ -557,6 +557,34 @@ def test_strip_directory_unless_roster_asked_focus_question():
     assert len(kept2) == 2
 
 
+def test_strip_feishu_unless_live_asked_weekly_question():
+    from app.agent.supervisor.types import PlanStep
+
+    steps = [
+        PlanStep(id="a", worker="published", tool="ask.published", args={"query": "小宇宙"}),
+        PlanStep(
+            id="b",
+            worker="research",
+            tool="feishu.search",
+            args={"resource_type": "doc", "query": "小宇宙"},
+        ),
+        PlanStep(
+            id="c",
+            worker="research",
+            tool="feishu.search",
+            args={"resource_type": "wiki", "query": "设计"},
+        ),
+    ]
+    kept = planmod.strip_feishu_unless_live_asked(steps, "小宇宙有什么内容")
+    assert [s.tool for s in kept] == ["ask.published"]
+    kept2 = planmod.strip_feishu_unless_live_asked(steps, "飞书文档里小宇宙怎么写的")
+    assert len(kept2) == 3
+    # 无周报主步骤时不剥（纯飞书问）
+    only_fs = steps[1:]
+    kept3 = planmod.strip_feishu_unless_live_asked(only_fs, "小宇宙有什么内容")
+    assert len(kept3) == 2
+
+
 def test_enrich_ask_acting_team_focuses_bucket(monkeypatch):
     from app.agent.supervisor import workers
     from app.agent.supervisor.types import PlanStep

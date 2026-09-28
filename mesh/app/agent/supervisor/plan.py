@@ -68,6 +68,12 @@ _ORG_ROSTER_ASK_RE = re.compile(
     re.I,
 )
 
+# 用户明确要飞书现场（文档/群消息/知识库）才放行 research 类 feishu；周报主问不扩飞书
+_FEISHU_LIVE_ASK_RE = re.compile(
+    r"(飞书\s*(?:文档|群|消息|知识库|wiki|云文档)|云文档|知识库|群消息|聊天记录|飞书里|飞书上|wiki)",
+    re.I,
+)
+
 # 「作为商业化的你 / 做为编辑部视角」→ 本轮回答视角（可与提问者主队不同）
 _ACTING_TEAM_RE = re.compile(
     r"(?:作|做)为(?:一个|一名)?(?P<label>[\u4e00-\u9fffA-Za-z0-9 ·/]{2,24}?)"
@@ -99,6 +105,10 @@ def crm_evidence_hint(user_text: str) -> bool:
 
 def user_asks_org_roster(user_text: str) -> bool:
     return bool(_ORG_ROSTER_ASK_RE.search(user_text or ""))
+
+
+def user_asks_feishu_live(user_text: str) -> bool:
+    return bool(_FEISHU_LIVE_ASK_RE.search(user_text or ""))
 
 
 def parse_acting_team(user_text: str) -> str:
@@ -230,6 +240,45 @@ def strip_directory_unless_roster_asked(
     return kept
 
 
+def _is_feishu_research_step(step: PlanStep) -> bool:
+    """文档/消息/wiki 等现场检索；directory/member/calendar 由各自 strip 处理。"""
+    tool = (step.tool or "").strip()
+    if tool in ("feishu.doc.get", "feishu.discuss.summary"):
+        return True
+    if tool != "feishu.search":
+        return False
+    rt = str((step.args or {}).get("resource_type") or "").strip().lower()
+    if rt in ("directory", "member", "user", "calendar"):
+        return False
+    return True
+
+
+def strip_feishu_unless_live_asked(
+    steps: list[PlanStep], user_text: str
+) -> list[PlanStep]:
+    """已有周报主步骤时，非显式问飞书现场则丢掉 doc/wiki/message 等扩检。"""
+    if not steps or user_asks_feishu_live(user_text):
+        return list(steps or [])
+    has_ask = any(
+        (s.tool or "").strip() in ("ask.published", "ask.relations_summary")
+        for s in steps
+    )
+    if not has_ask:
+        return list(steps or [])
+    kept = [s for s in steps if not _is_feishu_research_step(s)]
+    if len(kept) == len(steps):
+        return kept
+    ids = {s.id for s in kept}
+    for s in kept:
+        s.depends_on = [d for d in (s.depends_on or []) if d in ids and d != s.id]
+    log.info(
+        "planner stripped feishu research steps (weekly ask, not live-asked) kept=%s dropped=%s",
+        len(kept),
+        len(steps) - len(kept),
+    )
+    return kept
+
+
 _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划与派工，不对用户说话，不做公司事实断言。
 
 根据用户目标、工作记忆、公司先验，输出一个 JSON：
@@ -296,6 +345,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 7) 步骤 ≤8；有依赖才写 depends_on；可并行的标同一 parallel_group。
 8) 问周报相关 / 内部个人或团队进展 /「该关注什么」→ 主步骤用 ask.published（可并行 directory）；
    不要用 feishu.calendar.* 当主步骤，除非用户明确问日程、会议、忙不忙、空闲。
+   **不要**为周报内容题顺手加 feishu.search（doc/wiki/message/group），除非用户明确问飞书文档/群消息/知识库；
+   系统会硬剥离多余飞书扩检，省延迟、避免冲淡周报正文材料。
    **区分：若用户问的是「思琪侧 / 硅谷 BD / 对外人脉 / 海外拓展」相关人的最近进展**
    （如「思琪老师最近在干啥」「思琪最近跟进了谁」「Sean 最近有什么动作」），
    这些人的「进展」就是 CRM 里的跟进记录，主步骤走 crm.search（mode=recent/take），
@@ -586,6 +637,7 @@ def plan_turn(
         steps = _steps_from_decide_shape(data, goal=goal or q)
     steps = strip_calendar_unless_asked(steps, q)
     steps = strip_directory_unless_roster_asked(steps, q)
+    steps = strip_feishu_unless_live_asked(steps, q)
     steps = normalize_crm_steps(steps)
     if not steps and mode == "work":
         steps = _normalize_steps(
