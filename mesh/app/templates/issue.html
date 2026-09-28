@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}GeekPark Mesh · 周报 · {{ issue.display_date }}{% endblock %}
+{% block title %}GeekPark Mesh · {{ issue.display_date }}{% endblock %}
 {% block bodyattrs %} data-num="a"{% endblock %}
 {% macro flagstyle(label) -%}style="background:{{ flag_colors.get(label, '#344054') }}"{%- endmacro %}
 {% macro tipattr(rows) -%}data-tip="{% for r in rows %}{{ r.k|e }}::{{ r.v|e }}{% if not loop.last %}||{% endif %}{% endfor %}"{%- endmacro %}
@@ -20,7 +20,7 @@
 {% endmacro %}
 {% block body %}
 <nav class="nav"><div class="wrap">
-  <a class="brand" href="#top"><img src="/static/assets/mesh_logo.png" alt="GeekPark Mesh" class="logo"><small>周报 · {{ issue.display_date }}</small></a>
+  <a class="brand" href="#top"><img src="/static/assets/mesh_logo.png" alt="GeekPark Mesh" class="logo"><small>{{ issue.display_date }}</small></a>
   <div class="menu" id="menu">
     <a href="#rel">可同步的关系</a><a href="#who">接触过的人和公司</a><a href="#what">关注了什么</a><a href="#next">日程与计划</a><a href="#views">沟通中的看法</a>
     <span class="sep"></span><a href="#gap">本期未汇入</a><a href="#src">原始来源</a>

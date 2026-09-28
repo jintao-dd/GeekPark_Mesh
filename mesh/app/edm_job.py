@@ -81,7 +81,7 @@ def _auto_send(slug: str, by: str, retries: int, token: int) -> None:
                     (
                         r["id"],
                         "",
-                        f"GeekPark Mesh · 周报 · {r['period_label']}（自动 · {by}）",
+                        f"GeekPark Mesh · {r['period_label']}（自动 · {by}）",
                         0,
                         "未配置默认收件人（EDM 管理页或 EDM_DEFAULT_TO）",
                     ),
