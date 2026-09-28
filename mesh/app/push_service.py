@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime
 from typing import Any, Callable
 
 from . import presets
@@ -911,9 +912,99 @@ def send_test_push(
 
 
 def recent_logs(con, limit: int = 30) -> list[dict]:
-    lim = max(1, min(200, int(limit or 30)))
+    lim = max(1, min(500, int(limit or 30)))
     rows = con.execute(
         "SELECT * FROM preset_push_log ORDER BY id DESC LIMIT ?",
         (lim,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def _parse_push_ts(raw) -> datetime | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.replace(tzinfo=None) if raw.tzinfo else raw
+    s = str(raw).strip()
+    if not s:
+        return None
+    s = s.replace("T", " ").split(".")[0].split("+")[0].strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def group_push_batches(
+    rows: list[dict], *, gap_sec: int = 180
+) -> list[dict]:
+    """把连续推送聚成「一批」。rows 可为任意顺序；返回 newest-first。
+
+    相邻两条 pushed_at 间隔 ≤ gap_sec（默认 3 分钟）归为同一批，
+    覆盖部门推送逐人发出、时间戳错开数十秒的情况。
+    """
+    if not rows:
+        return []
+    chrono = sorted(rows, key=lambda r: int(r.get("id") or 0))
+    gap = max(30, int(gap_sec or 180))
+    clusters: list[list[dict]] = [[chrono[0]]]
+    for r in chrono[1:]:
+        prev = clusters[-1][-1]
+        t0 = _parse_push_ts(prev.get("pushed_at"))
+        t1 = _parse_push_ts(r.get("pushed_at"))
+        same_wave = False
+        if t0 and t1:
+            same_wave = abs((t1 - t0).total_seconds()) <= gap
+        elif int(r.get("id") or 0) == int(prev.get("id") or 0) + 1:
+            same_wave = True
+        if same_wave:
+            clusters[-1].append(r)
+        else:
+            clusters.append([r])
+
+    out: list[dict] = []
+    for items in clusters:
+        ok_n = sum(1 for x in items if int(x.get("ok") or 0) == 1)
+        fail_n = len(items) - ok_n
+        aud: list[str] = []
+        for x in items:
+            a = str(x.get("audience_kind") or "").strip()
+            if a and a not in aud:
+                aud.append(a)
+        names = [
+            str(x.get("receive_display") or "").strip() or f"#{x.get('id')}"
+            for x in items
+        ]
+        out.append(
+            {
+                "batch_key": f"{items[0].get('id')}-{items[-1].get('id')}",
+                "min_id": int(items[0].get("id") or 0),
+                "max_id": int(items[-1].get("id") or 0),
+                "started_at": items[0].get("pushed_at"),
+                "ended_at": items[-1].get("pushed_at"),
+                "count": len(items),
+                "ok": ok_n,
+                "fail": fail_n,
+                "audience_kinds": aud,
+                "recipients_preview": names[:12],
+                "items": [
+                    {
+                        "id": x.get("id"),
+                        "pushed_at": x.get("pushed_at"),
+                        "ok": int(x.get("ok") or 0),
+                        "error": x.get("error"),
+                        "receive_display": x.get("receive_display"),
+                        "audience_kind": x.get("audience_kind"),
+                        "content_kind": x.get("content_kind"),
+                        "preset_ids": x.get("preset_ids"),
+                        "mode": x.get("mode"),
+                        "answer_snippet": x.get("answer_snippet") or "",
+                    }
+                    for x in items
+                ],
+            }
+        )
+    out.reverse()
+    return out

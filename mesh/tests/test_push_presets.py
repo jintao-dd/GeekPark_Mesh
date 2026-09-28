@@ -742,3 +742,60 @@ def test_push_identity_line_omits_name():
     assert "张山山" not in line
     assert "ou_x" not in line
 
+
+def test_group_push_batches_by_time_gap(push_db):
+    con = push_db
+    presets.insert_push_log(
+        con,
+        preset_id=1,
+        user_id=1,
+        answer_snippet="甲正文",
+        ok=1,
+        mode="formal",
+        receive_display="甲",
+        audience_kind="team",
+    )
+    presets.insert_push_log(
+        con,
+        preset_id=1,
+        user_id=2,
+        answer_snippet="乙正文",
+        ok=1,
+        mode="formal",
+        receive_display="乙",
+        audience_kind="team",
+    )
+    # 强制拉开时间，形成第二批
+    con.execute(
+        "UPDATE preset_push_log SET pushed_at='2020-01-01 00:00:00' WHERE receive_display='甲'"
+    )
+    con.execute(
+        "UPDATE preset_push_log SET pushed_at='2020-01-01 00:00:30' WHERE receive_display='乙'"
+    )
+    presets.insert_push_log(
+        con,
+        preset_id=2,
+        user_id=3,
+        answer_snippet="丙正文",
+        ok=0,
+        error="x",
+        mode="test",
+        receive_display="丙",
+        audience_kind="user",
+    )
+    con.execute(
+        "UPDATE preset_push_log SET pushed_at='2020-01-01 01:00:00' WHERE receive_display='丙'"
+    )
+    con.commit()
+    rows = push_service.recent_logs(con, 20)
+    batches = push_service.group_push_batches(rows, gap_sec=180)
+    assert len(batches) == 2
+    # newest first
+    assert batches[0]["count"] == 1
+    assert batches[0]["items"][0]["receive_display"] == "丙"
+    assert batches[0]["fail"] == 1
+    assert batches[1]["count"] == 2
+    assert batches[1]["ok"] == 2
+    names = {x["receive_display"] for x in batches[1]["items"]}
+    assert names == {"甲", "乙"}
+

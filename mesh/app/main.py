@@ -3829,12 +3829,28 @@ def api_admin_push_users(request: Request, q: str = ""):
 
 
 @app.get("/api/admin/push/logs")
-def api_admin_push_logs(request: Request, limit: int = 40):
+def api_admin_push_logs(
+    request: Request, limit: int = 40, batches: int = 0, gap_sec: int = 180
+):
     auth.require(request, "owner")
     con = db.connect()
     logs = push_service.recent_logs(con, limit)
     con.close()
+    if int(batches or 0):
+        return {
+            "batches": push_service.group_push_batches(logs, gap_sec=gap_sec),
+            "logs": logs,
+        }
     return {"logs": logs}
+
+
+@app.get("/admin/push/logs", response_class=HTMLResponse)
+def push_logs_page(request: Request):
+    auth.require(request, "owner")
+    return templates.TemplateResponse(
+        "push_logs.html",
+        ctx(request, nav="push_logs"),
+    )
 
 
 @app.get("/admin/issue/{slug}/edm", response_class=HTMLResponse)

@@ -13,6 +13,7 @@
       {% endif %}
       {% if perms.push %}
       <a href="/admin/push"{% if nav == 'push' %} class="on"{% endif %}>推送</a>
+      <a href="/admin/push/logs"{% if nav == 'push_logs' %} class="on"{% endif %}>推送记录</a>
       {% endif %}
       {% endif %}
       {% if perms.sysadmin %}

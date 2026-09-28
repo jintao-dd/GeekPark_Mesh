@@ -1,0 +1,208 @@
+{% extends "base.html" %}{% block title %}推送记录 · GeekPark Mesh{% endblock %}
+{% block head %}
+<style>
+.adm.push-logs{max-width:1180px}
+.pl-lead{margin:0 0 14px;color:var(--ink3);font-size:14px;line-height:1.65;max-width:780px}
+.pl-layout{display:grid;gap:16px}
+@media(min-width:900px){.pl-layout{grid-template-columns:280px 1fr;align-items:start}}
+.pl-side,.pl-main{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.pl-side h2,.pl-main h2{margin:0 0 10px;font-size:15px}
+.pl-batch{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:12px;padding:10px 11px;margin:0 0 8px;background:#FAFCF7;cursor:pointer;font:inherit}
+.pl-batch:hover{border-color:var(--line)}
+.pl-batch.on{border-color:#14382F;background:#F4FAEC}
+.pl-batch .t{font-size:13px;font-weight:700;color:var(--ink)}
+.pl-batch .m{margin-top:4px;font-size:12px;color:var(--ink3);line-height:1.45}
+.pl-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px}
+.pl-toolbar .muted{font-size:12.5px;color:var(--ink3)}
+.pl-card{border-top:1px solid var(--line);padding:18px 0 8px}
+.pl-card:first-of-type{border-top:0;padding-top:4px}
+.pl-card h3{margin:0 0 10px;font-size:17px}
+.pl-body{font-size:14.5px;line-height:1.75;color:var(--ink);word-break:break-word}
+.pl-body p{margin:0 0 10px;white-space:pre-wrap}
+.pl-body ul{margin:0 0 12px;padding-left:1.35em}
+.pl-body li{margin:0 0 6px}
+.pl-body hr.sep{border:0;border-top:1px dashed #D0D5DD;margin:14px 0}
+.pl-body a{color:#1570ef}
+.pl-empty{padding:28px 8px;color:var(--ink3);font-size:13.5px}
+.pl-flash{display:none;margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#F4FAEC;color:#3F6E14;font-size:13px}
+.pl-flash.show{display:inline-block}
+.pl-fail{margin:0 0 10px;padding:8px 10px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13px}
+</style>
+{% endblock %}
+{% block body %}
+<div class="adm push-logs" id="pl-root">
+{% with nav='push_logs' %}{% include "adm_top.html" %}{% endwith %}
+<h1>推送记录</h1>
+<p class="pl-lead">按批次查看每次正式/测试推送的正文。点「复制本批」后粘贴到飞书文档（保留原格式）。<a href="/admin/push">← 返回推送</a></p>
+<p class="pl-flash" id="pl-flash">已复制，可粘贴到飞书文档</p>
+<div class="pl-layout">
+  <aside class="pl-side">
+    <h2>最近批次</h2>
+    <div id="pl-batch-list"><p class="pl-empty">加载中…</p></div>
+  </aside>
+  <main class="pl-main">
+    <div class="pl-toolbar">
+      <button class="btn pri" type="button" id="pl-copy" disabled>复制本批</button>
+      <button class="btn" type="button" id="pl-refresh">刷新</button>
+      <span class="muted" id="pl-summary"></span>
+    </div>
+    <div id="pl-detail"><p class="pl-empty">选择左侧批次查看正文</p></div>
+  </main>
+</div>
+</div>
+<script>
+(function(){
+  var batches = [];
+  var activeKey = '';
+
+  function esc(s){
+    return String(s==null?'':s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function bodyToHtml(raw){
+    var text = String(raw||'');
+    text = text.replace(/(?:-\u200b){8,}-?/g, '————————');
+    text = text.replace(/\u200b/g, '');
+    text = text.replace(/-{12,}/g, '————————');
+    var lines = text.split(/\n/);
+    var html = [];
+    var para = [];
+    var bullets = [];
+    function inlineFmt(s){
+      var out = esc(s);
+      out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      return out;
+    }
+    function flushP(){
+      if (!para.length) return;
+      html.push('<p>'+inlineFmt(para.join('\n')).replace(/\n/g,'<br>')+'</p>');
+      para = [];
+    }
+    function flushUl(){
+      if (!bullets.length) return;
+      html.push('<ul>'+bullets.map(function(b){ return '<li>'+inlineFmt(b)+'</li>'; }).join('')+'</ul>');
+      bullets = [];
+    }
+    lines.forEach(function(line){
+      var s = line.replace(/\s+$/,'');
+      if (!s.trim()){ flushUl(); flushP(); return; }
+      if (s.trim() === '————————'){ flushUl(); flushP(); html.push('<hr class="sep">'); return; }
+      if (/^▶︎\s+/.test(s)){ flushP(); bullets.push(s.replace(/^▶︎\s+/,'')); return; }
+      flushUl();
+      para.push(s);
+    });
+    flushUl(); flushP();
+    return html.join('');
+  }
+
+  function renderList(){
+    var box = document.getElementById('pl-batch-list');
+    if (!batches.length){
+      box.innerHTML = '<p class="pl-empty">暂无推送记录</p>';
+      return;
+    }
+    box.innerHTML = batches.map(function(b){
+      var on = b.batch_key === activeKey ? ' on' : '';
+      var when = String(b.started_at||'').slice(0,16);
+      var aud = (b.audience_kinds||[]).join(' / ') || '—';
+      var names = (b.recipients_preview||[]).slice(0,6).join('、');
+      if ((b.recipients_preview||[]).length > 6) names += '…';
+      return '<button type="button" class="pl-batch'+on+'" data-key="'+esc(b.batch_key)+'">'
+        + '<div class="t">'+esc(when)+' · '+b.count+' 人</div>'
+        + '<div class="m">成功 '+b.ok+(b.fail?(' / 失败 '+b.fail):'')+' · '+esc(aud)
+        + (names?('<br>'+esc(names)):'')+'</div></button>';
+    }).join('');
+  }
+
+  function renderDetail(){
+    var box = document.getElementById('pl-detail');
+    var btn = document.getElementById('pl-copy');
+    var sum = document.getElementById('pl-summary');
+    var b = batches.find(function(x){ return x.batch_key === activeKey; });
+    if (!b){
+      box.innerHTML = '<p class="pl-empty">选择左侧批次查看正文</p>';
+      btn.disabled = true;
+      sum.textContent = '';
+      return;
+    }
+    btn.disabled = false;
+    sum.textContent = (b.started_at||'') + ' → ' + (b.ended_at||'') + ' · 成功 ' + b.ok + (b.fail?(' · 失败 '+b.fail):'');
+    box.innerHTML = (b.items||[]).map(function(it){
+      var name = it.receive_display || ('#'+it.id);
+      var fail = Number(it.ok) ? '' : ('<div class="pl-fail">发送失败'+(it.error?('：'+esc(it.error)):'')+'</div>');
+      return '<article class="pl-card" data-name="'+esc(name)+'">'
+        + '<h3>'+esc(name)+'</h3>'+fail
+        + '<div class="pl-body">'+bodyToHtml(it.answer_snippet||'')+'</div></article>';
+    }).join('');
+  }
+
+  async function load(){
+    var d = await fetch('/api/admin/push/logs?limit=200&batches=1', {credentials:'same-origin'}).then(function(r){
+      if (!r.ok) throw new Error('HTTP '+r.status);
+      return r.json();
+    });
+    batches = d.batches || [];
+    if (!activeKey && batches.length) activeKey = batches[0].batch_key;
+    if (activeKey && !batches.some(function(b){ return b.batch_key === activeKey; })) {
+      activeKey = batches.length ? batches[0].batch_key : '';
+    }
+    renderList();
+    renderDetail();
+  }
+
+  document.getElementById('pl-batch-list').addEventListener('click', function(e){
+    var t = e.target && e.target.closest ? e.target.closest('.pl-batch') : null;
+    if (!t) return;
+    activeKey = t.getAttribute('data-key') || '';
+    renderList();
+    renderDetail();
+  });
+  document.getElementById('pl-refresh').addEventListener('click', function(){ load().catch(alert); });
+  document.getElementById('pl-copy').addEventListener('click', async function(){
+    var b = batches.find(function(x){ return x.batch_key === activeKey; });
+    if (!b) return;
+    var partsHtml = [];
+    var partsText = [];
+    partsHtml.push('<h1>部门推送详情（共 '+(b.items||[]).length+' 人）</h1>');
+    partsText.push('部门推送详情（共 '+(b.items||[]).length+' 人）');
+    partsText.push('');
+    (b.items||[]).forEach(function(it){
+      var name = it.receive_display || ('#'+it.id);
+      partsHtml.push('<h2>'+esc(name)+'</h2>');
+      partsHtml.push('<div>'+bodyToHtml(it.answer_snippet||'')+'</div>');
+      partsText.push(name);
+      partsText.push('');
+      partsText.push(String(it.answer_snippet||'').replace(/\u200b/g,''));
+      partsText.push('');
+      partsText.push('————————————');
+      partsText.push('');
+    });
+    var html = '<div>'+partsHtml.join('')+'</div>';
+    var plain = partsText.join('\n');
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([html], {type:'text/html'}),
+            'text/plain': new Blob([plain], {type:'text/plain'})
+          })
+        ]);
+      } else {
+        await navigator.clipboard.writeText(plain);
+      }
+      var flash = document.getElementById('pl-flash');
+      flash.classList.add('show');
+      setTimeout(function(){ flash.classList.remove('show'); }, 2200);
+    } catch (err) {
+      alert('复制失败：'+(err && err.message ? err.message : err));
+    }
+  });
+
+  load().catch(function(err){
+    document.getElementById('pl-batch-list').innerHTML = '<p class="pl-empty">加载失败：'+esc(err.message||err)+'</p>';
+  });
+})();
+</script>
+{% endblock %}
