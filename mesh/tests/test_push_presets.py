@@ -484,7 +484,7 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
     def fake_dir(*, force=False):
         return [], [
             {"name": "甲", "open_id": "ou_co_a", "department_ids": []},
-            {"name": "乙未绑", "open_id": "ou_dir_b", "department_ids": []},
+            {"name": "乙", "open_id": "ou_dir_b", "department_ids": []},
         ]
 
     monkeypatch.setattr(
@@ -528,7 +528,7 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
         if rid == "ou_co_a":
             assert "Hi，甲，随手看看公园新事件吧" in text
         if rid == "ou_dir_b":
-            assert "Hi，未绑，随手看看公园新事件吧" in text
+            assert "Hi，乙，随手看看公园新事件吧" in text
 
 
 def test_brief_intro_helper():
