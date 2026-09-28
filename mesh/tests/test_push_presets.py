@@ -505,6 +505,51 @@ def test_brief_intro_helper():
     assert "正文一段" in wrapped
 
 
+def test_multi_users_audience_push(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    a = _user(con, display="甲", team="编辑部", open_id="ou_a1")
+    b = _user(con, display="乙", team="社群", open_id="ou_b2")
+    presets.create_preset(
+        con, title="公司", question_template="近况", scope="company", created_by=1
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *args, **kwargs: ("近况", f"答给{args[2].get('display')}"),
+    )
+    prev = push_service.preview_formal_push(
+        con,
+        audience={"kind": "users", "user_ids": [a, b]},
+        content_kind="effective_presets",
+    )
+    assert prev["ok"] is True
+    assert prev["n_users"] == 2
+    sent = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        text = content["elements"][0]["text"]["content"]
+        sent.append((receive_id, text))
+        return {"message_id": "om_x"}
+
+    out = push_service.send_formal_push(
+        con,
+        audience={"kind": "users", "user_ids": [a, b]},
+        confirm_token=prev["confirm_token"],
+        content_kind="effective_presets",
+        send_fn=fake_send,
+    )
+    assert out["ok"] is True
+    assert out["n_sent"] == 2
+    assert {r for r, _ in sent} == {"ou_a1", "ou_b2"}
+    # 每人单独成文：称呼 + 答案里带各自 display
+    by_rid = dict(sent)
+    assert "甲，随手看看公园新事件" in by_rid["ou_a1"]
+    assert "答给甲" in by_rid["ou_a1"]
+    assert "乙，随手看看公园新事件" in by_rid["ou_b2"]
+    assert "答给乙" in by_rid["ou_b2"]
+
+
 def test_formal_disabled_returns_error(push_db, monkeypatch):
     con = push_db
     monkeypatch.delenv("MESH_PUSH_FORMAL_ENABLED", raising=False)
