@@ -28,7 +28,7 @@ _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 
 # 用户可见卡片：简报语气，避免「派任务」感
 PUSH_CARD_TITLE = "Mesh 随手看"
-PUSH_BRIEF_TAIL = "随手看看公园新事件"
+PUSH_BRIEF_TAIL = "随手看看公园新事件吧"
 
 # 内置常用称呼映射；roster 里的 aliases 是反向的 alias→canonical，
 # 这里取 canonical→友好称呼（取 aliases 第一个）。
