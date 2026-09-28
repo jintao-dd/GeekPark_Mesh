@@ -73,7 +73,7 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 11) **禁止谎称已查询某源**。若材料分桶里没有「硅谷 CRM（思琪侧）」，你绝不可写「CRM 没查出」「CRM 没带出内容」等句子；只说你实际查到的源即可。
 12) 用户问「最新 / 最近 / 新动态 / 最新消息」时，必须按时间倒序列出近 1–2 期里的相关条目；禁止把「拟 / 待 / 将 / 观察 / 考虑 / 计划」等动作词过滤掉说成「没有最新动态」。只要证据里有带时间戳的相关事实，就要答出来。
 13) 引用周报期次时，**必须用材料里的「期号」字段原样**（读者可见形如 2026.8.31，与网站「往期周报」一致）。写成 `[2026.8.31 期]`；禁止改写成库内 slug（如 2026-08-17），也禁止把期号当成项目发布日。
-14) **文章来源超链接**：若材料里已发布文章 / 外部媒体条目带有 URL，成文时把标题写成 Markdown 超链接 `[《标题》](URL)`；无 URL 时仍用《标题》格式。不要把裸 URL 直接贴在答案里。
+14) **文章来源超链接**：若材料里已发布文章 / 外部媒体条目带有**完整** URL（含域名），成文时把标题写成 Markdown 超链接 `[《标题》](URL)`；无 URL、或 URL 不完整/被截断时，只用《标题》格式，**禁止编造或截断链接**（如 `https://ab`）。不要把裸 URL 直接贴在答案里。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -127,6 +127,86 @@ def _has_grounded_evidence(envelopes: list[TieredEnvelope]) -> bool:
     return False
 
 
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]*)\)", re.I)
+_BARE_URL_RE = re.compile(r"https?://[^\s)\]>\"'，,；;]+", re.I)
+# 截断尾巴上未闭合的 markdown 链 / 裸 URL（如 body[:N] 切在 https://ab|out…）
+_TRAILING_OPEN_MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*$")
+_TRAILING_BARE_URL_RE = re.compile(r"https?://\S*$", re.I)
+
+
+def url_looks_complete(url: str) -> bool:
+    """可点击外链是否完整：协议 + 带点的主机 + TLD 至少 2 字符。
+
+    典型死链：硬截断留下的 ``https://ab``（本应是 about.geekpark.net…）。
+    """
+    u = (url or "").strip().rstrip(".,;:。、）)")
+    if len(u) < 12:
+        return False
+    low = u.lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    rest = u.split("://", 1)[-1]
+    host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if not host or "." not in host or host.startswith(".") or host.endswith("."):
+        return False
+    labels = [x for x in host.split(".") if x]
+    # 至少 host.tld；TLD ≥2（拒绝 https://ab / https://a.b 这种残片）
+    if len(labels) < 2:
+        return False
+    if len(labels[-1]) < 2:
+        return False
+    return True
+
+
+def strip_broken_links(text: str) -> str:
+    """Markdown / 裸链若 URL 不完整：保留标题文字，去掉死链，避免飞书点不开。"""
+
+    def _md(m: re.Match[str]) -> str:
+        title, url = m.group(1), m.group(2)
+        if url_looks_complete(url):
+            return m.group(0)
+        return (title or "").strip() or "（原链接不完整，已省略）"
+
+    t = _MD_LINK_RE.sub(_md, text or "")
+
+    def _bare(m: re.Match[str]) -> str:
+        raw = m.group(0)
+        u = raw.rstrip(".,;:。、")
+        if url_looks_complete(u):
+            return raw
+        return ""
+
+    t = _BARE_URL_RE.sub(_bare, t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def clip_text_safe(
+    text: str, n: int, *, suffix: str = "\n…（已截断）"
+) -> str:
+    """按长度截断正文，但不切坏 markdown/裸 URL（杜绝 https://ab 这类半截链）。"""
+    t = (text or "").strip()
+    if len(t) <= n:
+        return t
+    budget = max(0, n - len(suffix))
+    if budget <= 0:
+        return suffix.strip()
+    chunk = t[:budget]
+    cut = None
+    for sep in ("\n\n", "\n", "。", "；", " "):
+        i = chunk.rfind(sep)
+        if i >= max(8, budget // 3):
+            cut = i + (0 if sep == " " else len(sep))
+            break
+    if cut is not None:
+        chunk = chunk[:cut]
+    chunk = _TRAILING_OPEN_MD_LINK_RE.sub("", chunk)
+    chunk = _TRAILING_BARE_URL_RE.sub("", chunk)
+    chunk = strip_broken_links(chunk)
+    return chunk.rstrip() + suffix
+
+
 def sanitize(text: str) -> str:
     t = (text or "").strip()
     if not t:
@@ -138,6 +218,7 @@ def sanitize(text: str) -> str:
             return t
     # 归一期次括号：已是「期」则不动；裸 [YYYY-MM-DD] 补「期」
     t = _BARE_ISSUE_BRACKET_RE.sub(r"[\1 期]", t)
+    t = strip_broken_links(t)
     return t
 
 

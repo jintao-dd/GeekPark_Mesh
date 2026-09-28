@@ -130,6 +130,40 @@ def test_sanitize_marks_bare_issue_brackets_as_period():
     assert "[2026-09-15 期 期]" not in out
 
 
+def test_sanitize_strips_truncated_markdown_urls():
+    raw = (
+        "机器鸭 — 编辑部。[《Conversation with Eric Pan》](https://ab) "
+        "完整链 [《ok》](https://www.example.com/path/article) "
+        "裸截断 https://xy 完整裸 https://news.example.com/a/b"
+    )
+    out = mouth.sanitize(raw)
+    assert "https://ab" not in out
+    assert "https://xy" not in out
+    assert "Conversation with Eric Pan" in out
+    assert "](https://www.example.com/path/article)" in out
+    assert "https://news.example.com/a/b" in out
+    assert mouth.url_looks_complete("https://ab") is False
+    assert mouth.url_looks_complete(
+        "https://about.geekpark.net/conversation-with-eric/"
+    ) is True
+
+
+def test_clip_text_safe_does_not_leave_half_url():
+    full = (
+        "前文。机器鸭 [《Conversation with Eric Pan》]"
+        "(https://about.geekpark.net/conversation-with-the-man-behind-hugging-face-s-microduck-eric-pan-from-seeed-studio/) "
+        "后文补充。"
+    )
+    # 故意切在 https://ab|out… 处（与线上死链形态一致）
+    cut_at = full.index("https://ab") + len("https://ab")
+    naive = full[:cut_at]
+    assert naive.endswith("https://ab")
+    safe = mouth.clip_text_safe(full, cut_at + 5)
+    assert "https://ab" not in safe
+    assert "Conversation with Eric Pan" in safe or "机器鸭" in safe
+    assert "…（已截断）" in safe
+
+
 def test_humanize_ref_skips_item_and_maps_display():
     from app.agent.feishu_reply import _humanize_ref, _issue_periods_from_refs
 

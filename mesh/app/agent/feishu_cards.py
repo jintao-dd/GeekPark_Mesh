@@ -15,10 +15,15 @@ ACTIONS_ELEMENT_ID = "mesh_actions"
 
 
 def _clip(text: str, n: int = 6000) -> str:
-    t = (text or "").strip()
-    if len(t) <= n:
-        return t
-    return t[: n - 20] + "\n…（已截断）"
+    try:
+        from .supervisor.mouth import clip_text_safe
+
+        return clip_text_safe(text, n)
+    except Exception:
+        t = (text or "").strip()
+        if len(t) <= n:
+            return t
+        return t[: n - 20] + "\n…（已截断）"
 
 
 # 思考阶段动态轮播文案。阶段数越大越接近完成。

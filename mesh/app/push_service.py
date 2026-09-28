@@ -236,10 +236,19 @@ def _build_body_from_presets(
             continue
         ans_text = (ans or "").strip() or "（空）"
         ans_text = _strip_source_lines(ans_text)
+        # 成文若仍带死链（模型截断 URL），发出前再剥一遍
+        try:
+            from .agent.supervisor.mouth import strip_broken_links
+
+            ans_text = strip_broken_links(ans_text)
+        except Exception:
+            pass
         parts.append(ans_text)
     body = "\n\n---\n\n".join(parts)
     if len(body) > 12000:
-        body = body[:11960] + "\n…（已截断）"
+        from .agent.supervisor.mouth import clip_text_safe
+
+        body = clip_text_safe(body, 12000)
     return body, ids, ""
 
 
