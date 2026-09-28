@@ -344,6 +344,7 @@ def issue_confirm_token(
     fingerprint: str,
     n_users: int,
     recipients: list[dict[str, Any]] | None = None,
+    preset_ids: list[int] | None = None,
 ) -> str:
     token = secrets.token_urlsafe(24)
     with _TOKEN_LOCK:
@@ -355,6 +356,7 @@ def issue_confirm_token(
             "content_kind": (content_kind or "effective_presets").strip(),
             "n_users": int(n_users),
             "recipients": list(recipients or []),
+            "preset_ids": list(presets._normalize_preset_ids(preset_ids)),
         }
     return token
 
@@ -364,27 +366,32 @@ def consume_confirm_token(
     *,
     audience: dict[str, Any],
     content_kind: str,
-) -> tuple[bool, str, list[dict[str, Any]]]:
+    preset_ids: list[int] | None = None,
+) -> tuple[bool, str, list[dict[str, Any]], list[int]]:
     tok = (token or "").strip()
     if not tok:
-        return False, "缺少 confirm_token（请先预览受众）", []
+        return False, "缺少 confirm_token（请先预览受众）", [], []
     fp = _audience_fingerprint(audience)
     ck = (content_kind or "effective_presets").strip()
+    want_pids = presets._normalize_preset_ids(preset_ids)
     with _TOKEN_LOCK:
         _purge_expired_tokens()
         row = _CONFIRM_TOKENS.get(tok)
         if not row:
-            return False, "confirm_token 无效或已过期，请重新预览", []
+            return False, "confirm_token 无效或已过期，请重新预览", [], []
         if float(row.get("exp") or 0) < time.time():
             _CONFIRM_TOKENS.pop(tok, None)
-            return False, "confirm_token 已过期，请重新预览", []
+            return False, "confirm_token 已过期，请重新预览", [], []
         if not hmac.compare_digest(str(row.get("fingerprint") or ""), fp):
-            return False, "受众与预览不一致，请重新预览", []
+            return False, "受众与预览不一致，请重新预览", [], []
         if str(row.get("content_kind") or "") != ck:
-            return False, "内容类型与预览不一致，请重新预览", []
+            return False, "内容类型与预览不一致，请重新预览", [], []
+        tok_pids = presets._normalize_preset_ids(row.get("preset_ids"))
+        if tok_pids != want_pids:
+            return False, "选用预设与预览不一致，请重新预览", [], []
         recipients = list(row.get("recipients") or [])
         _CONFIRM_TOKENS.pop(tok, None)
-    return True, "", recipients
+    return True, "", recipients, tok_pids
 
 
 def preview_formal_push(
@@ -392,6 +399,7 @@ def preview_formal_push(
     *,
     audience: dict | None,
     content_kind: str = "effective_presets",
+    preset_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """算受众 + 签发 confirm_token。不发飞书、不跑 LLM。"""
     if not formal_enabled():
@@ -404,6 +412,7 @@ def preview_formal_push(
     without = [u for u in users if not (u.get("feishu_open_id") or "").strip()]
     fp = _audience_fingerprint(norm)
     ck = (content_kind or "effective_presets").strip()
+    pids = presets._normalize_preset_ids(preset_ids)
     snap = _recipient_snapshot(users)
     token = issue_confirm_token(
         audience=norm,
@@ -411,6 +420,7 @@ def preview_formal_push(
         fingerprint=fp,
         n_users=len(users),
         recipients=snap,
+        preset_ids=pids,
     )
     preview = []
     for u in users[:20]:
@@ -437,6 +447,7 @@ def preview_formal_push(
         "n_matched_mesh": int(meta.get("n_matched_mesh") or 0),
         "n_directory_only": int(meta.get("n_directory_only") or 0),
         "audience_source": meta.get("audience_source") or "mesh_users",
+        "preset_ids": pids,
         "preview": preview,
         "fingerprint": fp,
     }
@@ -469,6 +480,7 @@ def _send_one_user(
     send_fn: SendFn,
     mode: str = "formal",
     card_template: str = "blue",
+    preset_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     open_id = (user.get("feishu_open_id") or "").strip()
     display = user.get("display") or user.get("username") or f"user#{user.get('id')}"
@@ -494,7 +506,7 @@ def _send_one_user(
             "user_id": user.get("id"),
         }
 
-    preset_ids: list[int] = []
+    used_ids: list[int] = []
     body = ""
     if content_kind == "custom":
         body = (custom_text or "").strip()
@@ -502,8 +514,31 @@ def _send_one_user(
             return {"ok": False, "error": "自定义文案为空", "user_id": user.get("id")}
         body = wrap_push_body(str(display), body)
     else:
-        effective, _source = presets.resolve_effective_presets(con, user)
-        body, preset_ids, err = _build_body_from_presets(con, user, effective)
+        effective, source = presets.resolve_presets_for_push(con, user, preset_ids)
+        if source == "picked_none":
+            err = "勾选的预设对该用户不适用（无同标题个人/部门/公司预设）"
+            presets.insert_push_log(
+                con,
+                preset_id=0,
+                user_id=user.get("id"),
+                answer_snippet="",
+                ok=0,
+                error=err,
+                mode=mode,
+                feishu_open_id=open_id,
+                receive_display=str(display),
+                audience_kind=audience_kind,
+                content_kind=content_kind,
+                operator_user_id=operator_user_id,
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "picked_none",
+                "user_id": user.get("id"),
+                "error": err,
+            }
+        body, used_ids, err = _build_body_from_presets(con, user, effective)
         if err:
             presets.insert_push_log(
                 con,
@@ -544,7 +579,7 @@ def _send_one_user(
         mid = str((sent or {}).get("message_id") or "")
         presets.insert_push_log(
             con,
-            preset_id=preset_ids[0] if preset_ids else 0,
+            preset_id=used_ids[0] if used_ids else 0,
             user_id=user.get("id"),
             answer_snippet=body[:500],
             ok=1,
@@ -554,30 +589,30 @@ def _send_one_user(
             message_id=mid,
             audience_kind=audience_kind,
             content_kind=content_kind,
-            preset_ids=",".join(str(x) for x in preset_ids),
+            preset_ids=",".join(str(x) for x in used_ids),
             operator_user_id=operator_user_id,
         )
         return {
             "ok": True,
             "user_id": user.get("id"),
-            "receive_id": open_id,
             "message_id": mid,
             "n_chars": len(body),
+            "preset_ids": used_ids,
         }
     except Exception as e:
         presets.insert_push_log(
             con,
-            preset_id=preset_ids[0] if preset_ids else 0,
+            preset_id=used_ids[0] if used_ids else 0,
             user_id=user.get("id"),
-            answer_snippet=body[:500],
+            answer_snippet=body[:500] if body else "",
             ok=0,
-            error=str(e)[:200],
+            error=str(e)[:300],
             mode=mode,
             feishu_open_id=open_id,
             receive_display=str(display),
             audience_kind=audience_kind,
             content_kind=content_kind,
-            preset_ids=",".join(str(x) for x in preset_ids),
+            preset_ids=",".join(str(x) for x in used_ids),
             operator_user_id=operator_user_id,
         )
         return {"ok": False, "user_id": user.get("id"), "error": str(e)[:300]}
@@ -593,6 +628,7 @@ def send_formal_push(
     confirm_token: str = "",
     company_ack: bool = False,
     send_fn: SendFn | None = None,
+    preset_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。"""
     if not formal_enabled():
@@ -605,11 +641,13 @@ def send_formal_push(
     except ValueError as e:
         return {"ok": False, "error": str(e)}
 
-    ok_tok, tok_err, recipients = consume_confirm_token(
-        confirm_token, audience=norm, content_kind=content_kind
+    pids = presets._normalize_preset_ids(preset_ids)
+    ok_tok, tok_err, recipients, tok_pids = consume_confirm_token(
+        confirm_token, audience=norm, content_kind=content_kind, preset_ids=pids
     )
     if not ok_tok:
         return {"ok": False, "error": tok_err}
+    pids = tok_pids
     if recipients:
         users = recipients
     else:
@@ -645,6 +683,7 @@ def send_formal_push(
             send_fn=sender,
             mode="formal",
             card_template="blue",
+            preset_ids=pids,
         )
         details.append(one)
         if one.get("ok"):
@@ -675,6 +714,7 @@ def send_formal_push(
         "n_skipped": skipped,
         "n_failed": failed,
         "details": details[:50],
+        "preset_ids": pids,
         "error": err,
     }
 
@@ -686,6 +726,7 @@ def send_test_push(
     content_kind: str = "effective_presets",
     custom_text: str = "",
     send_fn: SendFn | None = None,
+    preset_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """测试推送：收件人强制杜锦涛，忽略一切外部收件人参数。"""
     recipient = presets.lookup_test_recipient(con)
@@ -706,6 +747,7 @@ def send_test_push(
     if content_kind == "custom" and not (custom_text or "").strip():
         return {"ok": False, "error": "自定义文案为空"}
 
+    pids = presets._normalize_preset_ids(preset_ids)
     one = _send_one_user(
         con,
         user=user,
@@ -716,6 +758,7 @@ def send_test_push(
         send_fn=send_fn or feishu_api.send_message,
         mode="test",
         card_template="green",
+        preset_ids=pids,
     )
     if one.get("ok"):
         return {
@@ -723,13 +766,13 @@ def send_test_push(
             "receive_id": presets.PUSH_TEST_OPEN_ID,
             "receive_display": presets.PUSH_TEST_DISPLAY,
             "message_id": one.get("message_id") or "",
-            "preset_ids": [],
+            "preset_ids": one.get("preset_ids") or pids,
             "n_chars": int(one.get("n_chars") or 0),
         }
     return {
         "ok": False,
         "error": one.get("error") or one.get("reason") or "推送失败",
-        "receive_id": presets.PUSH_TEST_OPEN_ID,
+        "details": one,
     }
 
 

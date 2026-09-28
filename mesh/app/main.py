@@ -3586,6 +3586,7 @@ def api_admin_push_preview(request: Request, payload: dict):
             con,
             audience=payload.get("audience") if isinstance(payload.get("audience"), dict) else {},
             content_kind=(payload.get("content_kind") or "effective_presets").strip(),
+            preset_ids=payload.get("preset_ids") if isinstance(payload.get("preset_ids"), list) else payload.get("preset_ids"),
         )
     finally:
         con.close()
@@ -3600,6 +3601,7 @@ def api_admin_push_send(request: Request, payload: dict):
     mode = (payload.get("mode") or "test").strip().lower()
     con = db.connect()
     op = auth.ask_user(con, cookie)
+    pick_ids = payload.get("preset_ids")
     try:
         if mode == "test":
             # 故意丢弃 payload 里的 user_ids / open_ids / team / to
@@ -3608,6 +3610,7 @@ def api_admin_push_send(request: Request, payload: dict):
                 operator_user_id=(op or {}).get("id"),
                 content_kind=(payload.get("content_kind") or "effective_presets").strip(),
                 custom_text=str(payload.get("custom_text") or ""),
+                preset_ids=pick_ids,
             )
         elif mode == "formal":
             if not push_service.formal_enabled():
@@ -3620,6 +3623,7 @@ def api_admin_push_send(request: Request, payload: dict):
                 audience=payload.get("audience") if isinstance(payload.get("audience"), dict) else {},
                 confirm_token=str(payload.get("confirm_token") or ""),
                 company_ack=bool(payload.get("company_ack")),
+                preset_ids=pick_ids,
             )
         else:
             raise HTTPException(400, "mode 需为 test 或 formal")
@@ -3680,6 +3684,40 @@ def api_admin_push_presets_list(
         raise HTTPException(400, "scope 需为 company/team/user")
     con.close()
     return {"presets": rows}
+
+
+@app.get("/api/admin/push/preset-picks")
+def api_admin_push_preset_picks(
+    request: Request,
+    kind: str = "company",
+    team: str = "",
+    user_ids: str = "",
+):
+    """推送勾选候选：公司 + 按受众补充部门/个人（含停用）。"""
+    auth.require(request, "owner")
+    kind = (kind or "company").strip().lower()
+    raw_ids = [x.strip() for x in (user_ids or "").split(",") if x.strip()]
+    uids: list[int] = []
+    for x in raw_ids:
+        try:
+            uids.append(int(x))
+        except ValueError:
+            continue
+    con = db.connect()
+    try:
+        if kind == "users":
+            rows = presets.list_push_pick_candidates(
+                con, user_ids=uids, include_company=True
+            )
+        elif kind == "team":
+            rows = presets.list_push_pick_candidates(
+                con, team=(team or "").strip(), include_company=True
+            )
+        else:
+            rows = presets.list_push_pick_candidates(con, include_company=True)
+    finally:
+        con.close()
+    return {"presets": rows, "kind": kind}
 
 
 @app.post("/api/admin/push/presets")

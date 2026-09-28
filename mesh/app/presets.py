@@ -41,6 +41,162 @@ def resolve_effective_presets(con, user: dict) -> tuple[list[dict], str]:
     return [], "none"
 
 
+def _normalize_preset_ids(raw: Any) -> list[int]:
+    if raw is None:
+        return []
+    if isinstance(raw, (str, int)):
+        raw = [raw]
+    out: list[int] = []
+    seen: set[int] = set()
+    for x in raw:
+        try:
+            i = int(x)
+        except (TypeError, ValueError):
+            continue
+        if i <= 0 or i in seen:
+            continue
+        seen.add(i)
+        out.append(i)
+    return out
+
+
+def _preset_applies_to_user(preset: dict, user: dict) -> bool:
+    scope = (preset.get("scope") or "").strip()
+    uid = user.get("id")
+    team = (user.get("team") or user.get("t") or "").strip()
+    if scope == "company":
+        return True
+    if scope == "team":
+        return bool(team) and (preset.get("target_team") or "").strip() == team
+    if scope == "user":
+        return uid is not None and int(preset.get("user_id") or 0) == int(uid)
+    return False
+
+
+def resolve_presets_for_push(
+    con, user: dict, preset_ids: list[int] | None = None
+) -> tuple[list[dict], str]:
+    """推送成文用的预设。
+
+    - 未指定 preset_ids：与 resolve_effective_presets 相同（仅启用）。
+    - 指定了：按勾选 ID 成文（可含停用）；并按同标题给本用户补齐个人/部门/公司 sibling，
+      方便两人各有一条同名个人预设时只勾其中一条也能两边对齐。
+    """
+    picks = _normalize_preset_ids(preset_ids)
+    if not picks:
+        return resolve_effective_presets(con, user)
+
+    rows = con.execute(
+        f"SELECT * FROM user_ask_presets WHERE id IN ({','.join('?' * len(picks))})",
+        tuple(picks),
+    ).fetchall()
+    selected = [dict(r) for r in rows]
+    by_id = {int(p["id"]): p for p in selected if p.get("id") is not None}
+
+    out: list[dict] = []
+    seen: set[int] = set()
+    titles: list[str] = []
+    for pid in picks:
+        p = by_id.get(pid)
+        if not p:
+            continue
+        title = (p.get("title") or "").strip()
+        if title and title not in titles:
+            titles.append(title)
+        if _preset_applies_to_user(p, user):
+            i = int(p["id"])
+            if i not in seen:
+                seen.add(i)
+                out.append(p)
+
+    # 同标题 sibling：本用户个人 / 本部门 / 公司（显式勾选时不要求 enabled）
+    for title in titles:
+        cands = con.execute(
+            """SELECT * FROM user_ask_presets WHERE title=?
+               ORDER BY CASE scope WHEN 'user' THEN 0 WHEN 'team' THEN 1 ELSE 2 END, id""",
+            (title,),
+        ).fetchall()
+        for r in cands:
+            p = dict(r)
+            if not _preset_applies_to_user(p, user):
+                continue
+            i = int(p["id"])
+            if i in seen:
+                continue
+            seen.add(i)
+            out.append(p)
+
+    if out:
+        return out, "picked"
+    return [], "picked_none"
+
+
+def list_push_pick_candidates(
+    con,
+    *,
+    user_ids: list[int] | None = None,
+    team: str = "",
+    include_company: bool = True,
+) -> list[dict]:
+    """推送页勾选用候选：公司 + 可选部门 + 指定用户的个人预设（含停用）。"""
+    clauses: list[str] = []
+    args: list[Any] = []
+    if include_company:
+        clauses.append("scope='company'")
+    team = (team or "").strip()
+    if team:
+        clauses.append("(scope='team' AND target_team=?)")
+        args.append(team)
+    uids = _normalize_preset_ids(user_ids)
+    if uids:
+        clauses.append(
+            f"(scope='user' AND user_id IN ({','.join('?' * len(uids))}))"
+        )
+        args.extend(uids)
+    if not clauses:
+        return []
+    rows = con.execute(
+        f"""SELECT * FROM user_ask_presets
+            WHERE {' OR '.join(clauses)}
+            ORDER BY scope, target_team, user_id, id""",
+        tuple(args),
+    ).fetchall()
+    # 归属显示名
+    name_by_uid: dict[int, str] = {}
+    if uids:
+        ur = con.execute(
+            f"SELECT id, display, username FROM users WHERE id IN ({','.join('?' * len(uids))})",
+            tuple(uids),
+        ).fetchall()
+        for u in ur:
+            name_by_uid[int(u["id"])] = (u["display"] or u["username"] or f"#{u['id']}")
+    out: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        scope = (d.get("scope") or "").strip()
+        owner = ""
+        if scope == "user":
+            owner = name_by_uid.get(int(d.get("user_id") or 0), "") or f"user#{d.get('user_id')}"
+        elif scope == "team":
+            owner = (d.get("target_team") or "").strip()
+        else:
+            owner = "全公司"
+        q = (d.get("question_template") or "").replace("\r\n", "\n").strip()
+        out.append(
+            {
+                "id": d.get("id"),
+                "scope": scope,
+                "title": d.get("title") or "",
+                "enabled": int(d.get("enabled") or 0),
+                "user_id": d.get("user_id"),
+                "target_team": d.get("target_team") or "",
+                "owner_label": owner,
+                "question_preview": q[:120],
+            }
+        )
+    return out
+
+
 def list_for_user(con, user_id: int, team: str = "") -> list[dict]:
     """Ask 侧：返回该用户当前生效的预设（非三层并集）。"""
     rows, _ = resolve_effective_presets(con, {"id": user_id, "team": team or ""})

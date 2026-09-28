@@ -594,3 +594,87 @@ def test_formal_disabled_returns_error(push_db, monkeypatch):
     assert out["ok"] is False
     assert "未开闸" in (out.get("error") or "")
 
+
+def test_resolve_presets_for_push_title_sibling(push_db):
+    """勾选甲的个人预设时，乙靠同标题拿到自己的那条（可停用）。"""
+    con = push_db
+    a = _user(con, display="甲", team="品牌创意团队", open_id="ou_a")
+    b = _user(con, display="乙", team="品牌创意团队", open_id="ou_b")
+    pid_a = presets.create_preset(
+        con,
+        title="硅谷BD预设",
+        question_template="海外活动？",
+        scope="user",
+        user_id=a,
+        enabled=0,
+    )
+    pid_b = presets.create_preset(
+        con,
+        title="硅谷BD预设",
+        question_template="海外活动？",
+        scope="user",
+        user_id=b,
+        enabled=0,
+    )
+    con.commit()
+    rows_a, src_a = presets.resolve_presets_for_push(
+        con, {"id": a, "team": "品牌创意团队"}, [pid_a]
+    )
+    rows_b, src_b = presets.resolve_presets_for_push(
+        con, {"id": b, "team": "品牌创意团队"}, [pid_a]  # 只勾甲的 id
+    )
+    assert src_a == "picked" and [r["id"] for r in rows_a] == [pid_a]
+    assert src_b == "picked" and [r["id"] for r in rows_b] == [pid_b]
+
+
+def test_push_with_explicit_preset_ids(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    a = _user(con, display="甲", team="编辑部", open_id="ou_a1")
+    b = _user(con, display="乙", team="编辑部", open_id="ou_b2")
+    pid_a = presets.create_preset(
+        con, title="同题", question_template="问A", scope="user", user_id=a, enabled=0
+    )
+    pid_b = presets.create_preset(
+        con, title="同题", question_template="问A", scope="user", user_id=b, enabled=0
+    )
+    # 启用的另一题不应被用到
+    presets.create_preset(
+        con, title="其它", question_template="问B", scope="user", user_id=a, enabled=1
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *args, **kwargs: (args[1].get("question_template"), f"答:{args[1].get('title')}"),
+    )
+    prev = push_service.preview_formal_push(
+        con,
+        audience={"kind": "users", "user_ids": [a, b]},
+        content_kind="effective_presets",
+        preset_ids=[pid_a],
+    )
+    assert prev["ok"] is True
+    assert prev["preset_ids"] == [pid_a]
+    sent = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        sent.append((receive_id, content["elements"][0]["text"]["content"]))
+        return {"message_id": "om_x"}
+
+    out = push_service.send_formal_push(
+        con,
+        audience={"kind": "users", "user_ids": [a, b]},
+        confirm_token=prev["confirm_token"],
+        content_kind="effective_presets",
+        preset_ids=[pid_a],
+        send_fn=fake_send,
+    )
+    assert out["ok"] is True
+    assert out["n_sent"] == 2
+    texts = " ".join(t for _, t in sent)
+    assert "答:同题" in texts
+    assert "答:其它" not in texts
+    by_uid = {d["user_id"]: d for d in out.get("details") or []}
+    assert by_uid[a]["preset_ids"] == [pid_a]
+    assert by_uid[b]["preset_ids"] == [pid_b]
+

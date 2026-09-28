@@ -143,6 +143,11 @@
     <label id="custom_wrap" style="display:none">自定义文案
       <textarea name="custom_text" id="custom_text" placeholder="自定义通知（测试只发杜锦涛；正式发给所选受众）"></textarea>
     </label>
+    <div id="preset_pick_wrap" style="grid-column:1/-1">
+      <p class="hint" style="margin:0 0 8px">选用预设（可多选；<strong>不勾选</strong>=每人走当前启用的生效预设。勾选后按题面成文，停用也可选；同标题会自动对齐各人自己的那条）</p>
+      <div id="preset-pick-list" class="push-row" style="margin:0;gap:8px;flex-wrap:wrap"></div>
+      <p class="hint" id="preset-pick-empty" style="margin:8px 0 0;display:none">暂无候选预设（先加公司/个人预设，或指定用户后再刷新）</p>
+    </div>
     <div class="push-row">
       <button class="btn pri" type="submit" id="btn-test-push">测试推送（仅杜锦涛）</button>
       <span class="muted">正式推送：{% if formal_enabled %}已开闸{% else %}未开闸（MESH_PUSH_FORMAL_ENABLED）{% endif %}</span>
@@ -221,6 +226,8 @@
     focusSourceLabel: boot.focus_source_label || '无',
     pushRecipients: [],
     logs: boot.logs || [],
+    pickPresets: [],
+    selectedPresetIds: {},
   };
 
   function esc(s){
@@ -326,15 +333,17 @@
     var list = state.pushRecipients || [];
     if (!list.length) {
       box.innerHTML = '<span class="muted">尚未加人。搜人后点「加入推送」。</span>';
-      return;
+    } else {
+      box.innerHTML = list.map(function(u){
+        return '<span class="push-tag on" style="display:inline-flex;align-items:center;gap:6px">'
+          + esc(u.display||u.username||('#'+u.id))
+          + '<button type="button" class="js-remove-push-user" data-id="'+u.id+'" '
+          + 'style="border:0;background:transparent;cursor:pointer;color:inherit;padding:0;font:inherit" title="移出">×</button>'
+          + '</span>';
+      }).join('') + '<button type="button" class="btn js-clear-push-users" style="padding:4px 10px">清空名单</button>';
     }
-    box.innerHTML = list.map(function(u){
-      return '<span class="push-tag on" style="display:inline-flex;align-items:center;gap:6px">'
-        + esc(u.display||u.username||('#'+u.id))
-        + '<button type="button" class="js-remove-push-user" data-id="'+u.id+'" '
-        + 'style="border:0;background:transparent;cursor:pointer;color:inherit;padding:0;font:inherit" title="移出">×</button>'
-        + '</span>';
-    }).join('') + '<button type="button" class="btn js-clear-push-users" style="padding:4px 10px">清空名单</button>';
+    var kind = (document.getElementById('formal-audience-kind') || {}).value || '';
+    if (kind === 'users') reloadPresetPicks();
   }
   function renderUserFocus(){
     var wrap = document.getElementById('user-focus-wrap');
@@ -570,7 +579,70 @@
 
   var sel = document.getElementById('content_kind');
   var wrap = document.getElementById('custom_wrap');
-  function syncCustom(){ if(sel&&wrap) wrap.style.display = sel.value==='custom' ? '' : 'none'; }
+  var pickWrap = document.getElementById('preset_pick_wrap');
+  function syncCustom(){
+    var custom = sel && sel.value === 'custom';
+    if (wrap) wrap.style.display = custom ? '' : 'none';
+    if (pickWrap) pickWrap.style.display = custom ? 'none' : '';
+  }
+  function selectedPresetIdList(){
+    return Object.keys(state.selectedPresetIds || {}).map(Number).filter(Boolean);
+  }
+  function renderPresetPicks(){
+    var box = document.getElementById('preset-pick-list');
+    var empty = document.getElementById('preset-pick-empty');
+    if (!box) return;
+    var rows = state.pickPresets || [];
+    if (!rows.length) {
+      box.innerHTML = '';
+      if (empty) empty.style.display = '';
+      return;
+    }
+    if (empty) empty.style.display = 'none';
+    box.innerHTML = rows.map(function(p){
+      var id = Number(p.id);
+      var checked = !!state.selectedPresetIds[id];
+      var en = Number(p.enabled) === 1;
+      var label = esc(p.title || ('#'+id))
+        + ' · ' + esc(p.owner_label || p.scope || '')
+        + (en ? '' : '（停用）');
+      return '<label class="push-tag" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:6px 10px">'
+        + '<input type="checkbox" class="js-pick-preset" data-id="'+id+'"'+(checked?' checked':'')+'>'
+        + '<span>'+label+'</span></label>';
+    }).join('');
+  }
+  async function reloadPresetPicks(){
+    var kindEl = document.getElementById('formal-audience-kind');
+    var kind = (kindEl && kindEl.value) || 'company';
+    var q = 'kind=' + encodeURIComponent(kind);
+    if (kind === 'team') {
+      var team = (document.getElementById('formal-team') || {}).value || '';
+      q += '&team=' + encodeURIComponent(team);
+    } else if (kind === 'users') {
+      var ids = (state.pushRecipients || []).map(function(u){ return Number(u.id); }).filter(Boolean);
+      if (!ids.length && state.focusUser && state.focusUser.id) ids = [Number(state.focusUser.id)];
+      // 测试推送默认也把锦涛个人预设放进候选
+      if (!ids.length) {
+        /* keep company-only */
+      } else {
+        q += '&user_ids=' + ids.join(',');
+      }
+    }
+    try {
+      var d = await api('/api/admin/push/preset-picks?' + q);
+      state.pickPresets = d.presets || [];
+      // 丢掉已不在候选里的勾选
+      var allow = {};
+      state.pickPresets.forEach(function(p){ allow[Number(p.id)] = true; });
+      Object.keys(state.selectedPresetIds).forEach(function(k){
+        if (!allow[Number(k)]) delete state.selectedPresetIds[k];
+      });
+      renderPresetPicks();
+    } catch (err) {
+      state.pickPresets = [];
+      renderPresetPicks();
+    }
+  }
   if (sel) { sel.addEventListener('change', syncCustom); syncCustom(); }
 
   document.getElementById('form-test-push').addEventListener('submit', async function(e){
@@ -591,6 +663,7 @@
           mode: 'test',
           content_kind: (fd.get('content_kind')||'effective_presets').toString(),
           custom_text: (fd.get('custom_text')||'').toString(),
+          preset_ids: selectedPresetIdList(),
         },
       });
       if (!data.ok) throw new Error(data.error || '推送失败');
@@ -605,6 +678,16 @@
   });
 
   var formalState = { token: '', audience: null, summary: '' };
+  document.addEventListener('change', function(e){
+    var t = e.target && e.target.closest ? e.target.closest('.js-pick-preset') : null;
+    if (!t) return;
+    var id = Number(t.getAttribute('data-id'));
+    if (!id) return;
+    if (t.checked) state.selectedPresetIds[id] = true;
+    else delete state.selectedPresetIds[id];
+    formalState.token = '';
+    setFormalSendReady(false);
+  });
   function setFormalSendReady(ready){
     var sendBtn = document.getElementById('btn-formal-send');
     if (!sendBtn) return;
@@ -637,6 +720,7 @@
     if (sum) sum.textContent = '';
     var list = document.getElementById('formal-preview-list');
     if (list) { list.style.display = 'none'; list.textContent = ''; }
+    reloadPresetPicks();
   }
   function buildFormalAudience(){
     var kind = (document.getElementById('formal-audience-kind') || {}).value || 'team';
@@ -658,6 +742,12 @@
     kindSel.addEventListener('change', syncFormalAudienceUI);
     syncFormalAudienceUI();
   }
+  var teamSel = document.getElementById('formal-team');
+  if (teamSel) teamSel.addEventListener('change', function(){
+    formalState.token = '';
+    setFormalSendReady(false);
+    reloadPresetPicks();
+  });
   var btnPrev = document.getElementById('btn-formal-preview');
   if (btnPrev) btnPrev.addEventListener('click', async function(){
     try {
@@ -672,7 +762,7 @@
       }
       var data = await api('/api/admin/push/preview', {
         method: 'POST',
-        body: { audience: audience, content_kind: ck },
+        body: { audience: audience, content_kind: ck, preset_ids: selectedPresetIdList() },
       });
       if (!data.ok) throw new Error(data.error || '预览失败');
       formalState.token = data.confirm_token || '';
@@ -743,6 +833,7 @@
           audience: formalState.audience,
           confirm_token: formalState.token,
           company_ack: !!(ackEl && ackEl.checked),
+          preset_ids: selectedPresetIdList(),
         },
       });
       // token 服务端已消费；无论成败都需重新预览
@@ -764,6 +855,7 @@
   });
 
   renderAll();
+  reloadPresetPicks();
 })();
 </script>
 {% endblock %}
