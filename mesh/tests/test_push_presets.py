@@ -492,16 +492,17 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
         assert "生效来源" not in text
         assert "Mesh 预设推送" not in text
         if rid == "ou_co_a":
-            assert "甲，随手看看公园新事件" in text
+            assert "Hi，甲，随手看看公园新事件" in text
         if rid == "ou_dir_b":
-            assert "未绑，随手看看公园新事件" in text
+            assert "Hi，未绑，随手看看公园新事件" in text
 
 
 def test_brief_intro_helper():
-    assert push_service.brief_intro("张三") == "张三，随手看看公园新事件"
-    assert push_service.brief_intro("") == "同事，随手看看公园新事件"
+    assert push_service.brief_intro("张三") == "Hi，张三，随手看看公园新事件"
+    assert push_service.brief_intro("") == "Hi，同事，随手看看公园新事件"
+    assert push_service.brief_intro("杜锦涛").startswith("Hi，锦涛，")
     wrapped = push_service.wrap_push_body("李四", "正文一段")
-    assert wrapped.startswith("李四，随手看看公园新事件")
+    assert wrapped.startswith("Hi，李四，随手看看公园新事件")
     assert "正文一段" in wrapped
 
 
@@ -544,9 +545,9 @@ def test_multi_users_audience_push(push_db, monkeypatch):
     assert {r for r, _ in sent} == {"ou_a1", "ou_b2"}
     # 每人单独成文：称呼 + 答案里带各自 display
     by_rid = dict(sent)
-    assert "甲，随手看看公园新事件" in by_rid["ou_a1"]
+    assert "Hi，甲，随手看看公园新事件" in by_rid["ou_a1"]
     assert "答给甲" in by_rid["ou_a1"]
-    assert "乙，随手看看公园新事件" in by_rid["ou_b2"]
+    assert "Hi，乙，随手看看公园新事件" in by_rid["ou_b2"]
     assert "答给乙" in by_rid["ou_b2"]
 
 

@@ -82,18 +82,23 @@ def formal_enabled() -> bool:
 
 
 def brief_intro(display: str) -> str:
-    """推送开头：带昵称的简报语。"""
+    """推送开头：Hi + 昵称 + 简报语。"""
     name = friendly_name(display or "")
-    return f"{name}，{PUSH_BRIEF_TAIL}"
+    return f"Hi，{name}，{PUSH_BRIEF_TAIL}"
 
 
 def wrap_push_body(display: str, body: str) -> str:
-    """在正文前加昵称开头；已有同开头则不重复。"""
+    """在正文前加招呼开头；已有同开头则不重复。"""
     text = (body or "").strip()
     intro = brief_intro(display)
+    nick = friendly_name(display)
     if not text:
         return intro
-    if text.startswith(intro) or text.startswith(f"{friendly_name(display)}，"):
+    if (
+        text.startswith(intro)
+        or text.startswith(f"Hi，{nick}")
+        or text.startswith(f"{nick}，")
+    ):
         return text
     return f"{intro}\n\n{text}"
 
