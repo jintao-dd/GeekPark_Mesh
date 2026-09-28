@@ -521,7 +521,7 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
         title = card.get("header", {}).get("title", {}).get("content") or ""
         # answer_card 结构：elements[0].text.content
         text = card["elements"][0]["text"]["content"]
-        assert "Mesh 随手看" in title or "Mesh 随手看" in str(card)
+        assert "Mesh 小纸条" in title or "Mesh 小纸条" in str(card)
         assert "随手看看公园新事件吧" in text
         assert "生效来源" not in text
         assert "Mesh 预设推送" not in text
