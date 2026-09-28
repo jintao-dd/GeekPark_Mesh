@@ -208,6 +208,34 @@ def test_enrich_about_me_query_uses_identity():
     assert "杜锦涛" in (args.get("person_names") or [])
 
 
+def test_enrich_ask_push_does_not_pin_asker_on_default():
+    """推送同题应对齐召回：default scope 不把收件人姓名灌进 person_names。"""
+    from app.agent.supervisor.types import PlanStep
+
+    class Ctx:
+        channel = "push"
+
+    ident = IdentityResult(
+        status="bound",
+        display_hint="张山山",
+        primary_team="品牌创意团队",
+        channel="push",
+    )
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={"query": "除了总裁办之外多团队接触"},
+    )
+    args = workers.enrich_args(
+        step,
+        identity=ident,
+        context=Ctx(),
+        user_text="除了总裁办之外多团队接触",
+    )
+    assert "张山山" not in (args.get("person_names") or [])
+
+
 def test_enrich_user_without_open_id_rewrites_directory():
     from app.agent.supervisor.types import PlanStep
 

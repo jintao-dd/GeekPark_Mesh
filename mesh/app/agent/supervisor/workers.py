@@ -205,7 +205,12 @@ def enrich_args(
         # 点名同事（named）只扩被点名的人，不要把提问者自己塞进检索
         # self / team / default 才钉本人，保证「和我相关」能召回
         # 角色扮演其他队时不钉提问者本人
-        if scope != "named" and name and name not in names and not acting_team:
+        # 推送频道：同题多人应对齐召回，不因收件人姓名分叉（self 除外）
+        ch = str(getattr(context, "channel", None) or getattr(identity, "channel", None) or "").strip()
+        pin_asker = scope != "named" and bool(name) and not acting_team
+        if ch == "push" and scope != "self":
+            pin_asker = False
+        if pin_asker and name not in names:
             names = [name] + names
         if scope == "team" and scope_team:
             try:

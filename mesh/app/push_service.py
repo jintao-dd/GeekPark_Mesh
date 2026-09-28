@@ -137,7 +137,9 @@ def _strip_source_lines(text: str) -> str:
     return "\n".join(lines).rstrip()
 
 
-def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[str, list[int], str]:
+def _build_body_from_presets(
+    con, user: dict, effective: list[dict], *, answer_cache: dict | None = None
+) -> tuple[str, list[int], str]:
     """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error)。"""
     if not effective:
         return "", [], "该用户无生效预设（个人/部门/公司默认皆空）"
@@ -147,7 +149,9 @@ def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[st
         pid = int(pd.get("id") or 0)
         ids.append(pid)
         try:
-            _, ans = presets.answer_preset(con, pd, user, date_all=True)
+            _, ans = presets.answer_preset(
+                con, pd, user, date_all=True, answer_cache=answer_cache
+            )
         except Exception as e:
             parts.append(f"生成失败（{e}）")
             continue
@@ -481,6 +485,7 @@ def _send_one_user(
     mode: str = "formal",
     card_template: str = "blue",
     preset_ids: list[int] | None = None,
+    answer_cache: dict | None = None,
 ) -> dict[str, Any]:
     open_id = (user.get("feishu_open_id") or "").strip()
     display = user.get("display") or user.get("username") or f"user#{user.get('id')}"
@@ -538,7 +543,9 @@ def _send_one_user(
                 "user_id": user.get("id"),
                 "error": err,
             }
-        body, used_ids, err = _build_body_from_presets(con, user, effective)
+        body, used_ids, err = _build_body_from_presets(
+            con, user, effective, answer_cache=answer_cache
+        )
         if err:
             presets.insert_push_log(
                 con,
@@ -672,6 +679,8 @@ def send_formal_push(
     skipped = 0
     failed = 0
     details: list[dict] = []
+    # 同题同团队：整批只跑一次 Agent，称呼各自 wrap
+    answer_cache: dict = {}
     for u in users:
         one = _send_one_user(
             con,
@@ -684,6 +693,7 @@ def send_formal_push(
             mode="formal",
             card_template="blue",
             preset_ids=pids,
+            answer_cache=answer_cache,
         )
         details.append(one)
         if one.get("ok"):

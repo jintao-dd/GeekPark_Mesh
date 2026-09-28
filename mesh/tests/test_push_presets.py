@@ -643,10 +643,21 @@ def test_push_with_explicit_preset_ids(push_db, monkeypatch):
         con, title="其它", question_template="问B", scope="user", user_id=a, enabled=1
     )
     con.commit()
-    monkeypatch.setattr(
-        "app.presets.answer_preset",
-        lambda *args, **kwargs: (args[1].get("question_template"), f"答:{args[1].get('title')}"),
-    )
+    n_calls = {"n": 0}
+
+    def fake_answer(con, preset, user, *, date_all=True, answer_cache=None):
+        q = presets.render_question(preset, user)
+        team = (user.get("team") or "").strip()
+        key = (q.strip(), team)
+        if answer_cache is not None and key in answer_cache:
+            return q, answer_cache[key]
+        n_calls["n"] += 1
+        ans = f"答:{preset.get('title')}"
+        if answer_cache is not None:
+            answer_cache[key] = ans
+        return q, ans
+
+    monkeypatch.setattr("app.presets.answer_preset", fake_answer)
     prev = push_service.preview_formal_push(
         con,
         audience={"kind": "users", "user_ids": [a, b]},
@@ -677,4 +688,24 @@ def test_push_with_explicit_preset_ids(push_db, monkeypatch):
     by_uid = {d["user_id"]: d for d in out.get("details") or []}
     assert by_uid[a]["preset_ids"] == [pid_a]
     assert by_uid[b]["preset_ids"] == [pid_b]
+    # 同题同团队只成文一次
+    assert n_calls["n"] == 1
+
+
+def test_push_identity_line_omits_name():
+    from app.agent.models import IdentityResult
+    from app.agent.supervisor import plan as planmod
+
+    line = planmod._identity_line(
+        IdentityResult(
+            status="bound",
+            display_hint="张山山",
+            primary_team="品牌创意团队",
+            feishu_open_id="ou_x",
+            channel="push",
+        )
+    )
+    assert "团队=品牌创意团队" in line
+    assert "张山山" not in line
+    assert "ou_x" not in line
 

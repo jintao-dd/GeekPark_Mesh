@@ -326,7 +326,7 @@ def render_question(preset: dict, user: dict) -> str:
 
 
 def answer_preset(
-    con, preset: dict, user: dict, *, date_all: bool = True
+    con, preset: dict, user: dict, *, date_all: bool = True, answer_cache: dict | None = None
 ) -> tuple[str, str]:
     """返回 (question, answer)。
 
@@ -334,26 +334,44 @@ def answer_preset(
     channel 标 `push` 只为可观测/会话隔离；身份锚点与 `feishu_dm`/`harness`
     同属 OPEN_ID_DM_CHANNELS（按 open_id 认人），不传入 explicit_team。
     date_all 保留兼容；Agent 默认全窗，除非问句自带时间词。
+
+    answer_cache：同一次推送内按 (问句, team) 复用成文，避免同题多人各自漂移。
     """
     del date_all  # Agent 默认全窗；显式时间词由 parse_window 处理
-    q = render_question(preset, user)
+    import uuid
+
+    from . import llm_sampling
     from .agent.harness import run_harness
+
+    q = render_question(preset, user)
+    team = (user.get("team") or user.get("t") or "").strip()
+    cache_key = (q.strip(), team)
+    if answer_cache is not None and cache_key in answer_cache:
+        return q, answer_cache[cache_key]
 
     open_id = (user.get("feishu_open_id") or "").strip()
     uid = user.get("id")
-    # 不传 team/explicit_team：身份里的 primary_team 已够认「我们队」；
-    # 若再塞 team 会把 query_scope 打成 explicit，把「除了本队之外」误收成只查本队。
-    out = run_harness(
-        con,
-        {
-            "text": q,
-            "feishu_open_id": open_id,
-            "mesh_user_id": int(uid) if uid is not None else None,
-            "channel": "push",
-            "session_id": f"push-preset-{preset.get('id')}-u{uid or 0}",
-        },
-    )
+    # 每次推送独立会话，避免历史 active_entities 污染同题召回
+    batch = uuid.uuid4().hex[:10]
+    tok = llm_sampling.set_push_deterministic(True)
+    try:
+        # 不传 team/explicit_team：身份里的 primary_team 已够认「我们队」；
+        # 若再塞 team 会把 query_scope 打成 explicit，把「除了本队之外」误收成只查本队。
+        out = run_harness(
+            con,
+            {
+                "text": q,
+                "feishu_open_id": open_id,
+                "mesh_user_id": int(uid) if uid is not None else None,
+                "channel": "push",
+                "session_id": f"push-preset-{preset.get('id')}-u{uid or 0}-{batch}",
+            },
+        )
+    finally:
+        llm_sampling.reset_push_deterministic(tok)
     ans = str(out.get("display_text") or out.get("text") or "").strip()
+    if answer_cache is not None:
+        answer_cache[cache_key] = ans
     return q, ans
 
 

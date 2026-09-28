@@ -105,6 +105,12 @@ class OpenAICompatProvider(Provider):
         }
         if _thinking_disabled(self.model):
             payload["thinking"] = {"type": "disabled"}
+        try:
+            from .. import llm_sampling
+
+            payload.update(llm_sampling.request_sampling_fields())
+        except Exception:
+            pass
         return payload
 
     def complete_detail(self, system: str, user: str, max_tokens: int = 4000, *, task: str = "default") -> dict:

@@ -371,7 +371,13 @@ def _identity_line(identity: Any) -> str:
     team = str(getattr(identity, "primary_team", None) or "").strip()
     oid = str(getattr(identity, "feishu_open_id", None) or "").strip()
     status = str(getattr(identity, "status", None) or "").strip()
+    channel = str(getattr(identity, "channel", None) or "").strip()
     bits = [f"绑定={status or 'unknown'}"]
+    # 推送：同题多人只保留团队，避免姓名/open_id 带动规划与改写分叉
+    if channel == "push":
+        if team:
+            bits.append(f"团队={team}")
+        return "对方身份：" + "；".join(bits)
     if name:
         bits.append(f"姓名={name}")
     if team:
