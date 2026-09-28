@@ -36,12 +36,36 @@ def test_display_includes_issue_and_evidence_for_supported():
         },
     )
     assert "XX 尚不能证明已经量产。" in text
-    assert "期次：2026-08-17" in text or "来源" in text
-    # 对外不晒内部条目号；期次来源即可核对
+    assert "来源" in text
+    # 对外不晒内部条目号；不展示「可核对」清单
     assert "4251" not in text
     assert "条目" not in text
-    assert "来源：2026-08-17" in text or "期次" in text
+    assert "可核对" not in text
+    assert "2026-08-17" in text
+    assert "已上线周报" in text
 
+
+def test_display_hides_check_block_enriches_source_periods():
+    ans = AgentAnswer(
+        text="命中两条。",
+        intent="ask_published",
+        evidence_refs=["ev:2026-08-17:item:1", "ev:2026-09-15:item:2"],
+        claim_bindings=[],
+        context={"issue_ref": {"slug": "2026-08-17"}},
+        trace={},
+    )
+    text = format_display_text(
+        ans,
+        payload={
+            "issue": "2026-08-17",
+            "claim_support": {"support": "supported", "reason": "direct"},
+        },
+    )
+    assert "可核对" not in text
+    assert "涉及期次" in text
+    assert "2026-08-17" in text
+    assert "2026-09-15" in text
+    assert "item" not in text.lower() or "item:" not in text
 
 def test_display_insufficient_without_related_only():
     ans = AgentAnswer(

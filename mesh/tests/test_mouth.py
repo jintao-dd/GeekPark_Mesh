@@ -96,3 +96,11 @@ def test_latest_guard_not_triggered_for_non_latest_question(monkeypatch):
     )
     assert len(calls) == 1
     assert meta.get("source") == "llm_mouth"
+
+
+def test_sanitize_marks_bare_issue_brackets_as_period():
+    out = mouth.sanitize("- [2026-08-17] 3D 打印项目\n- [2026-09-15 期] Agent")
+    assert "[2026-08-17 期]" in out
+    assert "[2026-09-15 期]" in out
+    # 已带「期」的不重复叠字
+    assert "[2026-09-15 期 期]" not in out

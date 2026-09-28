@@ -170,7 +170,7 @@ def _humanize_ref(ref: str) -> str:
 
 
 def _user_facing_check_lines(refs: list[str], *, limit: int = 4) -> list[str]:
-    """去重后的人话核对行；全是内部 id 时返回空（只保留「来源」行）。"""
+    """去重后的人话核对行（内部用；飞书正文默认不再展示「可核对」块）。"""
     seen: set[str] = set()
     out: list[str] = []
     for r in refs:
@@ -179,6 +179,26 @@ def _user_facing_check_lines(refs: list[str], *, limit: int = 4) -> list[str]:
             continue
         seen.add(label)
         out.append(f"· {label}")
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _issue_slugs_from_refs(refs: list[str], *, limit: int = 6) -> list[str]:
+    """从 evidence refs 抽出去重后的周报期次 slug（YYYY-MM-DD）。"""
+    from ..issue_period import normalize_issue_slug
+
+    seen: set[str] = set()
+    out: list[str] = []
+    for r in refs or []:
+        label = _humanize_ref(str(r))
+        if not label.endswith(" 周报"):
+            continue
+        slug = normalize_issue_slug(label[: -len(" 周报")])
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        out.append(slug)
         if len(out) >= limit:
             break
     return out
@@ -260,15 +280,7 @@ def format_display_text(
     ):
         tier = "feishu_live"
     if tier == "feishu_live":
-        check = _user_facing_check_lines(uniq_refs)
-        if check and kind not in ("no_hit", "system_error", "timeout", "permission"):
-            meta_lines.append("可核对：")
-            meta_lines.extend(check)
-        if meta_lines:
-            blocks.append("")
-            blocks.append("——")
-            blocks.extend(meta_lines)
-            return "\n".join(blocks).strip()
+        # 飞书现场：不挂「可核对」清单（与周报期次重复且偏内部）
         return body
 
     # CRM 回答禁止刷「已上线周报」归因
@@ -292,37 +304,37 @@ def format_display_text(
             meta_lines.append("来源：硅谷 CRM × 已上线周报（分栏对照）")
         else:
             meta_lines.append("来源：硅谷 CRM（Notion）")
-        check = _user_facing_check_lines(uniq_refs)
-        if check and kind not in ("no_hit", "system_error", "timeout", "permission"):
-            meta_lines.append("可核对：")
-            meta_lines.extend(check)
+        # 交叉命中时把涉及周报期次并进「来源」一行，替代旧「可核对」列表
+        periods = _issue_slugs_from_refs(uniq_refs)
+        if periods and cross_op:
+            meta_lines.append("涉及周报期次：" + "、".join(periods))
         if meta_lines:
             blocks.append("")
             blocks.append("——")
             blocks.extend(meta_lines)
         return "\n".join(blocks).strip()
 
+    periods = _issue_slugs_from_refs(uniq_refs)
     if issue and kind in ("ok", "supported", ""):
-        meta_lines.append(f"来源：{issue} 已上线周报")
+        if periods and (len(periods) > 1 or periods[0] != issue):
+            merged = []
+            for p in ([issue] + periods):
+                if p and p not in merged:
+                    merged.append(p)
+            meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(merged[:6]))
+        else:
+            meta_lines.append(f"来源：{issue} 期已上线周报")
     elif issue and kind not in ("",):
         meta_lines.append(f"来源期次：{issue}")
+    elif periods and kind in ("ok", "supported", ""):
+        meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(periods[:6]))
 
     if kind == "insufficient":
         meta_lines.append("目前能确认的有限：有相关记录，但还不足以证明那一点")
     elif kind == "contradicted":
         meta_lines.append("说明：周报里有不一致记录")
 
-    check = _user_facing_check_lines(uniq_refs)
-    # 已有「来源：{issue}」时，同质期次标签不必再刷一遍可核对
-    if check and kind not in ("no_hit", "system_error", "timeout", "permission"):
-        filtered = [
-            line
-            for line in check
-            if not (issue and line.strip("· ").startswith(f"{issue} "))
-        ]
-        if filtered:
-            meta_lines.append("可核对：")
-            meta_lines.extend(filtered)
+    # 飞书对外不再展示「可核对：」块（与来源/正文期次重复）
 
     if meta_lines:
         blocks.append("")
