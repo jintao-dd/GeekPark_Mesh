@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -26,8 +27,49 @@ _LAST_COMPANY_FORMAL_AT = 0.0
 _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 
 # 用户可见卡片：简报语气，避免「派任务」感
-PUSH_CARD_TITLE = "公园新事件"
+PUSH_CARD_TITLE = "Mesh 随手看"
 PUSH_BRIEF_TAIL = "随手看看公园新事件"
+
+# 内置常用称呼映射；roster 里的 aliases 是反向的 alias→canonical，
+# 这里取 canonical→友好称呼（取 aliases 第一个）。
+_SEED_NICKNAME_MAP: dict[str, str] = {
+    "杜锦涛": "锦涛",
+    "张鹏": "老板",
+    "张山山": "山总",
+    "吴江": "江叔",
+    "彭康林": "49",
+    "郭冀昂": "小郭",
+}
+
+
+def _load_nickname_map() -> dict[str, str]:
+    m: dict[str, str] = dict(_SEED_NICKNAME_MAP)
+    try:
+        from .agent.person_resolve import load_roster
+
+        for row in load_roster(force=False).get("people") or []:
+            name = str(row.get("name") or "").strip()
+            aliases = [str(a).strip() for a in (row.get("aliases") or []) if str(a).strip()]
+            if name and aliases and name not in m:
+                m[name] = aliases[0]
+    except Exception:
+        pass
+    return m
+
+
+def friendly_name(display: str | None) -> str:
+    """用 roster aliases 把全名转成昵称；没有则用原 display 的前名。"""
+    if not display:
+        return "同事"
+    display = str(display).strip()
+    # display 通常是姓名（不含工号/open_id），直接查映射
+    nick = _load_nickname_map().get(display)
+    if nick:
+        return nick
+    # 若是中文全名且无映射，取最后两字（避免直呼全名太正式）
+    if re.fullmatch(r"[\u4e00-\u9fa5]{2,5}", display) and len(display) >= 3:
+        return display[1:]
+    return display
 
 
 def formal_enabled() -> bool:
@@ -40,18 +82,18 @@ def formal_enabled() -> bool:
 
 
 def brief_intro(display: str) -> str:
-    """推送开头：带称呼的简报语。"""
-    name = (display or "").strip() or "同事"
+    """推送开头：带昵称的简报语。"""
+    name = friendly_name(display or "")
     return f"{name}，{PUSH_BRIEF_TAIL}"
 
 
 def wrap_push_body(display: str, body: str) -> str:
-    """在正文前加称呼开头；已有同开头则不重复。"""
+    """在正文前加昵称开头；已有同开头则不重复。"""
     text = (body or "").strip()
     intro = brief_intro(display)
     if not text:
         return intro
-    if text.startswith(intro) or text.startswith(f"{(display or '').strip()}，"):
+    if text.startswith(intro) or text.startswith(f"{friendly_name(display)}，"):
         return text
     return f"{intro}\n\n{text}"
 
@@ -74,6 +116,22 @@ def _truthy(v: Any) -> bool:
     return str(v or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _strip_source_lines(text: str) -> str:
+    """去掉回答正文末尾的「来源：」和「说明：」行。"""
+    if not text:
+        return text
+    lines = text.split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines:
+        last = lines[-1].strip()
+        if last.startswith("来源：") or last.startswith("说明：") or last.startswith("涉及周报期次："):
+            lines.pop()
+        else:
+            break
+    return "\n".join(lines).rstrip()
+
+
 def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[str, list[int], str]:
     """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error)。"""
     if not effective:
@@ -83,14 +141,14 @@ def _build_body_from_presets(con, user: dict, effective: list[dict]) -> tuple[st
     for pd in effective:
         pid = int(pd.get("id") or 0)
         ids.append(pid)
-        title = (pd.get("title") or f"预设#{pid}").strip()
         try:
             _, ans = presets.answer_preset(con, pd, user, date_all=True)
         except Exception as e:
-            parts.append(f"**{title}**\n生成失败（{e}）")
+            parts.append(f"生成失败（{e}）")
             continue
         ans_text = (ans or "").strip() or "（空）"
-        parts.append(f"**{title}**\n{ans_text}")
+        ans_text = _strip_source_lines(ans_text)
+        parts.append(ans_text)
     body = "\n\n---\n\n".join(parts)
     if len(body) > 12000:
         body = body[:11960] + "\n…（已截断）"
