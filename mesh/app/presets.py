@@ -333,11 +333,11 @@ def answer_preset(
     **与飞书私聊同一条大脑：** `run_harness` → `handle_message`（plan→workers→mouth）。
     channel 标 `push` 只为可观测/会话隔离；身份锚点与 `feishu_dm`/`harness`
     同属 OPEN_ID_DM_CHANNELS（按 open_id 认人），不传入 explicit_team。
-    date_all 保留兼容；Agent 默认全窗，除非问句自带时间词。
+    date_all 保留兼容；推送路径由 AskScope 强制最新两期窗（见 adapters.scope_from_agent）。
 
     answer_cache：同一次推送内按 (问句, team) 复用成文，避免同题多人各自漂移。
     """
-    del date_all  # Agent 默认全窗；显式时间词由 parse_window 处理
+    del date_all  # 推送窗在 adapters（channel=push）；非推送仍由 parse_window 处理
     import uuid
 
     from . import llm_sampling

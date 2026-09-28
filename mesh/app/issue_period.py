@@ -198,3 +198,52 @@ def sql_order_published_desc() -> str:
     return (
         "COALESCE(NULLIF(updated_at, ''), NULLIF(published_at, ''), date_end) DESC"
     )
+
+
+def list_latest_published(con, limit: int = 2) -> list[dict[str, Any]]:
+    """已上线期次，按展示排序取最近 N 期（含 slug/日期字段）。"""
+    n = max(0, int(limit or 0))
+    if n <= 0 or con is None:
+        return []
+    rows = con.execute(
+        "SELECT slug, period_label, date_start, date_end, published_at, updated_at, status "
+        "FROM issues WHERE status='published' "
+        "AND published_json IS NOT NULL AND TRIM(published_json) != '' "
+        f"ORDER BY {sql_order_published_desc()}, id DESC LIMIT ?",
+        (n,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["slug"] = normalize_issue_slug(d.get("slug")) or str(d.get("slug") or "").strip()
+        if d["slug"]:
+            out.append(d)
+    return out
+
+
+def published_window_for_latest(
+    con, limit: int = 2
+) -> tuple[str | None, str | None, list[dict[str, Any]]]:
+    """最新 N 期覆盖的检索时间窗 (date_from, date_to, issues)。
+
+    事实表按 date_end 过滤：date_from 取这 N 期里最早的 date_end（无则 date_start），
+    使检索落在「最新 N 期」而不是全量已上线。
+    """
+    issues = list_latest_published(con, limit=limit)
+    if not issues:
+        return None, None, []
+    starts: list[str] = []
+    ends: list[str] = []
+    for iss in issues:
+        de = str(iss.get("date_end") or "").strip()[:10]
+        ds = str(iss.get("date_start") or "").strip()[:10]
+        # 窗下沿：优先 date_end（与 entity_team_facts 对齐），否则 date_start
+        low = de or ds
+        high = de or ds
+        if low:
+            starts.append(low)
+        if high:
+            ends.append(high)
+    date_from = min(starts) if starts else None
+    date_to = max(ends) if ends else None
+    return date_from, date_to, issues

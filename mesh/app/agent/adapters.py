@@ -81,8 +81,21 @@ def scope_from_agent(
         issue_date_to=issue_date_to,
         query=q,
     )
+    channel = context.channel or identity.channel or "web"
+    # 推送：强制只看最新两期（覆盖「最近」软窗 / 全量 / 本周钉单期）
+    if channel == "push" and con is not None:
+        try:
+            from ..issue_period import published_window_for_latest
+
+            push_n = int((os.environ.get("MESH_PUSH_ISSUE_LIMIT") or "2").strip() or "2")
+            pdf, pdt, _ = published_window_for_latest(con, limit=max(1, push_n))
+            if pdf:
+                date_from, date_to = pdf, pdt
+                slug = ""  # 跨这两期，不钉单期
+        except Exception:
+            pass
     scope = AskScope(
-        channel=context.channel or identity.channel or "web",
+        channel=channel,
         slug=slug,
         team=team or "",
         date_from=date_from,

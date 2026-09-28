@@ -31,7 +31,7 @@ SEED_ALIASES: dict[str, str] = {
     "山山": "张山山",
     "康林": "彭康林",
     "晓龙": "闫晓龙",
-    "靖玉": "靖宇",
+    "靖宇": "靖宇",
 }
 
 _ROSTER_PATH = Path(__file__).resolve().parent / "data" / "company_people_roster.json"

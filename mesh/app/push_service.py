@@ -26,9 +26,20 @@ _COOLDOWN_LOCK = threading.Lock()
 _LAST_COMPANY_FORMAL_AT = 0.0
 _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 
-# 用户可见卡片：简报语气，避免「派任务」感
+# 用户可见卡片：小纸条简报模板
 PUSH_CARD_TITLE = "Mesh 小纸条"
-PUSH_BRIEF_TAIL = "随手看看公园新事件吧"
+PUSH_BRIEF_TAIL = "塞你张小纸条——"
+PUSH_INTRO_LINE = "最近有这么几件事，八成跟你脱不开干系，展开看看："
+PUSH_SEP = "-------------------------"
+PUSH_CTA_HEAD = (
+    "近期别的团队还有哪些大小事正在发生？\n"
+    "极客公园 What's New 一键直达↓"
+)
+PUSH_DISCLAIMER = (
+    "*( 嘘：AI 小纸条字迹潦草、偶尔串行，若有对不上的，记得自己复核一下 )*"
+)
+PUSH_SIGN = "by GeekPark Mesh"
+PUSH_ISSUE_LIMIT_DEFAULT = 2
 
 # 内置常用称呼映射；roster 里的 aliases 是反向的 alias→canonical，
 # 这里取 canonical→友好称呼（取 aliases 第一个）。
@@ -82,25 +93,86 @@ def formal_enabled() -> bool:
 
 
 def brief_intro(display: str) -> str:
-    """推送开头：Hi + 昵称 + 简报语。"""
+    """推送开头：Hi + 昵称 + 塞你张小纸条——"""
     name = friendly_name(display or "")
     return f"Hi，{name}，{PUSH_BRIEF_TAIL}"
 
 
-def wrap_push_body(display: str, body: str) -> str:
-    """在正文前加招呼开头；已有同开头则不重复。"""
+def _push_issue_limit() -> int:
+    raw = (os.environ.get("MESH_PUSH_ISSUE_LIMIT") or "").strip()
+    try:
+        n = int(raw) if raw else PUSH_ISSUE_LIMIT_DEFAULT
+    except ValueError:
+        n = PUSH_ISSUE_LIMIT_DEFAULT
+    return max(1, n)
+
+
+def _public_base_url() -> str:
+    return (os.environ.get("MESH_BASE_URL") or "").rstrip("/")
+
+
+def whats_new_link_lines(con, *, limit: int | None = None) -> list[str]:
+    """最新 N 期 What's New 链接行：🔗 url（发布日期）。"""
+    from .issue_period import issue_display_date, list_latest_published
+
+    n = _push_issue_limit() if limit is None else max(1, int(limit))
+    issues = list_latest_published(con, limit=n) if con is not None else []
+    base = _public_base_url()
+    lines: list[str] = []
+    for iss in issues:
+        slug = str(iss.get("slug") or "").strip()
+        if not slug:
+            continue
+        label = issue_display_date(iss) or slug
+        url = f"{base}/{slug}" if base else f"/{slug}"
+        # 飞书 lark_md：可点链接 + 括号日期
+        lines.append(f"🔗 [{url}]({url})（{label}）")
+    return lines
+
+
+def wrap_push_body(display: str, body: str, *, con=None) -> str:
+    """小纸条成文：招呼 + 导语 + 分隔 + 正文 + What's New 链 + 免责 + 署名。"""
     text = (body or "").strip()
+    # 已是完整模板则不重复包
+    if PUSH_SIGN in text and "塞你张小纸条" in text:
+        return text
     intro = brief_intro(display)
     nick = friendly_name(display)
-    if not text:
-        return intro
-    if (
-        text.startswith(intro)
-        or text.startswith(f"Hi，{nick}")
-        or text.startswith(f"{nick}，")
-    ):
-        return text
-    return f"{intro}\n\n{text}"
+    # 正文若自带 Hi 行，剥掉以免双开头
+    if text.startswith(intro):
+        text = text[len(intro) :].lstrip("\n")
+    elif text.startswith(f"Hi，{nick}"):
+        text = re.sub(r"^Hi，[^\n]+\n*", "", text, count=1).strip()
+    core = text or "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
+    parts = [
+        intro,
+        PUSH_INTRO_LINE,
+        "",
+        PUSH_SEP,
+        "",
+        core,
+        "",
+        PUSH_SEP,
+        "",
+        PUSH_CTA_HEAD,
+        "",
+    ]
+    links = whats_new_link_lines(con) if con is not None else []
+    if links:
+        parts.extend(links)
+        parts.append("")
+    else:
+        parts.append("（暂无已上线周报链接）")
+        parts.append("")
+    parts.extend(
+        [
+            PUSH_SEP,
+            PUSH_DISCLAIMER,
+            "",
+            PUSH_SIGN,
+        ]
+    )
+    return "\n".join(parts)
 
 
 def schedule_generate_enabled() -> bool:
@@ -517,7 +589,7 @@ def _send_one_user(
         body = (custom_text or "").strip()
         if not body:
             return {"ok": False, "error": "自定义文案为空", "user_id": user.get("id")}
-        body = wrap_push_body(str(display), body)
+        body = wrap_push_body(str(display), body, con=con)
     else:
         effective, source = presets.resolve_presets_for_push(con, user, preset_ids)
         if source == "picked_none":
@@ -568,7 +640,7 @@ def _send_one_user(
                 "user_id": user.get("id"),
                 "error": err,
             }
-        body = wrap_push_body(str(display), body)
+        body = wrap_push_body(str(display), body, con=con)
 
     card = feishu_cards.answer_card(
         display_text=body,
