@@ -544,6 +544,8 @@ def test_brief_intro_helper():
     assert "What's New" in wrapped
     assert "by GeekPark Mesh" in wrapped
     assert "字迹潦草" in wrapped
+    assert wrapped.count("＊") >= 2
+    assert "*( 嘘：" not in wrapped
     # 三条分隔线都在；文末 —— 被剥掉，不跟分隔线叠
     assert wrapped.count(push_service.PUSH_SEP) == 3
     # 视觉上是连续连字符，但不是飞书可吃的纯 --- 行

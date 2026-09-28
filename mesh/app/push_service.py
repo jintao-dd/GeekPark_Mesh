@@ -38,7 +38,8 @@ PUSH_CTA_HEAD = (
     "极客公园 What's New 一键直达↓"
 )
 PUSH_DISCLAIMER = (
-    "*( 嘘：AI 小纸条字迹潦草、偶尔串行，若有对不上的，记得自己复核一下 )*"
+    # 飞书 lark_md 把 ASCII *...* 吃成斜体并隐掉星号；全角＊可原样显示
+    "＊( 嘘：AI 小纸条字迹潦草、偶尔串行，若有对不上的，记得自己复核一下 )＊"
 )
 PUSH_SIGN = "by GeekPark Mesh"
 PUSH_ISSUE_LIMIT_DEFAULT = 2
