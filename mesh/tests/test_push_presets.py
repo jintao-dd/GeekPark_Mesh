@@ -546,6 +546,9 @@ def test_brief_intro_helper():
     assert "字迹潦草" in wrapped
     # 三条分隔线都在；文末 —— 被剥掉，不跟分隔线叠
     assert wrapped.count(push_service.PUSH_SEP) == 3
+    # 视觉上是连续连字符，但不是飞书可吃的纯 --- 行
+    assert "-" * 25 in wrapped.replace("\u200b", "")
+    assert "\n-------------------------\n" not in wrapped
     assert not wrapped.rstrip().endswith("——")
     # 结构：正文后 sep → CTA → 链 → sep → 免责 → by
     i_body = wrapped.index("正文一段")

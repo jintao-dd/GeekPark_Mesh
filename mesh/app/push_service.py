@@ -30,8 +30,9 @@ _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
 PUSH_CARD_TITLE = "Mesh 小纸条"
 PUSH_BRIEF_TAIL = "塞你张小纸条——"
 PUSH_INTRO_LINE = "最近有这么几件事，八成跟你脱不开干系，展开看看："
-# 飞书 lark_md 会把纯 ASCII --- 吃成 HR；用全角－保证卡片里仍能看见这条线
-PUSH_SEP = "－－－－－－－－－－－－－－－"
+# 飞书 lark_md 会把「整行 --- / －－－」吃成短虚线 HR。
+# 用零宽空格打断，视觉仍是连续 ----------------，不会变虚线。
+PUSH_SEP = "\u200b".join(["-"] * 25)
 PUSH_CTA_HEAD = (
     "近期别的团队还有哪些大小事正在发生？\n"
     "极客公园 What's New 一键直达↓"
