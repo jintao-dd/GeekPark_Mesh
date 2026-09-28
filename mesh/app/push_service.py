@@ -238,6 +238,7 @@ def _resolve_company_from_directory(con) -> tuple[list[dict[str, Any]], dict[str
     by_oid = _mesh_users_by_open_id(con)
     users: list[dict[str, Any]] = []
     n_matched = 0
+    n_team_overlay = 0
     for p in people:
         if not isinstance(p, dict):
             continue
@@ -245,22 +246,26 @@ def _resolve_company_from_directory(con) -> tuple[list[dict[str, Any]], dict[str
         if not oid:
             continue
         name = str(p.get("name") or "").strip()
+        dir_team = _mesh_team_for_directory_person(p, parent_lookup=parent_lookup)
         mesh = by_oid.get(oid)
         if mesh:
             n_matched += 1
             u = dict(mesh)
             if name and not (u.get("display") or "").strip():
                 u["display"] = name
+            # Mesh 行缺 team 时用通讯录部门映射补上（与全员 69 人同一套规则）
+            if not (u.get("team") or "").strip() and dir_team:
+                u["team"] = dir_team
+                n_team_overlay += 1
             u["audience_source"] = "feishu_directory+mesh"
             users.append(u)
             continue
-        team = _mesh_team_for_directory_person(p, parent_lookup=parent_lookup)
         users.append(
             {
                 "id": None,
                 "username": "",
                 "display": name or oid,
-                "team": team,
+                "team": dir_team,
                 "role": "viewer",
                 "feishu_open_id": oid,
                 "audience_source": "feishu_directory",
@@ -272,6 +277,7 @@ def _resolve_company_from_directory(con) -> tuple[list[dict[str, Any]], dict[str
         "n_directory": len(users),
         "n_matched_mesh": n_matched,
         "n_directory_only": len(users) - n_matched,
+        "n_team_overlay": n_team_overlay,
     }
     return users, meta
 

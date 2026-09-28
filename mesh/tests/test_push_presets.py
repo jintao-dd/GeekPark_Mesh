@@ -434,6 +434,40 @@ def test_formal_requires_company_ack(push_db, monkeypatch):
     assert "company_ack" in (out.get("error") or "")
 
 
+def test_company_overlays_empty_mesh_team_from_directory(push_db, monkeypatch):
+    """Mesh 已绑 open_id 但 team 空：公司受众应用通讯录部门映射补 team。"""
+    con = push_db
+    _user(con, display="山山", team="", open_id="ou_empty_team")
+    con.commit()
+
+    def fake_dir(*, force=False):
+        return [
+            {
+                "open_department_id": "od_edit",
+                "name": "编辑部",
+                "parent_department_id": "0",
+            }
+        ], [
+            {
+                "name": "山山",
+                "open_id": "ou_empty_team",
+                "department_ids": ["od_edit"],
+            }
+        ]
+
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory", fake_dir
+    )
+    monkeypatch.setattr(
+        "app.agent.dept_team_map.map_department_ids",
+        lambda ids, parent_lookup=None: (["编辑部"] if ids else []),
+    )
+    users, meta = push_service._resolve_company_from_directory(con)
+    assert len(users) == 1
+    assert users[0]["team"] == "编辑部"
+    assert meta.get("n_team_overlay") == 1
+
+
 def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
     con = push_db
     monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
