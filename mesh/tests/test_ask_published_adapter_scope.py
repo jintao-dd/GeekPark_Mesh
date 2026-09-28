@@ -267,6 +267,26 @@ def test_materials_from_contexts_surfaces_article_url():
     assert "英文站" in out
 
 
+def test_materials_keeps_beyond_old_top12():
+    """真实命中不应再被 Top-12 裁掉后半清单。"""
+    from app.agent.adapters import _materials_from_contexts
+
+    ctxs = [
+        {
+            "期号": "2026.8.31",
+            "章节": "外部媒体",
+            "标题": f"文章{i}",
+            "内容": f"正文{i} " + ("详" * 50),
+            "归属团队": "英文站",
+        }
+        for i in range(1, 25)
+    ]
+    out = _materials_from_contexts(ctxs, "英文站发了什么")
+    assert "文章13" in out
+    assert "文章24" in out
+    assert "详" * 20 in out  # 单条正文不再压到 420
+
+
 def test_hydrate_contexts_fills_body_from_items():
     from app.agent.adapters import _hydrate_contexts
 

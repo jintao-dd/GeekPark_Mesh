@@ -265,7 +265,8 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                     if not rich:
                         rich = snip or text
                     if rich and (not body or len(rich) > len(body)):
-                        row["内容"] = rich[:900]
+                        # 内部系统：真实正文尽量完整进材料（仅防极端超长条）
+                        row["内容"] = rich[:2500]
                         body = row["内容"]
                     urls = _extract_urls(body, text, snip, *urls)
                     ot = (rd.get("owner_team") or rd.get("team") or "").strip()
@@ -294,8 +295,11 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
     return out
 
 
-def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
-    """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接，禁止只吐标题词。"""
+def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
+    """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
+
+    内部系统：真实命中尽量全量进材料，不为「省 token」裁掉后半清单。
+    """
     lines: list[str] = []
     for ctx in (contexts or []):
         if not isinstance(ctx, dict):
@@ -336,14 +340,12 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 1
         if ents and ents not in (title or ""):
             bits.append(f"实体:{ents}")
         if urls:
-            # 链接单独字段，避免正文截断把 URL 砍半；mouth 规则 14 会写成 Markdown
+            # 链接单独字段；mouth 规则 14 会写成 Markdown
             bits.append("链接:" + urls[0])
             for u in urls[1:3]:
                 bits.append("链接:" + u)
         if body_use and body_use not in (title or ""):
-            # 正文截断时尽量保住已抽出的链接不被再砍
-            clipped = body_use[:420]
-            bits.append(clipped)
+            bits.append(body_use[:2500])
         elif not body_use and not team and not roles and not urls:
             # 真的只有标题时也标明缺口，避免成文假装材料够用
             bits.append("（条目缺正文摘要）")
@@ -356,12 +358,12 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 1
     return head + "\n" + "\n".join(lines)
 
 
-def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
+def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
     """兼容旧调用：与 materials 同口径（含团队/正文）。"""
     return _materials_from_contexts(contexts, q, max_items=max_items)
 
 
-def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 12) -> str:
+def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
     """结构化结果成文兜底：先给「查询说明」里的确定性口径（总数/条件），再列主体。
 
     此前统一走 _summary_from_contexts：它把「查询说明」整条跳过、且只取标题，
@@ -387,7 +389,7 @@ def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 12) ->
         label = title
         if team:
             label = f"{title}（{team}）" if title else team
-        lines.append(f"- {label}：{body[:280]}" if body else f"- {label}")
+        lines.append(f"- {label}：{body[:1200]}" if body else f"- {label}")
         if len(lines) >= max_items:
             break
     if not head and not lines:

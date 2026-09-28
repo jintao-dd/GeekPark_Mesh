@@ -522,7 +522,7 @@ def contexts_from_hits(hits: list[dict], limit: int = 24) -> list[dict]:
             "期号": h["issue_slug"],
             "章节": SECTION,
             "标题": h.get("title") or "",
-            "内容": (h.get("body") or "")[:600],
+            "内容": (h.get("body") or "")[:2500],
             "来源层": "条目索引",
         }
         if h.get("item_id"):

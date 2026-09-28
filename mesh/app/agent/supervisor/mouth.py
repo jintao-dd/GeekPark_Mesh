@@ -33,9 +33,9 @@ _NEGATIVE_ANSWER_RE = re.compile(
     re.I,
 )
 
-# 成文材料上限：够用即可；飞书卡片另有展示上限
-_MATERIAL_CAP = 9000
-_SNIPPET_CAP = 3500
+# 成文材料：内部系统优先保真；仅防极端撑爆上下文。飞书卡片另有展示上限。
+_MATERIAL_CAP = 48000
+_SNIPPET_CAP = 16000
 
 _ERROR_UX = {
     "open_id_required_for_user": "查同事档案时缺必要身份标识，已改用通讯录姓名检索（或请你点名具体同事）。",
@@ -181,7 +181,7 @@ def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str]
         if not snippet:
             continue
         if len(snippet) > _SNIPPET_CAP:
-            snippet = snippet[: _SNIPPET_CAP - 20] + "\n…（单条材料过长，已保留前段）"
+            snippet = snippet[:_SNIPPET_CAP]
         bucket = {
             "published": "已上线周报",
             "feishu_live": "飞书侧",
@@ -215,7 +215,7 @@ def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str]
         parts.append("### 这轮没查全的地方\n" + "\n".join(f"- {b}" for b in uniq[:8]))
     body = "\n\n".join(parts).strip()
     if len(body) > _MATERIAL_CAP:
-        body = body[: _MATERIAL_CAP - 40] + "\n\n…（材料总量过大，已保留前段完整内容）"
+        body = body[:_MATERIAL_CAP]
     return body or "（本轮没有可用材料）"
 
 

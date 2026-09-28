@@ -216,7 +216,7 @@ def ask_contexts_from_hits(hits: list[dict], limit: int = 40, *, display_map: di
             "issue_slug": slug,
             "章节": h.get("section") or "",
             "标题": h.get("title") or "",
-            "内容": (h.get("body") or "")[:600],
+            "内容": (h.get("body") or "")[:2500],
         }
         if h.get("owner_team"):
             ctx["归属团队"] = h["owner_team"]
