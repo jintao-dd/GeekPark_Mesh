@@ -979,11 +979,14 @@ def repair_draft_relations(draft: dict, items: list[dict]) -> dict:
         if not (fixed.get("evidence") or []):
             fixed["reader_visible"] = False
             fixed["needs_review"] = True
+            fixed["decision_tier"] = "skip"
             fixed["_draft_warning"] = "evidence_rebinding_empty"
         elif len(_solid_teams(fixed)) < 2 and not _suggested_teams(fixed):
-            # 剥掉串味 CRM 后只剩单队：不再冒充跨队关系
+            # 剥掉串味 CRM 后只剩单队：不再冒充跨队关系（必须 skip，
+            # 单设 reader_visible=False 会被展示层按「卡完整」重新算回 True）
             fixed["reader_visible"] = False
             fixed["needs_review"] = True
+            fixed["decision_tier"] = "skip"
             fixed["_draft_warning"] = "evidence_rebinding_single_team"
         rels.append(fixed)
     draft["relations"] = rels

@@ -503,8 +503,11 @@ def test_repair_drops_crm_mention_from_person_title_card():
         }]
     }
     out = repair_draft_relations(draft, items)
-    ids = [e["item_id"] for e in out["relations"][0]["evidence"]]
+    rel = out["relations"][0]
+    ids = [e["item_id"] for e in rel["evidence"]]
     assert ids == [3222]
+    assert rel.get("decision_tier") == "skip"
+    assert rel.get("reader_visible") is False
 
 
 if __name__ == "__main__":
