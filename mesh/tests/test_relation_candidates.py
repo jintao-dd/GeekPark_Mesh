@@ -31,8 +31,8 @@ def test_candidate_different_sources():
 
 def test_merge_strips_hallucinated_relation():
     items = [
-        {"id": 1, "source_id": 10, "owner_team": "编辑部", "pointer": "破壳", "entities": '["破壳创智"]', "text": "a", "source_label": "编辑部", "blocked": 0},
-        {"id": 2, "source_id": 11, "owner_team": "Global Partnership 团队", "pointer": "破壳GP", "entities": '["破壳创智"]', "text": "b", "source_label": "GP", "blocked": 0},
+        {"id": 1, "source_id": 10, "owner_team": "编辑部", "pointer": "破壳", "entities": '["破壳创智"]', "text": "编辑部已沟通破壳创智专访选题", "source_label": "编辑部", "blocked": 0},
+        {"id": 2, "source_id": 11, "owner_team": "Global Partnership 团队", "pointer": "破壳GP", "entities": '["破壳创智"]', "text": "GP拟拜访破壳创智推进对接", "source_label": "GP", "blocked": 0},
     ]
     from app.relation_decision import assign_candidate_ids, build_relations_two_phase
 
@@ -48,7 +48,7 @@ def test_merge_strips_hallucinated_relation():
             "reason": "ok",
             "evidence_refs": [1, 2],
         }],
-        narratives=[{"candidate_id": "c1", "title": "破壳创智", "body": "x", "details": ["编辑部记录：a", "Global Partnership 团队记录：b"]}],
+        narratives=[{"candidate_id": "c1", "title": "破壳创智", "body": "两侧都在跟进破壳创智专访与拜访。", "details": ["编辑部记录：编辑部已沟通破壳创智专访选题", "Global Partnership 团队记录：GP拟拜访破壳创智推进对接"]}],
     )
     titles = [r["title"] for r in out["relations"]]
     assert any("破壳" in t for t in titles)
@@ -57,8 +57,8 @@ def test_merge_strips_hallucinated_relation():
 
 def test_merge_preserves_evidence_assets():
     items = [
-        {"id": 1, "source_id": 10, "owner_team": "编辑部", "pointer": "p1", "entities": '["破壳创智"]', "text": "编辑部snippet", "source_label": "编辑部记录", "blocked": 0},
-        {"id": 2, "source_id": 11, "owner_team": "Global Partnership 团队", "pointer": "p2", "entities": '["破壳创智"]', "text": "GP snippet", "source_label": "GP周报", "blocked": 0},
+        {"id": 1, "source_id": 10, "owner_team": "编辑部", "pointer": "p1", "entities": '["破壳创智"]', "text": "编辑部已沟通破壳创智专访选题", "source_label": "编辑部记录", "blocked": 0},
+        {"id": 2, "source_id": 11, "owner_team": "Global Partnership 团队", "pointer": "p2", "entities": '["破壳创智"]', "text": "GP拟拜访破壳创智推进对接", "source_label": "GP周报", "blocked": 0},
     ]
     from app.relation_decision import assign_candidate_ids, build_relations_two_phase
 
@@ -79,7 +79,7 @@ def test_merge_preserves_evidence_assets():
             "candidate_id": "c1",
             "title": "破壳创智",
             "body": "编辑部与 GP 都在跟进破壳创智，可安排一次联合拜访。",
-            "details": ["编辑部记录：编辑部snippet", "Global Partnership 团队记录：GP snippet"],
+            "details": ["编辑部记录：编辑部已沟通破壳创智专访选题", "Global Partnership 团队记录：GP拟拜访破壳创智推进对接"],
         }],
     )
     rel = out["relations"][0]
@@ -311,12 +311,157 @@ def test_no_bridge_or_cooc_from_bare_ai_substring():
     assert bridges == []
 
 
+def test_build_evidence_binds_snippet_to_same_item():
+    """item_ids 与 snippets 错位时，evidence.snippet 仍须等于该 item 正文。"""
+    from app.relation_candidates import _build_evidence
+
+    items_by_id = {
+        3413: {
+            "id": 3413,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Akshay Kothari（Notion 联合创始人）：已引荐与 CEO 对接",
+            "source_label": "硅谷 BD 团队创业者数据库",
+            "pointer": "Takes 增量 · Akshay Kothari 页面 · Log",
+            "channel": "crm",
+            "entities": ["Akshay Kothari", "Notion", "张鹏"],
+        },
+        3424: {
+            "id": 3424,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Sheng Z.：已引荐张鹏与他对接",
+            "source_label": "硅谷 BD 团队创业者数据库",
+            "pointer": "Sheng Z. 页面",
+            "channel": "crm",
+            "entities": ["Sheng Z.", "张鹏"],
+        },
+    }
+    cand = {
+        "team_facts": [{
+            "team": "硅谷 BD 团队",
+            # 故意把 snippets 顺序写反（旧 bug 会把 Sheng Z 文案贴到 3413）
+            "item_ids": [3413, 3424],
+            "snippets": [
+                "Sheng Z.：已引荐张鹏与他对接",
+                "Akshay Kothari（Notion 联合创始人）：已引荐与 CEO 对接",
+            ],
+        }],
+    }
+    ev = _build_evidence(cand, items_by_id)
+    by_id = {e["item_id"]: e["snippet"] for e in ev}
+    assert "Akshay" in by_id[3413]
+    assert "Sheng" in by_id[3424]
+    assert "Sheng" not in by_id[3413]
+
+
+def test_crm_cooccurrence_ignores_mentioned_person():
+    """CRM 页顺带提到的张鹏，不得与品牌创意「张鹏播客」合成跨队候选。"""
+    items = [
+        {
+            "id": 1,
+            "source_id": 10,
+            "owner_team": "品牌创意团队",
+            "pointer": "播客",
+            "entities": '["张鹏"]',
+            "text": "以张鹏为核心打造视频播客",
+            "source_label": "品牌创意周会",
+            "channel": "manual",
+            "blocked": 0,
+        },
+        {
+            "id": 2,
+            "source_id": 20,
+            "owner_team": "硅谷 BD 团队",
+            "pointer": "Takes 增量 · Akshay Kothari 页面 · Log",
+            "entities": '["Akshay Kothari", "Notion", "张鹏"]',
+            "text": "Akshay Kothari：已引荐与 CEO 对接",
+            "source_label": "硅谷 BD 团队创业者数据库",
+            "channel": "crm",
+            "blocked": 0,
+        },
+        {
+            "id": 3,
+            "source_id": 21,
+            "owner_team": "硅谷 BD 团队",
+            "pointer": "Sheng Z. 页面 last_edited",
+            "entities": '["Sheng Z.", "张鹏"]',
+            "text": "Sheng Z.：已引荐张鹏与他对接",
+            "source_label": "硅谷 BD 团队创业者数据库",
+            "channel": "crm",
+            "blocked": 0,
+        },
+    ]
+    cands = build_relation_candidates(items)
+    titles = [c.get("title") or "" for c in cands]
+    assert not any("张鹏" in t for t in titles)
+
+
+def test_repair_draft_rebinds_and_drops_crm_cross_contaminate():
+    from app.relation_candidates import repair_draft_relations
+
+    items = [
+        {
+            "id": 3413,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Akshay Kothari（Notion 联合创始人）：9/10 已视频通话",
+            "source_label": "CRM",
+            "pointer": "Takes 增量 · Akshay Kothari 页面 · Log",
+            "channel": "crm",
+            "entities": '["Akshay Kothari", "Notion", "张鹏"]',
+        },
+        {
+            "id": 3455,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Akshay Kothari：9/16 已按日历参加 Notion 主办活动",
+            "source_label": "CRM",
+            "pointer": "Takes 增量 · Akshay Kothari 页面 · 活动",
+            "channel": "crm",
+            "entities": '["Akshay Kothari", "Notion"]',
+        },
+        {
+            "id": 3424,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Sheng Z.：已引荐张鹏",
+            "source_label": "CRM",
+            "pointer": "Sheng Z. 页面",
+            "channel": "crm",
+            "entities": '["Sheng Z.", "张鹏"]',
+        },
+    ]
+    draft = {
+        "relations": [{
+            "title": "Notion 这条线，专访调研与活动出场都在跟",
+            "teams": ["硅谷 BD 团队", "→ CEO / 总裁办"],
+            "item_ids": [3413, 3455, 3424],
+            "evidence": [
+                {"item_id": 3413, "team": "硅谷 BD 团队", "snippet": "错贴：Sheng Zha 视频通话"},
+                {"item_id": 3455, "team": "硅谷 BD 团队", "snippet": "待参加 Notion 活动"},
+                {"item_id": 3424, "team": "硅谷 BD 团队", "snippet": "Sheng Z.：已引荐张鹏"},
+            ],
+            "details": ["硅谷 BD 团队：引荐张鹏与 Sheng Zha"],
+            "body": "x",
+        }]
+    }
+    out = repair_draft_relations(draft, items)
+    rel = out["relations"][0]
+    ids = [e["item_id"] for e in rel["evidence"]]
+    assert 3424 not in ids  # Sheng Z 页不得留在 Notion 卡
+    assert 3413 in ids and 3455 in ids
+    snip_3413 = next(e["snippet"] for e in rel["evidence"] if e["item_id"] == 3413)
+    assert "Akshay" in snip_3413
+    assert "Sheng" not in snip_3413
+    snip_3455 = next(e["snippet"] for e in rel["evidence"] if e["item_id"] == 3455)
+    assert "已按日历参加" in snip_3455 or "已" in snip_3455
+
+
 if __name__ == "__main__":
     test_no_candidate_same_source()
     test_candidate_different_sources()
     test_merge_strips_hallucinated_relation()
     test_merge_preserves_evidence_assets()
     test_routing_merges_multiple_targets_one_card()
+    test_build_evidence_binds_snippet_to_same_item()
+    test_crm_cooccurrence_ignores_mentioned_person()
+    test_repair_draft_rebinds_and_drops_crm_cross_contaminate()
     test_entity_key_cooccurrence_normalizes_spaces_case()
     test_card_bridge_weak_candidate()
     test_no_bridge_or_cooc_from_bare_ai_substring()

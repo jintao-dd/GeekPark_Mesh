@@ -76,7 +76,58 @@ def _item_row(it: dict) -> dict:
         "text": ((it.get("raw_snippet") or it.get("text")) or "")[:_SNIP_LEN],
         "source_label": (it.get("source_label") or "").strip(),
         "entities": _parse_entities(it.get("entities")),
+        "channel": (it.get("channel") or "").strip().lower(),
     }
+
+
+_CRM_SUBJECT_PTR_RES = (
+    re.compile(r"Takes?\s*增量\s*[·•]\s*([^·•\n]+?)\s*页面", re.I),
+    re.compile(r"take\s*页面\s+([^，,·•\n]+)", re.I),
+    re.compile(r"Notion CRM\s*[·•]\s*(?:People|Takes)\s*[·•]\s*([^·•\n]+)", re.I),
+    re.compile(r"^([^·•\n]+?)\s*页面", re.I),
+)
+
+
+def _crm_subject_keys(row: dict) -> set[str] | None:
+    """CRM 条目只按页面主体归桶。
+
+    返回 None = 非 CRM（不过滤）；返回 set = 仅这些 canonical key 可进共现候选。
+    避免 Akshay/Sheng Z 页里顺带提到的「张鹏」并进「张鹏」跨队卡。
+    """
+    if (row.get("channel") or "").strip().lower() != "crm":
+        return None
+    ptr = row.get("pointer") or ""
+    keys: set[str] = set()
+    for cre in _CRM_SUBJECT_PTR_RES:
+        m = cre.search(ptr)
+        if not m:
+            continue
+        name = (m.group(1) or "").strip().rstrip("；; 、")
+        if len(name) < 2:
+            continue
+        if name.lower().startswith("take"):
+            continue
+        k = _entity_key(name)
+        if k:
+            keys.add(k)
+    if keys:
+        return keys
+    ents = row.get("entities") or []
+    if ents:
+        k = _entity_key(ents[0])
+        return {k} if k else set()
+    return set()
+
+
+def _crm_entity_allowed(row: dict, entity_key: str) -> bool:
+    subj = _crm_subject_keys(row)
+    if subj is None:
+        return True
+    if not entity_key:
+        return False
+    if entity_key in subj:
+        return True
+    return any(entity_key in s or s in entity_key for s in subj)
 
 
 def _parse_roles(raw) -> list[str]:
@@ -173,6 +224,9 @@ def _build_entity_cooccurrence_candidates(items: list[dict]) -> list[dict]:
                 continue
             key = _entity_key(name)
             if not key or key not in canon_ents:
+                continue
+            # CRM：只让页面主体进共现桶，杜绝顺带人名串卡
+            if not _crm_entity_allowed(row, key):
                 continue
             by_entity[key][ot].append(row)
             prev = display_of.get(key) or ""
@@ -725,18 +779,24 @@ def _items_index(items: list[dict]) -> dict:
 
 
 def _build_evidence(cand: dict, items_by_id: dict[int, dict]) -> list[dict]:
-    """从 candidate.team_facts 展开为可回溯 evidence 列表。"""
+    """从 candidate.team_facts 展开为可回溯 evidence 列表。
+
+    snippet **必须**来自对应 item 自身正文，禁止用 snippets 列表按位置 pop 配对
+    （item_ids 与 snippets 长度/顺序常不一致，会导致 Notion 卡贴上 Sheng Z 跟进等串味）。
+    """
     evidence: list[dict] = []
     seen: set = set()
     for tf in cand.get("team_facts") or []:
         team = tf.get("team") or ""
-        snippets = list(tf.get("snippets") or [])
         for iid in tf.get("item_ids") or []:
             if iid in seen:
                 continue
             seen.add(iid)
             row = items_by_id.get(iid) or {}
-            snippet = snippets.pop(0) if snippets else (row.get("text") or "")[:_SNIP_LEN]
+            # 优先完整 items_by_id 行；兜底 team_facts 里同 id 的 text（若有）
+            snippet = (row.get("text") or row.get("raw_snippet") or "")[:_SNIP_LEN]
+            if not snippet:
+                continue
             item_team = sanitize_owner_team(row.get("owner_team")) or team
             evidence.append({
                 "item_id": iid,
@@ -746,8 +806,170 @@ def _build_evidence(cand: dict, items_by_id: dict[int, dict]) -> list[dict]:
                 "quote": snippet,
                 "source_label": row.get("source_label") or "",
                 "pointer": row.get("pointer") or "",
+                "channel": (row.get("channel") or "").strip().lower(),
+                "entities": _parse_entities(row.get("entities")),
             })
     return evidence
+
+
+_TITLE_NARRATIVE_NOISE = frozenset({
+    "这条线", "专访调研", "活动出场", "都在跟", "在跟", "进展", "更新",
+    "本期", "两侧", "两边", "相关", "记录",
+})
+_TITLE_HEAD_RE = re.compile(
+    r"^([A-Za-z][A-Za-z0-9.&+'\-]{1,40}|[\u4e00-\u9fff]{2,12})"
+)
+
+
+def _title_head_token(title: str) -> str:
+    """叙事标题开头专名：Notion 这条线… → Notion；破壳创智：… → 破壳创智。"""
+    raw = (title or "").strip()
+    for sep in (" · ", " / ", "：", ":"):
+        if sep in raw:
+            raw = raw.split(sep, 1)[0].strip()
+            break
+    m = _TITLE_HEAD_RE.match(raw)
+    if not m:
+        return ""
+    token = m.group(1).strip()
+    return "" if token in _TITLE_NARRATIVE_NOISE else token
+
+
+def _title_match_keys(*titles: str) -> set[str]:
+    """从卡标题抽出可对齐证据的实体 key（兼容「Notion 这条线…」叙事标题）。"""
+    keys: set[str] = set()
+    for title in titles:
+        raw = (title or "").strip()
+        if not raw:
+            continue
+        head = _title_head_token(raw)
+        if head:
+            k = _entity_key(head)
+            if k:
+                keys.add(k)
+        for part in _title_entities(raw):
+            p = (part or "").strip()
+            if not p or p in _TITLE_NARRATIVE_NOISE or len(p) > 24:
+                continue
+            # 无标点整句 head 会很长，丢掉纯中文长叙事片段
+            if len(p) > 16 and not re.search(r"[A-Za-z0-9]", p):
+                continue
+            k = _entity_key(p)
+            if k:
+                keys.add(k)
+    return keys
+
+
+def _row_mentions_keys(row: dict, match_keys: set[str], *, heads: list[str] | None = None) -> bool:
+    if not match_keys:
+        return True
+    ents = {_entity_key(x) for x in (row.get("entities") or []) if x}
+    text = row.get("text") or ""
+    for pk in match_keys:
+        if not pk:
+            continue
+        if pk in ents:
+            return True
+        if any(pk in e or e in pk for e in ents if e):
+            return True
+    for h in heads or []:
+        if h and h in text:
+            return True
+    return False
+
+
+def rebind_relation_evidence(rel: dict, items: list[dict] | None) -> dict:
+    """事后纠偏：按 item_id 重绑 snippet，并丢掉与标题主体无关的 CRM 串味证据。
+
+    CRM 保留条件（满足其一即可）：
+    - 页面主体命中标题实体（Akshay 卡 ← Akshay 页）
+    - 条目 entities/正文点名标题实体（Notion 卡 ← Akshay 页里的 Notion）
+    两者皆无则丢（Notion 卡 ← Sheng Z 页）。
+    """
+    rel = dict(rel or {})
+    items_by_id = _items_index(list(items or []))
+    title = rel.get("title") or ""
+    cand_title = rel.get("candidate_title") or ""
+    match_keys = _title_match_keys(title, cand_title)
+    heads = [h for h in (_title_head_token(title), _title_head_token(cand_title)) if h]
+
+    new_ev: list[dict] = []
+    seen: set = set()
+    for e in list(rel.get("evidence") or []) + [
+        {"item_id": iid} for iid in (rel.get("item_ids") or []) if iid not in {
+            (x.get("item_id") if isinstance(x, dict) else None) for x in (rel.get("evidence") or [])
+        }
+    ]:
+        if not isinstance(e, dict):
+            continue
+        iid = e.get("item_id")
+        if iid is None or iid in seen:
+            continue
+        seen.add(iid)
+        row = items_by_id.get(iid)
+        if not row:
+            continue
+        # 统一 channel / entities / text
+        norm = _item_row({**row, "channel": row.get("channel") or ""})
+        row = {**row, **norm}
+
+        if match_keys:
+            channel = (row.get("channel") or "").strip().lower()
+            if channel == "crm":
+                subj = _crm_subject_keys(row)
+                subject_hit = False
+                if subj:
+                    subject_hit = bool(match_keys & subj) or any(
+                        pk in s or s in pk for pk in match_keys for s in subj if pk and s
+                    )
+                if not subject_hit and not _row_mentions_keys(row, match_keys, heads=heads):
+                    continue
+            elif not _row_mentions_keys(row, match_keys, heads=heads):
+                continue
+
+        snippet = (row.get("text") or "")[:_SNIP_LEN]
+        if not snippet:
+            continue
+        new_ev.append({
+            "item_id": iid,
+            "source_id": row.get("source_id"),
+            "team": sanitize_owner_team(row.get("owner_team")) or (e.get("team") or ""),
+            "snippet": snippet,
+            "quote": snippet,
+            "source_label": row.get("source_label") or "",
+            "pointer": row.get("pointer") or "",
+            "channel": (row.get("channel") or "").strip().lower(),
+            "entities": list(row.get("entities") or []),
+        })
+
+    rel["evidence"] = new_ev
+    rel["item_ids"] = [e["item_id"] for e in new_ev]
+    if new_ev:
+        rel["details"] = _details_from_evidence(new_ev)
+        rel["sources"] = _sources_from_evidence(new_ev)
+        # 实线 teams 以证据为准，保留 → 建议队
+        suggested = [t for t in (rel.get("teams") or []) if str(t).startswith("→") or str(t).startswith("->")]
+        solid = _teams_from_evidence(new_ev)
+        rel["teams"] = solid + [t for t in suggested if t not in solid]
+    return rel
+
+
+def repair_draft_relations(draft: dict, items: list[dict]) -> dict:
+    """纠偏 draft.relations 的 evidence 串味 / 错挂。"""
+    draft = dict(draft or {})
+    rels = []
+    for rel in draft.get("relations") or []:
+        if not isinstance(rel, dict):
+            continue
+        fixed = rebind_relation_evidence(rel, items)
+        # 证据被剥光则降为不可见，避免空壳卡
+        if not (fixed.get("evidence") or []):
+            fixed["reader_visible"] = False
+            fixed["needs_review"] = True
+            fixed["_draft_warning"] = "evidence_rebinding_empty"
+        rels.append(fixed)
+    draft["relations"] = rels
+    return draft
 
 
 def _relation_type_from_rel(rel: dict, cand: dict | None = None) -> str:

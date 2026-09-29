@@ -767,6 +767,9 @@ def _run(slug: str, username: str, token: int = 0) -> None:
             bundle["item_rows"],
             team_cards=bundle["team_cards"],
         )
+        from .relation_candidates import repair_draft_relations
+
+        data = repair_draft_relations(data, bundle["item_rows"])
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         from .issue_period import period_fields_for_stamp
         period_now = period_fields_for_stamp(stamp)
