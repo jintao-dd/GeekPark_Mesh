@@ -62,6 +62,12 @@ _WEEKLY_SET_HINT_RE = re.compile(
     re.I,
 )
 
+# 问句带内部队/周报视角 → 人脉题补 CRM 时尽量保留/补上周报分栏
+_TEAM_FACE_RE = re.compile(
+    r"(编辑部|团队|周报|其它队|其他团队|各部门|跨队|各队)",
+    re.I,
+)
+
 # 用户明确问组织花名册/有谁才放行 directory；「关注的人或事」不要变成通讯录点名
 _ORG_ROSTER_ASK_RE = re.compile(
     r"(有谁|都有谁|谁在|几个人|成员名单|通讯录|花名册|组织架构|编制|都有哪些人)",
@@ -92,7 +98,7 @@ def user_asks_crm(user_text: str) -> bool:
 
 
 def crm_evidence_hint(user_text: str) -> bool:
-    """软提示：问句像需要对外人脉/创业者库证据（不是硬路由、不改 steps）。"""
+    """人脉/创业者库证据信号：工作记忆软提示 + ensure_crm_evidence_steps 补全共用。"""
     q = user_text or ""
     if not _CRM_EVIDENCE_HINT_RE.search(q):
         return False
@@ -157,6 +163,97 @@ def strip_calendar_unless_asked(steps: list[PlanStep], user_text: str) -> list[P
         len(steps) - len(kept),
     )
     return kept
+
+
+def _infer_crm_ensure_mode(user_text: str) -> str:
+    """人脉证据补全时的 mode 兜底：有队视角+接触 → cross；公司/初创 → company；其余 auto。"""
+    q = user_text or ""
+    if re.search(r"(交叉|对照|两边|CRM.*周报|周报.*CRM|人脉库.*周报)", q, re.I):
+        return "cross"
+    if _TEAM_FACE_RE.search(q) and re.search(r"(接触|跟进|沟通过|对接|见面)", q):
+        return "cross"
+    if re.search(r"(公司|初创|融资|[A-C]轮|Series\s*[A-C])", q, re.I):
+        return "company"
+    return "auto"
+
+
+def ensure_crm_evidence_steps(
+    steps: list[PlanStep], user_text: str
+) -> tuple[list[PlanStep], dict[str, Any]]:
+    """证据补全：crm_evidence_hint 为真但计划缺 crm.search 时强制补一条。
+
+    覆盖 planner 漏选人脉库的情况（推送/私聊同路径）。
+    - 不碰 hint=False 的内部周报题（如跨队提「设计」）。
+    - 带队/周报视角时，若缺 ask.published 也补一条作分栏（stats 除外）。
+    """
+    info: dict[str, Any] = {"crm_ensured": False, "ask_ensured": False, "mode": ""}
+    out = list(steps or [])
+    q = (user_text or "").strip()
+    if not q or not crm_evidence_hint(q):
+        return out, info
+
+    tools = {(s.tool or "").strip() for s in out}
+    used_ids = {s.id for s in out}
+
+    if "crm.search" not in tools:
+        mode = _infer_crm_ensure_mode(q)
+        info["mode"] = mode
+        sid = "crm_ensured"
+        if sid in used_ids:
+            sid = "crm_ensured_1"
+        args: dict[str, Any] = {"query": q[:160], "mode": mode}
+        if mode == "cross":
+            args["cross_op"] = "both"
+            # 公司/初创属性题按公司对齐；纯找人仍用人
+            args["entity_kind"] = (
+                "company"
+                if re.search(r"(公司|初创|融资|[A-C]轮|Series)", q, re.I)
+                else "person"
+            )
+        out.insert(
+            0,
+            PlanStep(
+                id=sid,
+                worker=resolve_worker("crm.search", args),
+                tool="crm.search",
+                args=args,
+                parallel_group="evidence",
+            ),
+        )
+        info["crm_ensured"] = True
+        used_ids.add(sid)
+        log.info("planner ensured crm.search mode=%s q=%s", mode, q[:80])
+
+    crm_modes = {
+        str((s.args or {}).get("mode") or "").strip().lower()
+        for s in out
+        if (s.tool or "").strip() == "crm.search"
+    }
+    tools = {(s.tool or "").strip() for s in out}
+    # 队/周报视角 + 人脉题：需要周报分栏；stats 计数题不灌周报
+    if (
+        _TEAM_FACE_RE.search(q)
+        and "stats" not in crm_modes
+        and "ask.published" not in tools
+        and "ask.relations_summary" not in tools
+    ):
+        sid = "ask_ensured"
+        if sid in used_ids:
+            sid = "ask_ensured_1"
+        args = {"query": q[:160]}
+        out.append(
+            PlanStep(
+                id=sid,
+                worker=resolve_worker("ask.published", args),
+                tool="ask.published",
+                args=args,
+                parallel_group="evidence",
+            )
+        )
+        info["ask_ensured"] = True
+        log.info("planner ensured ask.published for team-face CRM q=%s", q[:80])
+
+    return out, info
 
 
 def normalize_crm_steps(steps: list[PlanStep]) -> list[PlanStep]:
@@ -609,14 +706,19 @@ def plan_turn(
         log.warning("supervisor plan failed: %s", e)
         meta["error"] = str(e)[:160]
         meta["source"] = "llm_error"
+        fb_steps = _normalize_steps(
+            [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
+            goal=q,
+        )
+        fb_steps, ensure_info = ensure_crm_evidence_steps(fb_steps, q)
+        fb_steps = normalize_crm_steps(fb_steps)
+        if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
+            meta["crm_evidence_ensure"] = ensure_info
         graph = TaskGraph(
             goal=q[:200],
             mode="work",
             band="ordinary",
-            steps=_normalize_steps(
-                [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
-                goal=q,
-            ),
+            steps=fb_steps,
         )
         meta["step_ids"] = [s.id for s in graph.steps]
         meta["mode"] = graph.mode
@@ -650,6 +752,14 @@ def plan_turn(
             [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
             goal=q,
         )
+    # 人脉强信号但 planner 漏了 CRM → 补全（内部周报题 hint=False，不碰）
+    if mode not in ("refuse", "confirm_write", "cancel_write", "prepare_write"):
+        steps, ensure_info = ensure_crm_evidence_steps(steps, q)
+        if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
+            meta["crm_evidence_ensure"] = ensure_info
+            steps = normalize_crm_steps(steps)
+            if mode == "speak":
+                mode = "work"
     write_tool = str(data.get("write_tool") or data.get("tool") or "").strip()
     write_args = data.get("write_args") if isinstance(data.get("write_args"), dict) else {}
     write_args = dict(write_args or {})

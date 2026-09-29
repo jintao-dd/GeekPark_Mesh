@@ -85,6 +85,15 @@ _CROSS_SYNTH_EXTRA = """
    - 规则 6 对本轮放宽：允许简短的「串起来看」一两段，但仍禁「建议下一步」套话（用户没问就不给）。
 """
 
+# 双源同在但未必是 mode=cross 专用包：仍要求分栏，避免糊成一段
+_DUAL_SOURCE_SYNTH_EXTRA = """
+11) 本轮同时有「硅谷 CRM（思琪侧）」与「已上线周报」两桶材料：
+   - 必须分栏写清，建议用「【人脉库】…」「【各队周报】…」；两边都提到的主体可加一句「两边都提到」。
+   - 禁止把 CRM 写成周报事实，也禁止把周报写成 CRM/人脉库。
+   - 某一侧材料为空或写了「未返回」时，只如实说该侧未覆盖，不要编造该侧结论。
+   - 目标长度仍偏短（≤800 字），先结论再分栏列表，别注水。
+"""
+
 
 def _envelopes_have_crm_cross(envelopes: list[TieredEnvelope]) -> bool:
     for e in envelopes or []:
@@ -100,6 +109,21 @@ def _envelopes_have_crm_cross(envelopes: list[TieredEnvelope]) -> bool:
             return True
     return False
 
+
+def _envelopes_have_dual_crm_published(envelopes: list[TieredEnvelope]) -> bool:
+    """本轮材料里 CRM 与已上线周报都有可读内容（用于成文分栏提示）。"""
+    tiers: set[str] = set()
+    for e in envelopes or []:
+        if not getattr(e, "ok", False):
+            continue
+        if (getattr(e, "payload", None) or {}).get("empty"):
+            continue
+        if not (getattr(e, "text", None) or "").strip():
+            continue
+        tier = str(getattr(e, "tier", None) or "").strip()
+        if tier:
+            tiers.add(tier)
+    return "crm_prior" in tiers and "published" in tiers
 
 def _mouth_max_tokens(*, cross: bool = False) -> int:
     import os
@@ -355,6 +379,7 @@ def format_columns(
     """规则分栏：仅作 LLM 失败兜底 / trace，不再当默认成文。"""
     facts_pub: list[str] = []
     facts_live: list[str] = []
+    facts_crm: list[str] = []
     facts_other: list[str] = []
     blockers: list[str] = []
     for r in envelopes:
@@ -375,7 +400,7 @@ def format_columns(
             }.get(r.worker, "飞书")
             facts_live.append(f"（{label}）{snippet}")
         elif r.tier == "crm_prior":
-            facts_other.append(f"（硅谷CRM）{snippet}")
+            facts_crm.append(snippet)
         else:
             facts_other.append(snippet)
 
@@ -384,6 +409,8 @@ def format_columns(
         fact_parts.append("【已上线周报】\n" + "\n".join(facts_pub[:8]))
     if facts_live:
         fact_parts.append("【飞书侧】\n" + "\n".join(facts_live[:10]))
+    if facts_crm:
+        fact_parts.append("【人脉库】\n" + "\n".join(facts_crm[:6]))
     if facts_other:
         fact_parts.append("【其他】\n" + "\n".join(facts_other[:4]))
     if not fact_parts:
@@ -398,6 +425,8 @@ def format_columns(
         fact_parts.append("【这轮没查全的地方】\n" + "\n".join(f"- {b}" for b in uniq[:5]))
 
     analysis_bits: list[str] = []
+    if facts_pub and facts_crm:
+        analysis_bits.append("人脉库与周报我分栏列了，不会把 CRM 写成「周报里记过」。")
     if facts_pub and facts_live:
         analysis_bits.append("周报和飞书侧我分开列了，不会把群聊讨论写成「周报里记过」。")
     if budget_hit:
@@ -407,7 +436,7 @@ def format_columns(
     analysis = "\n".join(analysis_bits) if analysis_bits else "材料有限，关联还偏弱。"
     opinion = (
         "交叉项优先；单侧信号先放一放。"
-        if (facts_pub and facts_live)
+        if (facts_pub and (facts_live or facts_crm))
         else (
             "飞书侧已经有人和日程；周报侧若空，点人名我可以再查。"
             if facts_live and not facts_pub
@@ -433,7 +462,7 @@ def render_work_answer(columns: dict[str, str]) -> str:
     if not fact:
         return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
     # 去掉分栏装饰后若只剩空壳标签
-    if fact in ("【已上线周报】", "【飞书侧】", "【其他】"):
+    if fact in ("【已上线周报】", "【飞书侧】", "【人脉库】", "【其他】"):
         return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
     return sanitize(fact)
 
@@ -484,8 +513,14 @@ def synthesize_work(
     elif partial:
         notes.append("执行备注：部分步骤未成功，请据此如实说明缺口。")
     is_cross = _envelopes_have_crm_cross(envelopes)
+    is_dual = (not is_cross) and _envelopes_have_dual_crm_published(envelopes)
     meta["crm_cross"] = is_cross
-    system = _SYNTH_SYSTEM + (_CROSS_SYNTH_EXTRA if is_cross else "")
+    meta["dual_crm_published"] = is_dual
+    system = _SYNTH_SYSTEM
+    if is_cross:
+        system += _CROSS_SYNTH_EXTRA
+    elif is_dual:
+        system += _DUAL_SOURCE_SYNTH_EXTRA
     if company_block:
         system += "\n\n" + company_block
     hist = _history_block(session)
@@ -498,6 +533,8 @@ def synthesize_work(
         user += "\n" + "\n".join(notes) + "\n"
     if is_cross:
         user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；分栏引用，别塌成空壳名单）："
+    elif is_dual:
+        user += "\nMesh 答复（人脉库与周报分栏；先结论，别把两源糊成一段）："
     else:
         user += "\nMesh 答复（先结论，短列表，别注水）："
     try:

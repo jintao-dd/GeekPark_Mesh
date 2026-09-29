@@ -37,6 +37,55 @@ def test_materials_block_no_missing_if_no_step():
     assert "### 本轮未返回材料的源" not in out
 
 
+def test_dual_crm_published_detection():
+    assert not mouth._envelopes_have_dual_crm_published([_env("published", "- 周报条目")])
+    assert not mouth._envelopes_have_dual_crm_published(
+        [_env("crm_prior", "- CRM 条目")]
+    )
+    assert mouth._envelopes_have_dual_crm_published(
+        [
+            _env("published", "- 周报：编辑部接触 Foo"),
+            _env("crm_prior", "- CRM：Foo 为新加坡 AI 硬件 B 轮"),
+        ]
+    )
+
+
+def test_format_columns_separates_crm_bucket():
+    cols = mouth.format_columns(
+        [
+            _env("published", "- 周报侧 Foo"),
+            _env("crm_prior", "- 人脉侧 Foo B轮"),
+        ],
+        graph=TaskGraph(goal="g", mode="work"),
+        partial=False,
+        budget_hit="",
+    )
+    fact = cols.get("FACT") or ""
+    assert "【已上线周报】" in fact
+    assert "【人脉库】" in fact
+
+
+def test_synthesize_work_sets_dual_meta(monkeypatch):
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        assert "人脉库" in system or "分栏" in system or "【人脉库】" in user or "分栏" in user
+        return "【人脉库】Foo\n【各队周报】编辑部提过 Foo"
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    text, meta, _ = mouth.synthesize_work(
+        "编辑部有没有接触新加坡AI硬件初创？",
+        [
+            _env("published", "- 编辑部周报提到 Foo 硬件"),
+            _env("crm_prior", "- Foo：新加坡，AI 硬件，B 轮"),
+        ],
+        graph=TaskGraph(goal="g", mode="work"),
+    )
+    assert meta.get("dual_crm_published") is True
+    assert meta.get("crm_cross") is False
+    assert "Foo" in text
+
+
 def test_latest_guard_triggers_on_negative_answer(monkeypatch):
     """问最新 + 答案写没有 + evidence 非空 → 触发重抽。"""
     calls: list[tuple[str, str]] = []

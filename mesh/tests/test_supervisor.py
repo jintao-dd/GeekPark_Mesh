@@ -128,7 +128,8 @@ def test_supervisor_complex_work_path():
     assert calls
     assert "feishu.search" in calls
     assert "ask.published" in calls
-    assert "**我查到的**" in (out.text or "")
+    # 成文可能经 sanitize 去掉「我查到的」套话；以可读正文为准
+    assert out.text and len((out.text or "").strip()) > 8
     assert out.progress
     assert out.payload.get("supervised") is True
 
@@ -552,6 +553,134 @@ def test_crm_evidence_hint_soft_signal():
     assert not planmod.crm_evidence_hint("投资团队和商业化共同关注")
     # 点名 CRM → 提示
     assert planmod.crm_evidence_hint("你查查硅谷 CRM")
+    # 内部品牌创意题 → 不提示（避免灌 CRM）
+    assert not planmod.crm_evidence_hint(
+        "除了品牌创意部门之外，其它任何团队的信息或讨论记录中出现了与“设计”相关的信息？"
+    )
+    assert not planmod.crm_evidence_hint(
+        "是否有同事提及了新的公司季度或年度项目？其中可能与品牌创意相关的信息有哪些？"
+    )
+
+
+def test_ensure_crm_evidence_steps_injects_for_startup_query():
+    from app.agent.supervisor.types import PlanStep
+
+    q = (
+        "近编辑部或其他团队有没有接触融资B轮以上的与AI硬件相关的"
+        "base在新加坡的初创公司？"
+    )
+    # planner 漏了 CRM，只给了周报
+    steps = [
+        PlanStep(id="s1", worker="published", tool="ask.published", args={"query": q[:80]}),
+    ]
+    out, info = planmod.ensure_crm_evidence_steps(steps, q)
+    assert info["crm_ensured"] is True
+    assert info["mode"] == "cross"
+    tools = [s.tool for s in out]
+    assert tools[0] == "crm.search"
+    assert "ask.published" in tools
+    crm = out[0]
+    assert crm.args["mode"] == "cross"
+    assert crm.args.get("entity_kind") == "company"
+
+
+def test_ensure_crm_evidence_steps_skips_internal_weekly():
+    from app.agent.supervisor.types import PlanStep
+
+    q = "除了品牌创意部门之外，其它任何团队出现了与设计相关的信息？"
+    steps = [
+        PlanStep(id="s1", worker="published", tool="ask.published", args={"query": q}),
+    ]
+    out, info = planmod.ensure_crm_evidence_steps(steps, q)
+    assert info["crm_ensured"] is False
+    assert [s.tool for s in out] == ["ask.published"]
+
+
+def test_ensure_crm_evidence_steps_adds_ask_for_team_face_crm_only():
+    from app.agent.supervisor.types import PlanStep
+
+    q = "编辑部有没有接触融资B轮以上的新加坡AI硬件初创公司？"
+    steps = [
+        PlanStep(
+            id="c1",
+            worker="crm",
+            tool="crm.search",
+            args={"query": q[:80], "mode": "company"},
+        ),
+    ]
+    out, info = planmod.ensure_crm_evidence_steps(steps, q)
+    assert info["crm_ensured"] is False
+    assert info["ask_ensured"] is True
+    assert [s.tool for s in out] == ["crm.search", "ask.published"]
+
+
+def test_ensure_crm_evidence_steps_idempotent_when_crm_present():
+    from app.agent.supervisor.types import PlanStep
+
+    q = "找10个AI硬件相关的创业者"
+    steps = [
+        PlanStep(
+            id="c1",
+            worker="crm",
+            tool="crm.search",
+            args={"query": q, "mode": "person"},
+        ),
+    ]
+    out, info = planmod.ensure_crm_evidence_steps(steps, q)
+    assert info["crm_ensured"] is False
+    assert info["ask_ensured"] is False  # 无队视角，不硬补周报
+    assert [s.tool for s in out] == ["crm.search"]
+
+
+def test_plan_turn_ensures_crm_when_planner_omits(monkeypatch):
+    """LLM 只排了 ask.published 时，人脉强信号题仍补上 crm.search。"""
+    import json
+
+    q = (
+        "近编辑部或其他团队有没有接触融资B轮以上的与AI硬件相关的"
+        "base在新加坡的初创公司？"
+    )
+
+    def fake_call(system, user, max_tokens=4000, json_mode=False, task="default"):
+        assert json_mode
+        return {
+            "mode": "work",
+            "band": "ordinary",
+            "goal": q[:80],
+            "steps": [
+                {"id": "s1", "tool": "ask.published", "args": {"query": q[:80]}},
+            ],
+        }
+
+    monkeypatch.setattr("app.llm.call", fake_call)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+    graph, meta = planmod.plan_turn(q)
+    tools = [s.tool for s in graph.steps]
+    assert "crm.search" in tools
+    assert "ask.published" in tools
+    assert meta.get("crm_evidence_ensure", {}).get("crm_ensured") is True
+    crm = next(s for s in graph.steps if s.tool == "crm.search")
+    assert crm.args.get("mode") == "cross"
+
+
+def test_plan_turn_does_not_ensure_crm_for_design_weekly(monkeypatch):
+    q = "除了品牌创意部门之外，其它任何团队出现了与设计相关的信息？"
+
+    def fake_call(system, user, max_tokens=4000, json_mode=False, task="default"):
+        return {
+            "mode": "work",
+            "band": "ordinary",
+            "goal": q[:80],
+            "steps": [
+                {"id": "s1", "tool": "ask.published", "args": {"query": q[:80]}},
+            ],
+        }
+
+    monkeypatch.setattr("app.llm.call", fake_call)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+    graph, meta = planmod.plan_turn(q)
+    assert [s.tool for s in graph.steps] == ["ask.published"]
+    assert not meta.get("crm_evidence_ensure")
 
 
 def test_work_memory_injects_crm_evidence_hint():
