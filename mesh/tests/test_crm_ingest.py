@@ -42,27 +42,60 @@ def _seed_issue(con, slug: str = "test-crm-ingest") -> dict:
     return dict(con.execute("SELECT * FROM issues WHERE id=99001").fetchone())
 
 
-def test_incremental_window_only_changed_rows():
+def test_incremental_window_only_changed_takes():
+    """预览 digest 只吃 Takes，且按 last_edited_time 窗口过滤。"""
     con = db.connect()
     try:
         issue = _seed_issue(con)
         con.execute(
-            "INSERT INTO crm_people(notion_id,display_name,company_names,headline,last_edited_time) "
-            "VALUES('p-old','旧人','A','X','2026-09-19T00:00:00.000Z')"
+            "INSERT INTO crm_takes(notion_id,name,person_names,verdict,last_edited_time) "
+            "VALUES('t-old','旧人','旧人','旧判断','2026-09-19T00:00:00.000Z')"
         )
         con.execute(
+            "INSERT INTO crm_takes(notion_id,name,person_names,verdict,last_edited_time) "
+            "VALUES('t-new','新人','新人','新判断','2026-09-21T00:00:00.000Z')"
+        )
+        # People 行即使在窗口内也不进 digest
+        con.execute(
             "INSERT INTO crm_people(notion_id,display_name,company_names,headline,last_edited_time) "
-            "VALUES('p-new','新人','B','Y','2026-09-21T00:00:00.000Z')"
+            "VALUES('p-new','路人','B','Y','2026-09-21T00:00:00.000Z')"
         )
         con.commit()
 
-        d = crm_ingest.build_digest(con, since_map={"people": "2026-09-20T00:00:00.000Z"})
-        assert d["counts"]["people"] == 1, d["counts"]
+        d = crm_ingest.build_digest(con, since_map={"takes": "2026-09-20T00:00:00.000Z"})
+        assert d["counts"]["takes"] == 1, d["counts"]
+        assert d["counts"].get("people", 0) == 0
         assert "新人" in d["text"] and "旧人" not in d["text"]
+        assert "路人" not in d["text"]
         assert issue["slug"] == "test-crm-ingest"
     finally:
         con.close()
 
+
+def test_digest_skips_people_companies_interactions():
+    con = db.connect()
+    try:
+        _seed_issue(con)
+        con.execute(
+            "INSERT INTO crm_people(notion_id,display_name,last_edited_time) "
+            "VALUES('p1','P','2026-09-21T00:00:00.000Z')"
+        )
+        con.execute(
+            "INSERT INTO crm_companies(notion_id,name,last_edited_time) "
+            "VALUES('c1','C','2026-09-21T00:00:00.000Z')"
+        )
+        con.execute(
+            "INSERT INTO crm_interactions(notion_id,title,date_start,last_edited_time) "
+            "VALUES('i1','会','2026-09-21','2026-09-21T00:00:00.000Z')"
+        )
+        con.commit()
+        d = crm_ingest.build_digest(
+            con, since_map={k: "2026-09-16T00:00:00.000Z" for k in ("takes", "blocks")}
+        )
+        assert not (d.get("text") or "").strip()
+        assert d["counts"]["takes"] == 0
+    finally:
+        con.close()
 
 def test_ingest_writes_t3_source_with_fixed_label(monkeypatch):
     con = db.connect()
@@ -211,19 +244,20 @@ def test_window_uses_lookback_not_sync_cursor(monkeypatch):
         # 同步游标推到很晚，模拟「别人手动同步过」
         con.execute(
             "INSERT INTO crm_sync_state(kind,cursor_last_edited) "
-            "VALUES('people','2026-09-23T00:00:00.000Z')"
+            "VALUES('takes','2026-09-23T00:00:00.000Z')"
         )
         con.commit()
         w = crm_ingest.resolve_window(con, issue)
         floor = crm_ingest.lookback_since(days=5)
-        assert w["people"] == floor, w
+        assert w["takes"] == floor, w
+        assert w["blocks"] == floor, w
         # 仍是 2026-09-16 的 date_start，但地板不再用它
         assert issue["date_start"] == "2026-09-16"
-        assert w["people"] != "2026-09-16T00:00:00.000Z"
-        assert w["people"] != "2026-09-23T00:00:00.000Z"
+        assert w["takes"] != "2026-09-16T00:00:00.000Z"
+        assert w["takes"] != "2026-09-23T00:00:00.000Z"
+        assert "people" not in w
     finally:
         con.close()
-
 
 def test_lookback_days_clamped(monkeypatch):
     monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "0")
@@ -231,7 +265,7 @@ def test_lookback_days_clamped(monkeypatch):
     monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "999")
     assert crm_ingest.lookback_days() == 90
     monkeypatch.delenv("MESH_CRM_CROSS_LOOKBACK_DAYS", raising=False)
-    assert crm_ingest.lookback_days() == 5
+    assert crm_ingest.lookback_days() == 7
 
 
 def test_bare_sync_does_not_eat_window(monkeypatch):
@@ -423,20 +457,21 @@ def test_chunks_are_capped(monkeypatch):
 
 
 def test_no_hard_row_cap_for_short_rows():
-    """回归：旧的 _CAP_PER_KIND=80 会静默丢掉 747 行；现在不再截断。"""
+    """回归：旧的 _CAP_PER_KIND=80 会静默丢掉大量行；Takes 进刊不再截断。"""
     con = db.connect()
     try:
         _seed_issue(con)
         for i in range(150):
             con.execute(
-                "INSERT INTO crm_people(notion_id,display_name,last_edited_time) VALUES(?,?,?)",
-                (f"p{i}", f"人{i}", "2026-09-20T00:00:00.000Z"),
+                "INSERT INTO crm_takes(notion_id,name,person_names,verdict,last_edited_time) "
+                "VALUES(?,?,?,?,?)",
+                (f"t{i}", f"人{i}", f"人{i}", f"判断{i}", "2026-09-20T00:00:00.000Z"),
             )
         con.commit()
-        d = crm_ingest.build_digest(con, since_map={"people": "2026-09-16T00:00:00.000Z"})
-        assert d["counts"]["people"] == 150
+        d = crm_ingest.build_digest(con, since_map={"takes": "2026-09-16T00:00:00.000Z", "blocks": "2026-09-16T00:00:00.000Z"})
+        assert d["counts"]["takes"] == 150
         assert not d["truncated"], d["truncated"]
-        assert d["text"].count("- 姓名：") == 150
+        assert d["text"].count("- 对象：") == 150
     finally:
         con.close()
 

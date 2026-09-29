@@ -1,17 +1,18 @@
 """Notion CRM 增量 → T3「硅谷 BD 团队创业者数据库」来源，生成预览前自动接入。
 
 约定（2026-09-29 修订）：
-1. **底库同步 ≠ 交叉窗口**。`notion_crm.sync_all` 把 Notion 全量镜像进 crm_*（按
-   last_edited_time 增量 upsert）；交叉只从底库里按时间切窗，**不改入库形态**。
-2. 交叉增量窗口 = **(本期消费锚点, now]**，锚点存 crm_cross_anchor，**与同步游标解耦**。
-   裸同步推高 crm_sync_state 不会吃掉某一期的交叉增量。
-3. 首次接入（无锚点）窗口起点 = **now − MESH_CRM_CROSS_LOOKBACK_DAYS**（默认 5 天），
-   一律按行的 `last_edited_time` 比较；不再用本期 date_start 当地板。
-4. source_label 固定「硅谷 BD 团队创业者数据库」（见 prompts/extract_T3.md 白名单）。
+1. **底库同步 ≠ 预览进刊**。`notion_crm.sync_all` 仍镜像四库；预览进刊只从底库切窗取料，
+   **不改 crm_* 形态**。
+2. 预览进刊窗口 = **(本期消费锚点, now]**，锚点存 crm_cross_anchor，**与同步游标解耦**。
+3. 首次接入（无锚点）窗口起点 = **now − MESH_CRM_CROSS_LOOKBACK_DAYS**（默认 **7** 天），
+   按行的 `last_edited_time` 比较（不是 Last reviewed / date_start）。
+4. **进刊内容只含 Takes + Take 页面正文**（真正有判断/跟进的接触）；People / Companies /
+   Interactions 不进预览材料（未接触或非判断层，避免噪音）。
+5. source_label 固定「硅谷 BD 团队创业者数据库」（见 prompts/extract_T3.md 白名单）。
 
 数据流：
-    notion_crm.sync_all(full=False)   # 拉最新增量进 crm_* 四表（完整镜像）
-      → build_digest                 # 仅 last_edited_time 落在交叉窗口内的行
+    notion_crm.sync_all(full=False)   # 四库镜像照旧
+      → build_digest                 # 仅窗口内 takes (+ take 页面正文)
       → 按行分块 → llm.extract_source(T3, 硅谷 BD 团队) × N 块
       → 写入 sources(channel='crm') + items（owner=硅谷 BD 团队）
 
@@ -36,13 +37,15 @@ SOURCE_TEAM = "硅谷 BD 团队"
 SOURCE_STYPE = "T3"
 CHANNEL = "crm"
 
+# Notion 同步仍覆盖四库（镜像完整）；预览 digest 只用 takes。
 _SYNC_KINDS = ("people", "companies", "interactions", "takes")
-# 消费锚点覆盖的类别：四库属性 + 页面正文。
-# blocks 必须在内，否则正文锚点永不推进、每期都会重抽全部页面。
-_CONSUME_KINDS = _SYNC_KINDS + ("blocks",)
+# 预览进刊：只消费 Takes 属性 + Take 页面正文（跟进 Log）。
+_DIGEST_KINDS = ("takes",)
+# blocks 必须在消费锚点内，否则正文锚点永不推进、每期都会重抽全部页面。
+_CONSUME_KINDS = _DIGEST_KINDS + ("blocks",)
 
-# 交叉窗口默认回看天数（仅影响 digest 选用哪些行，不影响 crm_* 镜像）
-_DEFAULT_LOOKBACK_DAYS = 5
+# 预览进刊默认回看天数（仅影响 digest，不影响 crm_* 镜像）
+_DEFAULT_LOOKBACK_DAYS = 7
 # 安全上限：只在行数异常时兜底，正常不再截断
 _SAFETY_MAX_ROWS = 4000
 # 分块：CRM 是「大量短行」形态，不能套 aggregator 的 heading 拆段器
@@ -75,7 +78,7 @@ def _day(iso: str) -> str:
 
 
 def lookback_days() -> int:
-    """交叉窗口回看天数。MESH_CRM_CROSS_LOOKBACK_DAYS，默认 5，夹在 1～90。"""
+    """预览进刊回看天数。MESH_CRM_CROSS_LOOKBACK_DAYS，默认 7，夹在 1～90。"""
     raw = (os.environ.get("MESH_CRM_CROSS_LOOKBACK_DAYS") or "").strip()
     try:
         n = int(raw) if raw else _DEFAULT_LOOKBACK_DAYS
@@ -297,18 +300,19 @@ def build_timeline_lines(con, since: str) -> tuple[list[str], dict]:
 
 
 def build_digest(con, *, since_map: dict[str, str] | None = None) -> dict:
-    """构建本期增量摘要：四库属性 + Take 页面正文。
+    """构建本期预览进刊摘要：仅 Takes + Take 页面正文。
 
+    People / Companies / Interactions 不进入预览材料（底库镜像仍完整同步）。
     不再对行数做硬截断（分块抽取替代）；truncated 只在极端情况下兜底且必须可见。
     """
     since_map = since_map or {}
     fallback = _fallback_since()
-    counts: dict[str, int] = {}
+    counts: dict[str, int] = {k: 0 for k in ("people", "companies", "interactions", "takes", "blocks")}
     truncated: dict[str, int] = {}
     since_used: dict[str, str] = {}
     blocks: list[str] = []
 
-    for kind in _SYNC_KINDS:
+    for kind in _DIGEST_KINDS:
         since = (since_map.get(kind) or "").strip() or fallback
         since_used[kind] = since
         rows = _select_changed(con, kind, since)
@@ -321,7 +325,7 @@ def build_digest(con, *, since_map: dict[str, str] | None = None) -> dict:
             continue
         blocks.append(f"## {_KIND_TITLE[kind]}（{len(rows)} 行）\n" + "\n".join(lines))
 
-    # Take 页面正文单独一段：同一次抽取里带到，但分块时自成块
+    # Take 页面正文 = 跟进 Log / 逐次沟通细节，与 Takes 一并进刊
     tl_since = (since_map.get("blocks") or "").strip() or fallback
     since_used["blocks"] = tl_since
     tl_lines, tl_meta = build_timeline_lines(con, tl_since)
@@ -333,7 +337,7 @@ def build_digest(con, *, since_map: dict[str, str] | None = None) -> dict:
             f"## {_KIND_TITLE['timeline']}（{tl_meta['included']} 页）\n" + "\n".join(tl_lines)
         )
 
-    total = sum(v for k, v in counts.items() if k != "blocks") + tl_meta["included"]
+    total = int(counts.get("takes") or 0) + tl_meta["included"]
     if not total:
         return {
             "text": "",
@@ -346,10 +350,10 @@ def build_digest(con, *, since_map: dict[str, str] | None = None) -> dict:
 
     since_min = min(since_used.values()) if since_used else ""
     header = [
-        "【Notion CRM 增量 · 创业者数据库】",
-        "来源：Notion CRM（human / company / interaction / take 四类表 + take 页面正文）",
-        f"增量窗口：{since_min} ~ {_now_iso()}（本期锚点以来有更新的行）",
-        "说明：本文件是「硅谷 BD 团队创业者数据库」的增量导出，按 T3 抽取规则处理。",
+        "【Notion CRM 增量 · Takes / 跟进】",
+        "来源：Notion CRM Takes（判断/下一步）+ Take 页面正文；不含 People/Companies/Interactions 档案表。",
+        f"增量窗口：{since_min} ~ {_now_iso()}（按 last_edited_time / page_last_edited）",
+        "说明：本文件是「硅谷 BD 团队创业者数据库」的 Takes 增量导出，按 T3 抽取规则处理。",
     ]
     if truncated:
         header.append("截断：" + "、".join(f"{k} 省略 {v} 条" for k, v in truncated.items()))

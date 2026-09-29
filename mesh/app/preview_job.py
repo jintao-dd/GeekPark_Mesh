@@ -224,10 +224,8 @@ def _run(slug: str, username: str, token: int = 0) -> None:
                 # 显式回报状态：以前 no_changes / 失败都是静默的，界面看不出 CRM 有没有进来。
                 if status == "ok":
                     msg = (
-                        f"已接入 CRM 交叉（{payload['items']} 条 · {payload['chunks']} 块 · "
-                        f"人 {counts.get('people') or 0}/公司 {counts.get('companies') or 0}/"
-                        f"接触 {counts.get('interactions') or 0}/判断 {counts.get('takes') or 0}/"
-                        f"正文 {counts.get('blocks') or 0} 页）"
+                        f"已接入 CRM Takes（{payload['items']} 条 · {payload['chunks']} 块 · "
+                        f"判断 {counts.get('takes') or 0}/正文 {counts.get('blocks') or 0} 页）"
                     )
                 elif status == "truncated":
                     trunc = "、".join(f"{k} 省略 {v} 条" for k, v in (payload["truncated"] or {}).items())
