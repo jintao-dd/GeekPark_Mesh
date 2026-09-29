@@ -403,6 +403,7 @@ def test_repair_draft_rebinds_and_drops_crm_cross_contaminate():
             "id": 3413,
             "owner_team": "硅谷 BD 团队",
             "text": "Akshay Kothari（Notion 联合创始人）：9/10 已视频通话",
+            "raw_snippet": "跟进记录：引荐张鹏与 Sheng Zha 视频通话（过期原文）",
             "source_label": "CRM",
             "pointer": "Takes 增量 · Akshay Kothari 页面 · Log",
             "channel": "crm",
@@ -412,6 +413,7 @@ def test_repair_draft_rebinds_and_drops_crm_cross_contaminate():
             "id": 3455,
             "owner_team": "硅谷 BD 团队",
             "text": "Akshay Kothari：9/16 已按日历参加 Notion 主办活动",
+            "raw_snippet": "2026-09-15（已被覆盖）：待参加：明天 Notion 活动",
             "source_label": "CRM",
             "pointer": "Takes 增量 · Akshay Kothari 页面 · 活动",
             "channel": "crm",
@@ -451,6 +453,58 @@ def test_repair_draft_rebinds_and_drops_crm_cross_contaminate():
     assert "Sheng" not in snip_3413
     snip_3455 = next(e["snippet"] for e in rel["evidence"] if e["item_id"] == 3455)
     assert "已按日历参加" in snip_3455 or "已" in snip_3455
+    assert "待参加" not in snip_3455
+
+
+def test_repair_drops_crm_mention_from_person_title_card():
+    """张鹏播客卡不得因 CRM 顺带点名挂上 Akshay/Sheng Z 页。"""
+    from app.relation_candidates import repair_draft_relations
+
+    items = [
+        {
+            "id": 3222,
+            "owner_team": "品牌创意团队",
+            "text": "以张鹏为核心打造视频播客",
+            "channel": "manual",
+            "entities": '["张鹏"]',
+            "pointer": "妙记",
+            "source_label": "品牌创意",
+        },
+        {
+            "id": 3413,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Akshay：已引荐张鹏",
+            "channel": "crm",
+            "pointer": "Takes 增量 · Akshay Kothari 页面 · Log",
+            "entities": '["Akshay Kothari", "Notion", "张鹏"]',
+            "source_label": "CRM",
+        },
+        {
+            "id": 3424,
+            "owner_team": "硅谷 BD 团队",
+            "text": "Sheng Z.：已引荐张鹏",
+            "channel": "crm",
+            "pointer": "Sheng Z. 页面",
+            "entities": '["Sheng Z.", "张鹏"]',
+            "source_label": "CRM",
+        },
+    ]
+    draft = {
+        "relations": [{
+            "title": "张鹏视频播客启动，硅谷那边已把对接做完",
+            "item_ids": [3222, 3413, 3424],
+            "evidence": [
+                {"item_id": 3222, "snippet": "x"},
+                {"item_id": 3413, "snippet": "x"},
+                {"item_id": 3424, "snippet": "x"},
+            ],
+            "teams": ["品牌创意团队", "硅谷 BD 团队"],
+            "body": "x",
+        }]
+    }
+    out = repair_draft_relations(draft, items)
+    ids = [e["item_id"] for e in out["relations"][0]["evidence"]]
+    assert ids == [3222]
 
 
 if __name__ == "__main__":
@@ -462,6 +516,7 @@ if __name__ == "__main__":
     test_build_evidence_binds_snippet_to_same_item()
     test_crm_cooccurrence_ignores_mentioned_person()
     test_repair_draft_rebinds_and_drops_crm_cross_contaminate()
+    test_repair_drops_crm_mention_from_person_title_card()
     test_entity_key_cooccurrence_normalizes_spaces_case()
     test_card_bridge_weak_candidate()
     test_no_bridge_or_cooc_from_bare_ai_substring()

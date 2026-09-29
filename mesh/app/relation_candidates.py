@@ -68,12 +68,14 @@ def _parse_entities(raw) -> list[str]:
 
 
 def _item_row(it: dict) -> dict:
+    # 关系卡必须用抽取正文 text；raw_snippet 是 CRM Log/原文，常夹带他人名或过期状态（待参加）
+    body = (it.get("text") or it.get("raw_snippet") or "")
     return {
         "id": it.get("id"),
         "source_id": it.get("source_id"),
         "owner_team": sanitize_owner_team(it.get("owner_team")) or "",
         "pointer": normalize_pointer(it.get("pointer")),
-        "text": ((it.get("raw_snippet") or it.get("text")) or "")[:_SNIP_LEN],
+        "text": body[:_SNIP_LEN],
         "source_label": (it.get("source_label") or "").strip(),
         "entities": _parse_entities(it.get("entities")),
         "channel": (it.get("channel") or "").strip().lower(),
@@ -793,7 +795,7 @@ def _build_evidence(cand: dict, items_by_id: dict[int, dict]) -> list[dict]:
                 continue
             seen.add(iid)
             row = items_by_id.get(iid) or {}
-            # 优先完整 items_by_id 行；兜底 team_facts 里同 id 的 text（若有）
+            # 优先抽取正文 text；禁止用 snippets 列表按位配对；也不用 raw_snippet 抢先
             snippet = (row.get("text") or row.get("raw_snippet") or "")[:_SNIP_LEN]
             if not snippet:
                 continue
@@ -922,12 +924,23 @@ def rebind_relation_evidence(rel: dict, items: list[dict] | None) -> dict:
                     subject_hit = bool(match_keys & subj) or any(
                         pk in s or s in pk for pk in match_keys for s in subj if pk and s
                     )
-                if not subject_hit and not _row_mentions_keys(row, match_keys, heads=heads):
+                if subject_hit:
+                    pass
+                elif _row_mentions_keys(row, match_keys, heads=heads):
+                    # 品牌/公司叙事（Notion…）：允许「人页 + entities 含该公司」
+                    # 人名叙事（张鹏…）：禁止仅因顺带点名挂上其他 CRM 页
+                    head0 = heads[0] if heads else ""
+                    brandish = bool(re.search(r"[A-Za-z0-9]", head0 or ""))
+                    if not brandish:
+                        continue
+                else:
                     continue
             elif not _row_mentions_keys(row, match_keys, heads=heads):
                 continue
 
-        snippet = (row.get("text") or "")[:_SNIP_LEN]
+        # 关系卡 snippet 固定用抽取正文 text（勿用 raw_snippet）
+        orig = items_by_id.get(iid) or {}
+        snippet = (orig.get("text") or row.get("text") or orig.get("raw_snippet") or "")[:_SNIP_LEN]
         if not snippet:
             continue
         new_ev.append({
