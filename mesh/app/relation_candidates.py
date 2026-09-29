@@ -980,6 +980,11 @@ def repair_draft_relations(draft: dict, items: list[dict]) -> dict:
             fixed["reader_visible"] = False
             fixed["needs_review"] = True
             fixed["_draft_warning"] = "evidence_rebinding_empty"
+        elif len(_solid_teams(fixed)) < 2 and not _suggested_teams(fixed):
+            # 剥掉串味 CRM 后只剩单队：不再冒充跨队关系
+            fixed["reader_visible"] = False
+            fixed["needs_review"] = True
+            fixed["_draft_warning"] = "evidence_rebinding_single_team"
         rels.append(fixed)
     draft["relations"] = rels
     return draft
