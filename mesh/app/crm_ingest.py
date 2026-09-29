@@ -1,17 +1,17 @@
 """Notion CRM 增量 → T3「硅谷 BD 团队创业者数据库」来源，生成预览前自动接入。
 
-约定（2026-09-23 修订）：
-1. 增量窗口 = **(本期消费锚点, now]**，锚点存 crm_cross_anchor，**与同步游标解耦**。
-   旧的 `min(上期 since, 同步游标)` 有两个毛病：裸同步会推高游标导致窗口变空；
-   而 min() 又把窗口永久钉在最早那天，重跑一次就白抽一遍。
-   现在：每期首次接入写入锚点，窗口只在成功后推进，重跑复用同一锚点（幂等）。
-2. 窗口起点默认取「本期 date_start」——审计口径是本期及其之前未被消费的改动，
-   而不是「上次同步以来」。这样任何上游同步都不会把某一期的增量吃掉。
-3. source_label 固定「硅谷 BD 团队创业者数据库」（见 prompts/extract_T3.md 白名单）。
+约定（2026-09-29 修订）：
+1. **底库同步 ≠ 交叉窗口**。`notion_crm.sync_all` 把 Notion 全量镜像进 crm_*（按
+   last_edited_time 增量 upsert）；交叉只从底库里按时间切窗，**不改入库形态**。
+2. 交叉增量窗口 = **(本期消费锚点, now]**，锚点存 crm_cross_anchor，**与同步游标解耦**。
+   裸同步推高 crm_sync_state 不会吃掉某一期的交叉增量。
+3. 首次接入（无锚点）窗口起点 = **now − MESH_CRM_CROSS_LOOKBACK_DAYS**（默认 5 天），
+   一律按行的 `last_edited_time` 比较；不再用本期 date_start 当地板。
+4. source_label 固定「硅谷 BD 团队创业者数据库」（见 prompts/extract_T3.md 白名单）。
 
 数据流：
-    notion_crm.sync_all(full=False)   # 拉最新增量进 crm_* 四表
-      → build_digest                 # 属性增量 + Take 页面正文（详细沟通记录）
+    notion_crm.sync_all(full=False)   # 拉最新增量进 crm_* 四表（完整镜像）
+      → build_digest                 # 仅 last_edited_time 落在交叉窗口内的行
       → 按行分块 → llm.extract_source(T3, 硅谷 BD 团队) × N 块
       → 写入 sources(channel='crm') + items（owner=硅谷 BD 团队）
 
@@ -41,8 +41,8 @@ _SYNC_KINDS = ("people", "companies", "interactions", "takes")
 # blocks 必须在内，否则正文锚点永不推进、每期都会重抽全部页面。
 _CONSUME_KINDS = _SYNC_KINDS + ("blocks",)
 
-# 首次接入时的兜底回看天数（锚点表缺失且本期无 date_start 时用）
-_FALLBACK_DAYS = 14
+# 交叉窗口默认回看天数（仅影响 digest 选用哪些行，不影响 crm_* 镜像）
+_DEFAULT_LOOKBACK_DAYS = 5
 # 安全上限：只在行数异常时兜底，正常不再截断
 _SAFETY_MAX_ROWS = 4000
 # 分块：CRM 是「大量短行」形态，不能套 aggregator 的 heading 拆段器
@@ -74,9 +74,25 @@ def _day(iso: str) -> str:
     return (iso or "")[:10]
 
 
-def _fallback_since() -> str:
-    dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=_FALLBACK_DAYS)
+def lookback_days() -> int:
+    """交叉窗口回看天数。MESH_CRM_CROSS_LOOKBACK_DAYS，默认 5，夹在 1～90。"""
+    raw = (os.environ.get("MESH_CRM_CROSS_LOOKBACK_DAYS") or "").strip()
+    try:
+        n = int(raw) if raw else _DEFAULT_LOOKBACK_DAYS
+    except ValueError:
+        n = _DEFAULT_LOOKBACK_DAYS
+    return max(1, min(90, n))
+
+
+def lookback_since(*, days: int | None = None) -> str:
+    """UTC 下 now − days 的 Notion 形态时间戳，用于 last_edited_time 比较。"""
+    n = lookback_days() if days is None else max(1, min(90, int(days)))
+    dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=n)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _fallback_since() -> str:
+    return lookback_since()
 
 
 def ensure_anchor_schema(con) -> None:
@@ -113,20 +129,20 @@ def _load_anchors(con, issue_id: int) -> dict[str, str]:
     return {r["kind"]: (r["anchor_edited"] or "") for r in rows}
 
 
-def _issue_window_floor(issue: dict) -> str:
-    """窗口默认起点 = 本期 date_start。没有就用 14 天兜底。"""
-    ds = (issue or {}).get("date_start") or ""
-    if ds:
-        # issues.date_start 是 YYYY-MM-DD；补成当天 00:00:00 的 Notion ISO 形态
-        return f"{ds}T00:00:00.000Z" if len(ds) == 10 else ds
-    return _fallback_since()
+def _issue_window_floor(issue: dict | None = None) -> str:
+    """首次交叉窗口起点 = now − lookback_days（按 last_edited_time）。
+
+    issue 参数保留兼容调用方；地板不再绑 date_start。
+    """
+    _ = issue  # 显式忽略：交叉地板与期次日期解耦
+    return lookback_since()
 
 
 def resolve_window(con, issue: dict) -> dict[str, str]:
-    """本期各库窗口起点。
+    """本期各库交叉窗口起点（与同步游标无关）。
 
     锚点已存在 → 沿用（重跑幂等，不回溯、不放大）。
-    首次接入 → 取本期 date_start（下限），保证「本期未被消费的改动」都能进来。
+    首次接入 → now − MESH_CRM_CROSS_LOOKBACK_DAYS，按 last_edited_time 选用行。
     """
     anchors = _load_anchors(con, int(issue["id"]))
     floor = _issue_window_floor(issue)

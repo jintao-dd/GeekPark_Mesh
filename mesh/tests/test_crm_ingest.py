@@ -74,7 +74,10 @@ def test_ingest_writes_t3_source_with_fixed_label(monkeypatch):
             "VALUES('t1','Yu Su','Yu Su','待见面（9/26）','2026-09-22T03:20:00.000Z')"
         )
         con.commit()
-        digest = crm_ingest.build_digest(con, since_map={})
+        # 显式 since：本测只验证落库标签，不依赖滚动 lookback
+        digest = crm_ingest.build_digest(
+            con, since_map={k: "2026-09-16T00:00:00.000Z" for k in crm_ingest._CONSUME_KINDS}
+        )
         assert digest["text"]
 
         # 桩掉 LLM 抽取，验证来源/标签/归属落库
@@ -199,11 +202,12 @@ def test_disabled_env_short_circuits(monkeypatch):
 # ---------------------------------------------------------------- 锚点
 
 
-def test_window_uses_issue_date_start_when_no_anchor():
-    """首次接入：窗口起点 = 本期 date_start，而不是同步游标。"""
+def test_window_uses_lookback_not_sync_cursor(monkeypatch):
+    """首次接入：窗口起点 = now − lookback_days，与同步游标、date_start 解耦。"""
     con = db.connect()
     try:
         issue = _seed_issue(con)
+        monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "5")
         # 同步游标推到很晚，模拟「别人手动同步过」
         con.execute(
             "INSERT INTO crm_sync_state(kind,cursor_last_edited) "
@@ -211,17 +215,32 @@ def test_window_uses_issue_date_start_when_no_anchor():
         )
         con.commit()
         w = crm_ingest.resolve_window(con, issue)
-        # date_start 是 2026-09-16，不受同步游标影响
-        assert w["people"] == "2026-09-16T00:00:00.000Z", w
+        floor = crm_ingest.lookback_since(days=5)
+        assert w["people"] == floor, w
+        # 仍是 2026-09-16 的 date_start，但地板不再用它
+        assert issue["date_start"] == "2026-09-16"
+        assert w["people"] != "2026-09-16T00:00:00.000Z"
+        assert w["people"] != "2026-09-23T00:00:00.000Z"
     finally:
         con.close()
 
 
-def test_bare_sync_does_not_eat_window():
+def test_lookback_days_clamped(monkeypatch):
+    monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "0")
+    assert crm_ingest.lookback_days() == 1
+    monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "999")
+    assert crm_ingest.lookback_days() == 90
+    monkeypatch.delenv("MESH_CRM_CROSS_LOOKBACK_DAYS", raising=False)
+    assert crm_ingest.lookback_days() == 5
+
+
+def test_bare_sync_does_not_eat_window(monkeypatch):
     """裸同步推高 crm_sync_state，窗口与「是否会接入」都不受影响。"""
     con = db.connect()
     try:
         issue = _seed_issue(con)
+        # 固定时间线：覆盖种子 takes（09-20），与真实「今天」解耦
+        monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "30")
         con.execute(
             "INSERT INTO crm_takes(notion_id,name,person_names,verdict,last_edited_time) "
             "VALUES('t1','Yu Su','Yu Su','v','2026-09-20T00:00:00.000Z')"
@@ -263,8 +282,9 @@ def test_anchor_advances_only_after_consume_and_rerun_is_idempotent(monkeypatch)
                  "source_label": crm_ingest.SOURCE_LABEL, "pointer": "", "blocked": 0}
             ],
         )
+        monkeypatch.setenv("MESH_CRM_CROSS_LOOKBACK_DAYS", "14")
         w0 = crm_ingest.resolve_window(con, issue)
-        assert w0["takes"] == "2026-09-16T00:00:00.000Z"
+        assert w0["takes"] == crm_ingest.lookback_since(days=14)
 
         d = crm_ingest.build_digest(con, since_map=w0)
         crm_ingest.ingest_for_issue(con, issue, digest=d)
@@ -272,7 +292,7 @@ def test_anchor_advances_only_after_consume_and_rerun_is_idempotent(monkeypatch)
 
         w1 = crm_ingest.resolve_window(con, issue)
         assert w1["takes"] == d["until"], "消费成功应推进锚点"
-        # 重跑：锚点不再回到 date_start（旧 min() 行为会永久钉在最早那天）
+        # 重跑：锚点不再回到 lookback 地板（旧 min() 行为会永久钉在最早那天）
         assert w1["takes"] > w0["takes"]
         assert w1["blocks"] > w0["blocks"], "正文锚点也要推进"
         d2 = crm_ingest.build_digest(con, since_map=w1)

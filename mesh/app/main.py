@@ -1454,7 +1454,11 @@ def admin_crm_anchors(request: Request, slug: str = ""):
     con = db.connect()
     try:
         crm_ingest.ensure_anchor_schema(con)
-        out: dict = {"anchors": []}
+        out: dict = {
+            "anchors": [],
+            "lookback_days": crm_ingest.lookback_days(),
+            "lookback_since": crm_ingest.lookback_since(),
+        }
         try:
             out["anchors"] = [
                 dict(r)
@@ -1489,9 +1493,9 @@ def admin_crm_anchors(request: Request, slug: str = ""):
 
 @app.post("/admin/crm/notion/anchor/reset")
 def admin_crm_anchor_reset(request: Request, slug: str, since: str = ""):
-    """把某期 CRM 交叉锚点重置到指定时间（不传则删除锚点，回落到 date_start）。
+    """把某期 CRM 交叉锚点重置到指定时间（不传则删除锚点，回落到 lookback 时间线）。
 
-    用来让某一期重新消费一段窗口。只影响该期，不碰同步游标。
+    用来让某一期重新消费一段窗口。只影响该期，不碰同步游标 / 底库镜像。
     """
     auth.require(request, "admin")
     from . import crm_ingest
@@ -1514,13 +1518,14 @@ def admin_crm_anchor_reset(request: Request, slug: str, since: str = ""):
             action = f"set:{since.strip()}"
         else:
             con.execute("DELETE FROM crm_cross_anchor WHERE issue_id=?", (issue_id,))
-            action = "cleared->date_start"
+            action = f"cleared->lookback_{crm_ingest.lookback_days()}d"
         db.commit_retry(con)
         issue = {"id": issue_id, "date_start": row["date_start"] or ""}
         return {
             "ok": True,
             "slug": slug,
             "action": action,
+            "lookback_days": crm_ingest.lookback_days(),
             "window": crm_ingest.resolve_window(con, issue),
         }
     finally:
