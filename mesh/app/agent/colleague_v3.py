@@ -315,6 +315,17 @@ def _identity_block(identity: Any) -> str:
         lines.append("对方团队：未知或不唯一")
     if role:
         lines.append(f"Mesh 角色：{role}")
+    try:
+        from . import colleague_profiles as cp
+
+        oid = str(getattr(identity, "feishu_open_id", None) or "").strip()
+        pp = cp.get_person_profile(oid, name=display)
+        if pp and pp.role_summary:
+            lines.append(f"画像摘要：{pp.role_summary}")
+        if pp and pp.focus_areas:
+            lines.append("关注点：" + "、".join(pp.focus_areas[:5]))
+    except Exception:
+        pass
     lines.append("可自然使用身份，但不要每句点名汇报。")
     return "\n".join(lines)
 

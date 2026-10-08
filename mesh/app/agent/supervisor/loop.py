@@ -248,6 +248,7 @@ def handle_turn(
             session.active_team = ident_team
 
     # Mouth：「我们团队」= Mesh 业务队；若用户「作为某队」则本轮用视角队，不串提问者主队
+    acting = ""
     try:
         from .plan import parse_acting_team
 
@@ -277,6 +278,18 @@ def handle_turn(
                     + "\n规则：这些人算提问者的团队；同业务队下各飞书叶子部门都算。"
                     + "被问到的人若材料里有「部门:」就直接用，不要说缺部门。"
                 )
+    except Exception:
+        pass
+
+    # 系统生成的人/队画像：plan + mouth 共用（先验排序/视角，非事实、非 ACL）
+    try:
+        from .. import colleague_profiles as cp
+
+        profile_block = cp.prompt_block_for(
+            identity, acting_team=str(acting or "").strip()
+        )
+        if profile_block:
+            company_block += "\n\n" + profile_block
     except Exception:
         pass
 

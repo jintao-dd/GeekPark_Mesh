@@ -1,0 +1,2930 @@
+{
+  "_doc": "系统生成的同事人/队画像（先验）。用于 Ask 的 plan/mouth 排序与视角；不是企业事实、不是 ACL。由 colleague_profiles.generate_profiles 从花名册合成；花名册更新后会自动重生成（进程内）。人工可改 mission/speak_hints，下次生成可能覆盖。",
+  "version": 1,
+  "generated_at": "2026-10-08T06:59:48Z",
+  "persons": {
+    "ou_f50030f7ce0b67599a942d63ed824a7d": {
+      "open_id": "ou_f50030f7ce0b67599a942d63ed824a7d",
+      "name": "张鹏",
+      "aliases": [
+        "老板",
+        "鹏总"
+      ],
+      "job_title": "CEO",
+      "employee_no": "G-001",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办",
+        "投资团队"
+      ],
+      "role_summary": "张鹏，CEO，主队CEO / 总裁办。日常可能关心：公司全局、跨队进展、关键决策、全公司最近。",
+      "focus_areas": [
+        "公司全局",
+        "跨队进展",
+        "关键决策",
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_af5c9e32070547b6088d8c9825b6f8ec": {
+      "open_id": "ou_af5c9e32070547b6088d8c9825b6f8ec",
+      "name": "史蒙苏",
+      "aliases": [
+        "蒙苏"
+      ],
+      "job_title": "内容助理",
+      "employee_no": "",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "史蒙苏，内容助理，主队CEO / 总裁办。日常可能关心：选题、稿件、行业动态、全公司最近。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_3730ed4aca435e76628757a4e12d6b58": {
+      "open_id": "ou_3730ed4aca435e76628757a4e12d6b58",
+      "name": "周永亮",
+      "aliases": [
+        "永亮"
+      ],
+      "job_title": "主笔",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "周永亮，主笔，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_b3d3e9a8565dafa69440977148cc8a8b": {
+      "open_id": "ou_b3d3e9a8565dafa69440977148cc8a8b",
+      "name": "于程程",
+      "aliases": [],
+      "job_title": "内容运营",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "于程程，内容运营，主队编辑部。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_f99b397b953c6ad9ce7a3641c195021f": {
+      "open_id": "ou_f99b397b953c6ad9ce7a3641c195021f",
+      "name": "郑玄",
+      "aliases": [
+        "玄编"
+      ],
+      "job_title": "副主编",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "郑玄，副主编，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_12148da19442775d3020292ffffab8e9": {
+      "open_id": "ou_12148da19442775d3020292ffffab8e9",
+      "name": "靖宇",
+      "aliases": [],
+      "job_title": "副主编",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "靖宇，副主编，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_69ec8d27afad2551edeb2786057f24fa": {
+      "open_id": "ou_69ec8d27afad2551edeb2786057f24fa",
+      "name": "向涵姝",
+      "aliases": [
+        "xuxu"
+      ],
+      "job_title": "融媒体编辑",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "向涵姝，融媒体编辑，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_88f5625cb31431c5b18c4d9050ce947e": {
+      "open_id": "ou_88f5625cb31431c5b18c4d9050ce947e",
+      "name": "严嘉南",
+      "aliases": [
+        "蒜蒜"
+      ],
+      "job_title": "融媒体运营",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "严嘉南，融媒体运营，主队编辑部。日常可能关心：活动、社群、用户触达、最近选题。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_646693421012a30534360078bfdf48f3": {
+      "open_id": "ou_646693421012a30534360078bfdf48f3",
+      "name": "傅若岚",
+      "aliases": [
+        "若岚"
+      ],
+      "job_title": "融媒体运营",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "傅若岚，融媒体运营，主队编辑部。日常可能关心：活动、社群、用户触达、最近选题。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_eeec311ace7f913c06c56ecaffeb1f2e": {
+      "open_id": "ou_eeec311ace7f913c06c56ecaffeb1f2e",
+      "name": "赵雨倩",
+      "aliases": [
+        "雨倩"
+      ],
+      "job_title": "融媒体运营",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "赵雨倩，融媒体运营，主队编辑部。日常可能关心：活动、社群、用户触达、最近选题。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_88a56ce1cf74ec145555227661c79f27": {
+      "open_id": "ou_88a56ce1cf74ec145555227661c79f27",
+      "name": "张勇毅",
+      "aliases": [
+        "Alan"
+      ],
+      "job_title": "记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "张勇毅，记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_02696b6bc10dc6e8c5deae7e77cf13f0": {
+      "open_id": "ou_02696b6bc10dc6e8c5deae7e77cf13f0",
+      "name": "徐珊",
+      "aliases": [],
+      "job_title": "记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "徐珊，记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_7ee4e4746d60bd7b28215d8163cb3908": {
+      "open_id": "ou_7ee4e4746d60bd7b28215d8163cb3908",
+      "name": "赵维鹏",
+      "aliases": [
+        "维鹏"
+      ],
+      "job_title": "记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "赵维鹏，记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_91fdf3b5d1aada84d2fce92da50893c1": {
+      "open_id": "ou_91fdf3b5d1aada84d2fce92da50893c1",
+      "name": "连冉",
+      "aliases": [],
+      "job_title": "资深记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "连冉，资深记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_e63b9a75f3f8d69cc759714067eead2c": {
+      "open_id": "ou_e63b9a75f3f8d69cc759714067eead2c",
+      "name": "曹思颀",
+      "aliases": [
+        "思颀"
+      ],
+      "job_title": "高级记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "曹思颀，高级记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_e73ed1f4676cd4ece027386053ab1b79": {
+      "open_id": "ou_e73ed1f4676cd4ece027386053ab1b79",
+      "name": "李源",
+      "aliases": [],
+      "job_title": "高级记者",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "李源，高级记者，主队编辑部。日常可能关心：选题、稿件、行业动态、最近选题。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_e6a6cd4f76e63e70e0cc2689b6409462": {
+      "open_id": "ou_e6a6cd4f76e63e70e0cc2689b6409462",
+      "name": "方圆",
+      "aliases": [
+        "Mandy"
+      ],
+      "job_title": "Global Partnership VP",
+      "employee_no": "G-021",
+      "primary_team": "Global Partnership 团队",
+      "mapped_teams": [
+        "Global Partnership 团队"
+      ],
+      "role_summary": "方圆，Global Partnership VP，主队Global Partnership 团队。日常可能关心：海外人脉、CRM、创业者、伙伴。",
+      "focus_areas": [
+        "海外人脉",
+        "CRM",
+        "创业者",
+        "伙伴",
+        "合作网络",
+        "海外合作"
+      ],
+      "teammate_names": [
+        "郑明明"
+      ],
+      "speak_hints": "区分 GP 与硅谷 CRM；问人脉时再拉 crm.search。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_8309115a6aecc34c7a4ec7fe5f565217": {
+      "open_id": "ou_8309115a6aecc34c7a4ec7fe5f565217",
+      "name": "郑明明",
+      "aliases": [
+        "明明"
+      ],
+      "job_title": "项目执行",
+      "employee_no": "",
+      "primary_team": "Global Partnership 团队",
+      "mapped_teams": [
+        "Global Partnership 团队"
+      ],
+      "role_summary": "郑明明，项目执行，主队Global Partnership 团队。日常可能关心：伙伴、合作网络、海外合作。",
+      "focus_areas": [
+        "伙伴",
+        "合作网络",
+        "海外合作"
+      ],
+      "teammate_names": [
+        "方圆"
+      ],
+      "speak_hints": "区分 GP 与硅谷 CRM；问人脉时再拉 crm.search。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_be9661d2dad663f6ca0df25ac21b365f": {
+      "open_id": "ou_be9661d2dad663f6ca0df25ac21b365f",
+      "name": "杜书惠",
+      "aliases": [
+        "程程"
+      ],
+      "job_title": "人力专员",
+      "employee_no": "",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "杜书惠，人力专员，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_c2eb9a38e0a0ce030cb9bbb2bc80e69b": {
+      "open_id": "ou_c2eb9a38e0a0ce030cb9bbb2bc80e69b",
+      "name": "李玉凤",
+      "aliases": [
+        "礼礼"
+      ],
+      "job_title": "人力行政专员",
+      "employee_no": "",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "李玉凤，人力行政专员，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_fe0914081ed343f800cd83a39f602a99": {
+      "open_id": "ou_fe0914081ed343f800cd83a39f602a99",
+      "name": "李名扬",
+      "aliases": [
+        "名扬"
+      ],
+      "job_title": "培训经理",
+      "employee_no": "G-197",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "李名扬，培训经理，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_985c63b750f8432ddbaa1b05cb97bf3d": {
+      "open_id": "ou_985c63b750f8432ddbaa1b05cb97bf3d",
+      "name": "常宇娜",
+      "aliases": [
+        "娜娜"
+      ],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "常宇娜，主队品牌创意团队。日常可能关心：品牌项目、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_262fc00f3124a2bf04ae0a00134d80d4": {
+      "open_id": "ou_262fc00f3124a2bf04ae0a00134d80d4",
+      "name": "李文哲",
+      "aliases": [
+        "文哲"
+      ],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "李文哲，主队品牌创意团队。日常可能关心：品牌项目、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_48cb87054b5d8be8cac5e0bc9a283d52": {
+      "open_id": "ou_48cb87054b5d8be8cac5e0bc9a283d52",
+      "name": "闫晓龙",
+      "aliases": [
+        "小龙"
+      ],
+      "job_title": "创意内容视频编辑",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "闫晓龙，创意内容视频编辑，主队品牌创意团队。日常可能关心：选题、稿件、行业动态、品牌项目。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "品牌项目",
+        "创意表达",
+        "视频内容"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_81d3a9a0bc9c2ee91d1768c58b658ab4": {
+      "open_id": "ou_81d3a9a0bc9c2ee91d1768c58b658ab4",
+      "name": "郭宇祺",
+      "aliases": [
+        "宇祺",
+        "燕子"
+      ],
+      "job_title": "社媒数据运营实习生",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "郭宇祺，社媒数据运营实习生，主队品牌创意团队。日常可能关心：活动、社群、用户触达、品牌项目。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_fd65363b8ed1e5ddb93dd56e86a35b9b": {
+      "open_id": "ou_fd65363b8ed1e5ddb93dd56e86a35b9b",
+      "name": "杜锦涛",
+      "aliases": [
+        "锦涛"
+      ],
+      "job_title": "",
+      "employee_no": "G-356",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "杜锦涛，主队品牌创意团队。日常可能关心：品牌项目、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_64389e11ccbd73dd2d8b0c8aebe786ea": {
+      "open_id": "ou_64389e11ccbd73dd2d8b0c8aebe786ea",
+      "name": "苏逸航",
+      "aliases": [],
+      "job_title": "基金法务经理",
+      "employee_no": "",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "苏逸航，基金法务经理，主队投资团队。日常可能关心：项目、赛道、投资周报。",
+      "focus_areas": [
+        "项目",
+        "赛道",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "王柯丹",
+        "王鑫",
+        "艾之",
+        "吴江",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_f44919a0788834b78d325e35dc8fdd87": {
+      "open_id": "ou_f44919a0788834b78d325e35dc8fdd87",
+      "name": "王柯丹",
+      "aliases": [],
+      "job_title": "投后专员",
+      "employee_no": "",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "王柯丹，投后专员，主队投资团队。日常可能关心：项目、赛道、投资周报。",
+      "focus_areas": [
+        "项目",
+        "赛道",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "苏逸航",
+        "王鑫",
+        "艾之",
+        "吴江",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_2b589808d4578cbdb1c85722e94cdc30": {
+      "open_id": "ou_2b589808d4578cbdb1c85722e94cdc30",
+      "name": "王鑫",
+      "aliases": [],
+      "job_title": "投后负责人",
+      "employee_no": "",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "王鑫，投后负责人，主队投资团队。日常可能关心：项目、赛道、投资周报。",
+      "focus_areas": [
+        "项目",
+        "赛道",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "苏逸航",
+        "王柯丹",
+        "艾之",
+        "吴江",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_7feed55392b7344d72c38ca7172a2704": {
+      "open_id": "ou_7feed55392b7344d72c38ca7172a2704",
+      "name": "艾之",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "G-032",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "艾之，主队投资团队。日常可能关心：项目、赛道、投资周报。",
+      "focus_areas": [
+        "项目",
+        "赛道",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "苏逸航",
+        "王柯丹",
+        "王鑫",
+        "吴江",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_95ec08461805fd71c17aa4d5cfaa7a55": {
+      "open_id": "ou_95ec08461805fd71c17aa4d5cfaa7a55",
+      "name": "吴江",
+      "aliases": [
+        "江叔"
+      ],
+      "job_title": "副总裁",
+      "employee_no": "G-004",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "吴江，副总裁，主队投资团队。日常可能关心：公司全局、跨队进展、关键决策、项目。",
+      "focus_areas": [
+        "公司全局",
+        "跨队进展",
+        "关键决策",
+        "项目",
+        "赛道",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "苏逸航",
+        "王柯丹",
+        "王鑫",
+        "艾之",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_12985afaf8abcda2fb990c4aecce1399": {
+      "open_id": "ou_12985afaf8abcda2fb990c4aecce1399",
+      "name": "王君辉",
+      "aliases": [
+        "君辉"
+      ],
+      "job_title": "投资经理",
+      "employee_no": "",
+      "primary_team": "投资团队",
+      "mapped_teams": [
+        "投资团队"
+      ],
+      "role_summary": "王君辉，投资经理，主队投资团队。日常可能关心：赛道、项目、判断、投资周报。",
+      "focus_areas": [
+        "赛道",
+        "项目",
+        "判断",
+        "投资周报"
+      ],
+      "teammate_names": [
+        "苏逸航",
+        "王柯丹",
+        "王鑫",
+        "艾之",
+        "吴江"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_0e89e4e73e19850f34fa47fb815d26d6": {
+      "open_id": "ou_0e89e4e73e19850f34fa47fb815d26d6",
+      "name": "张山山",
+      "aliases": [
+        "山山",
+        "山总"
+      ],
+      "job_title": "内容中心VP",
+      "employee_no": "G-007",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "张山山，内容中心VP，主队品牌创意团队。日常可能关心：选题、稿件、行业动态、品牌项目。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_df89e60f03c67efff4a6b3998294f070": {
+      "open_id": "ou_df89e60f03c67efff4a6b3998294f070",
+      "name": "彭康林",
+      "aliases": [
+        "49",
+        "康林"
+      ],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "彭康林，主队品牌创意团队。日常可能关心：品牌项目、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_b2b06d75d62d70f5036d4f1d5e87921f": {
+      "open_id": "ou_b2b06d75d62d70f5036d4f1d5e87921f",
+      "name": "段卉",
+      "aliases": [
+        "耳塞"
+      ],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "段卉，主队品牌创意团队。日常可能关心：品牌项目、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_49cc0fa81dce9366731c972535bb0b56": {
+      "open_id": "ou_49cc0fa81dce9366731c972535bb0b56",
+      "name": "胡任菁",
+      "aliases": [
+        "Raven"
+      ],
+      "job_title": "资深设计师",
+      "employee_no": "",
+      "primary_team": "品牌创意团队",
+      "mapped_teams": [
+        "品牌创意团队"
+      ],
+      "role_summary": "胡任菁，资深设计师，主队品牌创意团队。日常可能关心：品牌项目、创意表达、创意进度、视频。",
+      "focus_areas": [
+        "品牌项目",
+        "创意表达",
+        "创意进度",
+        "视频"
+      ],
+      "teammate_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_83cb9302a6683a0e588a16bba64002af": {
+      "open_id": "ou_83cb9302a6683a0e588a16bba64002af",
+      "name": "周圆",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "周圆，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_603749a883b96aff9679c3f915667f24": {
+      "open_id": "ou_603749a883b96aff9679c3f915667f24",
+      "name": "赵丁慧",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "赵丁慧，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "周圆",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_c6a430540f6993a94626f6a8e44f2064": {
+      "open_id": "ou_c6a430540f6993a94626f6a8e44f2064",
+      "name": "姜丽萍",
+      "aliases": [],
+      "job_title": "商业化支持",
+      "employee_no": "G-037",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "姜丽萍，商业化支持，主队商业化团队。日常可能关心：合作、客户、活动、合作进展。",
+      "focus_areas": [
+        "合作",
+        "客户",
+        "活动",
+        "合作进展"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_deb3f52df64546a32ffa494e13908485": {
+      "open_id": "ou_deb3f52df64546a32ffa494e13908485",
+      "name": "郭冀昂",
+      "aliases": [
+        "小郭",
+        "郭老师"
+      ],
+      "job_title": "商业化负责人",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "郭冀昂，商业化负责人，主队商业化团队。日常可能关心：合作、客户、活动、合作进展。",
+      "focus_areas": [
+        "合作",
+        "客户",
+        "活动",
+        "合作进展"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_0244c3270e9efdf8f4a70d13a6962e62": {
+      "open_id": "ou_0244c3270e9efdf8f4a70d13a6962e62",
+      "name": "张锐",
+      "aliases": [],
+      "job_title": "客户经理",
+      "employee_no": "G-350",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "张锐，客户经理，主队商业化团队。日常可能关心：合作、客户、活动、合作进展。",
+      "focus_areas": [
+        "合作",
+        "客户",
+        "活动",
+        "合作进展"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_16ebfb23efb9fc423f207a963580a39d": {
+      "open_id": "ou_16ebfb23efb9fc423f207a963580a39d",
+      "name": "王彤",
+      "aliases": [],
+      "job_title": "客户经理",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "王彤，客户经理，主队商业化团队。日常可能关心：合作、客户、活动、合作进展。",
+      "focus_areas": [
+        "合作",
+        "客户",
+        "活动",
+        "合作进展"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_ac3a4a43036a8ec3f95c26beb21ce916": {
+      "open_id": "ou_ac3a4a43036a8ec3f95c26beb21ce916",
+      "name": "田琦琦",
+      "aliases": [
+        "琦琦"
+      ],
+      "job_title": "客户经理",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "田琦琦，客户经理，主队商业化团队。日常可能关心：合作、客户、活动、合作进展。",
+      "focus_areas": [
+        "合作",
+        "客户",
+        "活动",
+        "合作进展"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_2352727809832d8482816d03d02c6c12": {
+      "open_id": "ou_2352727809832d8482816d03d02c6c12",
+      "name": "刘可欣",
+      "aliases": [
+        "可欣"
+      ],
+      "job_title": "项目策划经理",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "刘可欣，项目策划经理，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_5c7502ccbafc5f2295ee98888d3a486e": {
+      "open_id": "ou_5c7502ccbafc5f2295ee98888d3a486e",
+      "name": "江丽雅",
+      "aliases": [
+        "丽雅"
+      ],
+      "job_title": "项目经理",
+      "employee_no": "G-384",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "江丽雅，项目经理，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_7d34f7e2fb8f4f310951da1c7b012e61": {
+      "open_id": "ou_7d34f7e2fb8f4f310951da1c7b012e61",
+      "name": "徐凡乔",
+      "aliases": [
+        "小乔"
+      ],
+      "job_title": "高级项目经理",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "徐凡乔，高级项目经理，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_34a9cd5b2e4c31ae70f58a285954925c": {
+      "open_id": "ou_34a9cd5b2e4c31ae70f58a285954925c",
+      "name": "王俊霖",
+      "aliases": [],
+      "job_title": "高级项目经理",
+      "employee_no": "",
+      "primary_team": "商业化团队",
+      "mapped_teams": [
+        "商业化团队"
+      ],
+      "role_summary": "王俊霖，高级项目经理，主队商业化团队。日常可能关心：合作进展、客户、活动。",
+      "focus_areas": [
+        "合作进展",
+        "客户",
+        "活动"
+      ],
+      "teammate_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_47627750037e69e53c5d1f0fc5304aff": {
+      "open_id": "ou_47627750037e69e53c5d1f0fc5304aff",
+      "name": "任泓玲",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "任泓玲，主队编辑部。日常可能关心：最近选题、某公司报道、稿件进度。",
+      "focus_areas": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "吴则勋",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_303219bb77f2c6761d9e15178a288652": {
+      "open_id": "ou_303219bb77f2c6761d9e15178a288652",
+      "name": "吴则勋",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "吴则勋，主队编辑部。日常可能关心：最近选题、某公司报道、稿件进度。",
+      "focus_areas": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "杨文欣"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_147f18d3c40baa6da3cdeca37bb976fa": {
+      "open_id": "ou_147f18d3c40baa6da3cdeca37bb976fa",
+      "name": "杨文欣",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "杨文欣，主队编辑部。日常可能关心：最近选题、某公司报道、稿件进度。",
+      "focus_areas": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_d7b22d8444c4772bb54ecc6a6a3b5305": {
+      "open_id": "ou_d7b22d8444c4772bb54ecc6a6a3b5305",
+      "name": "苏倩",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "苏倩，主队编辑部。日常可能关心：最近选题、某公司报道、稿件进度。",
+      "focus_areas": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_a328ff3568bf1766fcb548aa5f87fdc0": {
+      "open_id": "ou_a328ff3568bf1766fcb548aa5f87fdc0",
+      "name": "陈昵妮",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "编辑部",
+      "mapped_teams": [
+        "编辑部"
+      ],
+      "role_summary": "陈昵妮，主队编辑部。日常可能关心：最近选题、某公司报道、稿件进度。",
+      "focus_areas": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度"
+      ],
+      "teammate_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_97b2582b4e7e340f8b06e31c614cc27a": {
+      "open_id": "ou_97b2582b4e7e340f8b06e31c614cc27a",
+      "name": "刘敬玉",
+      "aliases": [
+        "敬玉姐",
+        "敬玉"
+      ],
+      "job_title": "人力资源总监",
+      "employee_no": "G-198",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "刘敬玉，人力资源总监，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_d4aea45a5fa9897eb621b1183f219e3b": {
+      "open_id": "ou_d4aea45a5fa9897eb621b1183f219e3b",
+      "name": "Sean Shen",
+      "aliases": [
+        "Sean"
+      ],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "海外拓展",
+      "mapped_teams": [
+        "海外拓展"
+      ],
+      "role_summary": "Sean Shen，主队海外拓展。日常可能关心：CRM、Takes、创业者详情。",
+      "focus_areas": [
+        "CRM",
+        "Takes",
+        "创业者详情"
+      ],
+      "teammate_names": [
+        "胡清远",
+        "赵思琪"
+      ],
+      "speak_hints": "默认 Takes 为沟通主源；交叉=底库×国内周报（排除 CRM 进刊回声）。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_fccaa1b9a8c38cb0b05cb50eb57f50f8": {
+      "open_id": "ou_fccaa1b9a8c38cb0b05cb50eb57f50f8",
+      "name": "胡清远",
+      "aliases": [],
+      "job_title": "",
+      "employee_no": "",
+      "primary_team": "海外拓展",
+      "mapped_teams": [
+        "海外拓展"
+      ],
+      "role_summary": "胡清远，主队海外拓展。日常可能关心：CRM、Takes、创业者详情。",
+      "focus_areas": [
+        "CRM",
+        "Takes",
+        "创业者详情"
+      ],
+      "teammate_names": [
+        "Sean Shen",
+        "赵思琪"
+      ],
+      "speak_hints": "默认 Takes 为沟通主源；交叉=底库×国内周报（排除 CRM 进刊回声）。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_98bd3b0520cfb6a112fce9f55d948606": {
+      "open_id": "ou_98bd3b0520cfb6a112fce9f55d948606",
+      "name": "赵思琪",
+      "aliases": [
+        "思琪",
+        "Lilyann",
+        "lilyann",
+        "lilyanna"
+      ],
+      "job_title": "海外运营负责人",
+      "employee_no": "",
+      "primary_team": "海外拓展",
+      "mapped_teams": [
+        "海外拓展"
+      ],
+      "role_summary": "赵思琪，海外运营负责人，主队海外拓展。日常可能关心：活动、社群、用户触达、海外人脉。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "海外人脉",
+        "CRM",
+        "创业者"
+      ],
+      "teammate_names": [
+        "Sean Shen",
+        "胡清远"
+      ],
+      "speak_hints": "默认 Takes 为沟通主源；交叉=底库×国内周报（排除 CRM 进刊回声）。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_71cfde54022d185bafb1885319506f20": {
+      "open_id": "ou_71cfde54022d185bafb1885319506f20",
+      "name": "李翱",
+      "aliases": [],
+      "job_title": "AI内容运营",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "李翱，AI内容运营，主队社群。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_7d5ccd5300ac98924eb68c23953839da": {
+      "open_id": "ou_7d5ccd5300ac98924eb68c23953839da",
+      "name": "朱俊熹",
+      "aliases": [],
+      "job_title": "内容编辑",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "朱俊熹，内容编辑，主队社群。日常可能关心：选题、稿件、行业动态、社群活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_c8a2aa81d5711afdd54d8f797507c84f": {
+      "open_id": "ou_c8a2aa81d5711afdd54d8f797507c84f",
+      "name": "宋德胜",
+      "aliases": [],
+      "job_title": "内容运营（内容负责人）",
+      "employee_no": "G-183",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "宋德胜，内容运营（内容负责人），主队社群。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_4cb547c06ea9002cee798bf218310da8": {
+      "open_id": "ou_4cb547c06ea9002cee798bf218310da8",
+      "name": "万东峰",
+      "aliases": [
+        "万老师"
+      ],
+      "job_title": "内容运营（内容运营负责人）",
+      "employee_no": "G-345",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "万东峰，内容运营（内容运营负责人），主队社群。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_abdec6bd230bd760b7ef3c3a29250265": {
+      "open_id": "ou_abdec6bd230bd760b7ef3c3a29250265",
+      "name": "马旸",
+      "aliases": [
+        "马老师"
+      ],
+      "job_title": "",
+      "employee_no": "G-169",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "马旸，主队社群。日常可能关心：社群活动、FP、社群周报。",
+      "focus_areas": [
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_501add694db5513f702ebcc5e2d89395": {
+      "open_id": "ou_501add694db5513f702ebcc5e2d89395",
+      "name": "王馨梓",
+      "aliases": [
+        "馨梓"
+      ],
+      "job_title": "内容运营",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "王馨梓，内容运营，主队社群。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_786f9f85fc4dbe19f8a82110dc13ad0f": {
+      "open_id": "ou_786f9f85fc4dbe19f8a82110dc13ad0f",
+      "name": "董慧",
+      "aliases": [
+        "夏天"
+      ],
+      "job_title": "内容运营",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "董慧，内容运营，主队社群。日常可能关心：选题、稿件、行业动态、活动。",
+      "focus_areas": [
+        "选题",
+        "稿件",
+        "行业动态",
+        "活动",
+        "社群",
+        "用户触达"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_2a7d700d27df3e145cbf03e9fb478bc0": {
+      "open_id": "ou_2a7d700d27df3e145cbf03e9fb478bc0",
+      "name": "胡晓普",
+      "aliases": [
+        "晓普"
+      ],
+      "job_title": "创新业务负责人",
+      "employee_no": "G-351",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "胡晓普，创新业务负责人，主队社群。日常可能关心：社群活动、FP、社群周报。",
+      "focus_areas": [
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_ca86244f663583ca63c4c18e4bd04b8b": {
+      "open_id": "ou_ca86244f663583ca63c4c18e4bd04b8b",
+      "name": "王子艺",
+      "aliases": [
+        "子艺"
+      ],
+      "job_title": "活动运营",
+      "employee_no": "G-214",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "王子艺，活动运营，主队社群。日常可能关心：活动、社群、用户触达、社群活动。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_26cfaea7e3e9586048ac5fb3017b99c3": {
+      "open_id": "ou_26cfaea7e3e9586048ac5fb3017b99c3",
+      "name": "孙晨薇",
+      "aliases": [
+        "晨薇",
+        "Vivi"
+      ],
+      "job_title": "用户运营",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "孙晨薇，用户运营，主队社群。日常可能关心：活动、社群、用户触达、社群活动。",
+      "focus_areas": [
+        "活动",
+        "社群",
+        "用户触达",
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_9b5d60f69f9b290f10f1002dd71d9573": {
+      "open_id": "ou_9b5d60f69f9b290f10f1002dd71d9573",
+      "name": "孙文嘉",
+      "aliases": [],
+      "job_title": "管理培训生",
+      "employee_no": "",
+      "primary_team": "社群",
+      "mapped_teams": [
+        "社群"
+      ],
+      "role_summary": "孙文嘉，管理培训生，主队社群。日常可能关心：社群活动、FP、社群周报。",
+      "focus_areas": [
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "teammate_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_74af1be7a29d00d386a1b8a5b0963906": {
+      "open_id": "ou_74af1be7a29d00d386a1b8a5b0963906",
+      "name": "王姝婷",
+      "aliases": [],
+      "job_title": "财务助理",
+      "employee_no": "",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "王姝婷，财务助理，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_78ae74d6c345a6e9b627faffab1ad13d": {
+      "open_id": "ou_78ae74d6c345a6e9b627faffab1ad13d",
+      "name": "李真",
+      "aliases": [],
+      "job_title": "财务经理",
+      "employee_no": "",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "李真，财务经理，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "ou_7a3a97e481f3f1979145a00dd1cd70d5": {
+      "open_id": "ou_7a3a97e481f3f1979145a00dd1cd70d5",
+      "name": "李秋里",
+      "aliases": [
+        "秋里"
+      ],
+      "job_title": "法务经理",
+      "employee_no": "G-304",
+      "primary_team": "CEO / 总裁办",
+      "mapped_teams": [
+        "CEO / 总裁办"
+      ],
+      "role_summary": "李秋里，法务经理，主队CEO / 总裁办。日常可能关心：全公司最近、各队进展、某人在做什么。",
+      "focus_areas": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "teammate_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "roster",
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    }
+  },
+  "teams": {
+    "编辑部": {
+      "team": "编辑部",
+      "mission": "选题、稿件、周报内容与媒体叙事；关心行业动态、稿件进度、跨队选题协同。",
+      "typical_asks": [
+        "最近选题",
+        "某公司报道",
+        "稿件进度",
+        "编辑部周报"
+      ],
+      "member_names": [
+        "周永亮",
+        "于程程",
+        "郑玄",
+        "靖宇",
+        "向涵姝",
+        "严嘉南",
+        "傅若岚",
+        "赵雨倩",
+        "张勇毅",
+        "徐珊",
+        "赵维鹏",
+        "连冉",
+        "曹思颀",
+        "李源",
+        "任泓玲",
+        "吴则勋",
+        "杨文欣",
+        "苏倩",
+        "陈昵妮"
+      ],
+      "speak_hints": "对编辑说话时优先内容事实与期次链接，少 CRM 名单堆砌。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "商业化团队": {
+      "team": "商业化团队",
+      "mission": "商务合作、品牌活动、变现与客户关系；关心合作进度、活动、客户触达。",
+      "typical_asks": [
+        "合作进展",
+        "客户",
+        "活动",
+        "商业化周报"
+      ],
+      "member_names": [
+        "周圆",
+        "赵丁慧",
+        "姜丽萍",
+        "郭冀昂",
+        "张锐",
+        "王彤",
+        "田琦琦",
+        "刘可欣",
+        "江丽雅",
+        "徐凡乔",
+        "王俊霖"
+      ],
+      "speak_hints": "优先合作/活动相关周报与飞书现场；交叉时可补内容侧曝光。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "硅谷 BD 团队": {
+      "team": "硅谷 BD 团队",
+      "mission": "硅谷/海外 BD 与对外人脉触达；周报桶标签，常与海外拓展人员交叉。",
+      "typical_asks": [
+        "硅谷动态",
+        "BD 跟进",
+        "创业者"
+      ],
+      "member_names": [],
+      "speak_hints": "对外人脉主看 CRM Takes；周报「硅谷 BD」只是内容标签。",
+      "sources": [
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "Global Partnership 团队": {
+      "team": "Global Partnership 团队",
+      "mission": "全球伙伴与对外合作网络。",
+      "typical_asks": [
+        "伙伴",
+        "合作网络",
+        "海外合作"
+      ],
+      "member_names": [
+        "方圆",
+        "郑明明"
+      ],
+      "speak_hints": "区分 GP 与硅谷 CRM；问人脉时再拉 crm.search。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "英文站": {
+      "team": "英文站",
+      "mission": "英文内容与海外读者触达。",
+      "typical_asks": [
+        "英文站发了什么",
+        "英语稿",
+        "海外内容"
+      ],
+      "member_names": [],
+      "speak_hints": "优先英文站周报与发稿列表；保留可点链接。",
+      "sources": [
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "品牌创意团队": {
+      "team": "品牌创意团队",
+      "mission": "品牌、创意、视频与创新技术表达；关心活动视觉、内容创意、品牌项目。",
+      "typical_asks": [
+        "品牌项目",
+        "创意进度",
+        "视频",
+        "我们团队在做什么"
+      ],
+      "member_names": [
+        "常宇娜",
+        "李文哲",
+        "闫晓龙",
+        "郭宇祺",
+        "杜锦涛",
+        "张山山",
+        "彭康林",
+        "段卉",
+        "胡任菁"
+      ],
+      "speak_hints": "「我们团队」含品牌创意下各叶子；海外拓展问品牌时可按 parent 纳入。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "海外拓展": {
+      "team": "海外拓展",
+      "mission": "海外关系与 CRM（思琪侧 Takes）；关心创业者、公司库、沟通详情与交叉周报。",
+      "typical_asks": [
+        "CRM",
+        "Takes",
+        "创业者详情",
+        "和国内周报交叉"
+      ],
+      "member_names": [
+        "Sean Shen",
+        "胡清远",
+        "赵思琪"
+      ],
+      "speak_hints": "默认 Takes 为沟通主源；交叉=底库×国内周报（排除 CRM 进刊回声）。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "社群": {
+      "team": "社群",
+      "mission": "Founder Park / 社群运营与活动。",
+      "typical_asks": [
+        "社群活动",
+        "FP",
+        "社群周报"
+      ],
+      "member_names": [
+        "李翱",
+        "朱俊熹",
+        "宋德胜",
+        "万东峰",
+        "马旸",
+        "王馨梓",
+        "董慧",
+        "胡晓普",
+        "王子艺",
+        "孙晨薇",
+        "孙文嘉"
+      ],
+      "speak_hints": "优先社群活动与成员触达，少投资/BD 术语。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "投资团队": {
+      "team": "投资团队",
+      "mission": "投资研究与项目跟进；关心赛道、项目与周报里的投资视角。",
+      "typical_asks": [
+        "项目",
+        "赛道",
+        "投资周报",
+        "怎么看"
+      ],
+      "member_names": [
+        "苏逸航",
+        "王柯丹",
+        "王鑫",
+        "艾之",
+        "吴江",
+        "王君辉"
+      ],
+      "speak_hints": "可给分析性判断但标明观点；事实仍锚定已上线材料。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "音频播客团队": {
+      "team": "音频播客团队",
+      "mission": "播客策划、录制与分发。",
+      "typical_asks": [
+        "播客选题",
+        "音频进度",
+        "嘉宾"
+      ],
+      "member_names": [],
+      "speak_hints": "优先播客相关周报与排期。",
+      "sources": [
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "视频号团队": {
+      "team": "视频号团队",
+      "mission": "视频号内容生产与运营。",
+      "typical_asks": [
+        "视频号",
+        "短视频",
+        "播放"
+      ],
+      "member_names": [],
+      "speak_hints": "优先视频号周报与选题。",
+      "sources": [
+        "team_mission_seed"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    },
+    "CEO / 总裁办": {
+      "team": "CEO / 总裁办",
+      "mission": "公司全局、跨队协同与决策支持；关心全公司进展、关键人与跨队交叉。",
+      "typical_asks": [
+        "全公司最近",
+        "各队进展",
+        "某人在做什么"
+      ],
+      "member_names": [
+        "张鹏",
+        "史蒙苏",
+        "杜书惠",
+        "李玉凤",
+        "李名扬",
+        "刘敬玉",
+        "王姝婷",
+        "李真",
+        "李秋里"
+      ],
+      "speak_hints": "默认公司全景；按问句切队，不要只锁提问者主队材料。",
+      "sources": [
+        "team_mission_seed",
+        "roster"
+      ],
+      "generated_at": "2026-10-08T06:59:48Z"
+    }
+  }
+}

@@ -487,6 +487,15 @@ def _identity_line(identity: Any) -> str:
         bits.append(f"团队={team}")
     if oid:
         bits.append(f"open_id={oid}")
+    # 短画像一句：完整画像在 company_block；这里给 planner user 侧一眼可见
+    try:
+        from .. import colleague_profiles as cp
+
+        pp = cp.get_person_profile(oid, name=name)
+        if pp and pp.focus_areas:
+            bits.append("关注≈" + "、".join(pp.focus_areas[:3]))
+    except Exception:
+        pass
     return "对方身份：" + "；".join(bits)
 
 
