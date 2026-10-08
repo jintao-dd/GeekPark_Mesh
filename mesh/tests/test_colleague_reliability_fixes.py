@@ -114,6 +114,7 @@ def test_colleague_pref_signal():
 
 def test_relevance_gate_filterish_and_distill(monkeypatch):
     assert rgate.looks_filterish("有没有 base 在新加坡的关于 AI 硬件的公司？")
+    assert rgate.looks_filterish("各团队最近关注了哪些硬件相关话题？")
     assert not rgate.looks_filterish("英文站发了什么")
 
     materials = "\n".join(
@@ -140,3 +141,28 @@ def test_relevance_gate_filterish_and_distill(monkeypatch):
     assert "相关性闸" in out
     assert "新加坡 AI 硬件" in out
     assert meta.get("n_keep") == 3
+
+
+def test_relevance_gate_lexical_fallback_on_empty_keep(monkeypatch):
+    materials = "\n".join(
+        [
+            "- 新加坡 AI 硬件创业者沟通记录",
+            "- 办公室空调维修通知",
+            "- Seeed 开源硬件 maker",
+            "- 桌游周末报名",
+            "- 机器人基础模型方向",
+        ]
+    )
+
+    def empty_keep(_system, _user, **_k):
+        return '{"keep":[],"uncertain":[]}'
+
+    monkeypatch.setattr("app.llm.call", empty_keep)
+    out, meta = rgate.distill_materials(
+        "有没有 base 在新加坡的关于 AI 硬件的公司？",
+        materials,
+    )
+    assert meta.get("applied") is True
+    assert meta.get("lexical_fallback") is True
+    assert "新加坡" in out
+    assert "空调" not in out or meta.get("n_keep", 0) <= 3

@@ -715,7 +715,37 @@ def synthesize_work(
                 text = _brief_fallback(source="rule_columns_materials_dump_err")
 
         # Guard：材料非空却报「没有/0 条」→ 纠偏重抽。
-        if _looks_like_negative_answer(text) and _has_grounded_evidence(envelopes):
+        # 筛选题下「没有精确命中 + 说明了最接近样例/缺口」不算假空（避免逼模型凑热闹）。
+        _qualified_neg = False
+        try:
+            from ..relevance_gate import looks_filterish
+
+            if looks_filterish(user_text) and _looks_like_negative_answer(text):
+                tlow = text or ""
+                if any(
+                    k in tlow
+                    for k in (
+                        "精确",
+                        "没有命中",
+                        "未命中",
+                        "没有匹配",
+                        "最接近",
+                        "约略",
+                        "不确定",
+                        "按你问的",
+                        "不符合",
+                        "没有明确",
+                    )
+                ):
+                    _qualified_neg = True
+                    meta["qualified_negative"] = True
+        except Exception:
+            pass
+        if (
+            (not _qualified_neg)
+            and _looks_like_negative_answer(text)
+            and _has_grounded_evidence(envelopes)
+        ):
             is_latest = _looks_like_latest_question(user_text)
             if is_latest or rich_material:
                 why = "latest" if is_latest else "false_empty"
@@ -726,6 +756,7 @@ def synthesize_work(
                     "禁止回答「0 条 / 没有可用记录 / 无法列出」。\n"
                     "必须用自己的话回答用户问句，并列出材料里确有的要点；禁止粘贴材料原文/字段行。\n"
                     "若用户问「最新/最近」，按时间倒序列出最近条目。"
+                    "若是筛选题且没有精确命中，先说缺口，再列最接近样例，不要把无关条目硬塞成答案。"
                 )
                 try:
                     out2 = llm.call(

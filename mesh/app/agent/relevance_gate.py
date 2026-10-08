@@ -14,11 +14,43 @@ from typing import Any
 log = logging.getLogger("uvicorn.error")
 
 _ITEM_RE = re.compile(r"(?m)^(?:\s*[-*]|\s*\d+[.)]、)\s+(.+)$")
-# 结构启发：像在做类别/属性筛选（非业务实体词表）
+# 结构启发：像在做类别/属性/地点筛选（非业务实体词表）
 _FILTERISH_RE = re.compile(
-    r"(哪些|哪类|什么类型|相关的|有关的|属于|算不算|关于.{0,12}的"
-    r"|base\s*在|位于|赛道|品类|方向上的)",
+    r"(哪些|哪类|什么类型|相关的|有关的|相关话题|属于|算不算|关于.{0,16}的"
+    r"|base\s*在|位于|赛道|品类|方向上的|正在沟通的"
+    r"|有没有.{0,24}(?:公司|人|创业者|对象)"
+    r"|同时(?:接触|出现)|重合|交叉)",
     re.I,
+)
+_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z][A-Za-z0-9+.#-]{1,}", re.I)
+_STOP_TOK = frozenset(
+    {
+        "我们",
+        "你们",
+        "他们",
+        "最近",
+        "有没有",
+        "哪些",
+        "什么",
+        "相关",
+        "话题",
+        "公司",
+        "或者",
+        "以及",
+        "进行",
+        "沟通",
+        "正在",
+        "计划",
+        "信息",
+        "讨论",
+        "记录",
+        "团队",
+        "其它",
+        "其他",
+        "列出",
+        "总结",
+        "关于",
+    }
 )
 
 
@@ -34,38 +66,115 @@ def looks_filterish(user_text: str) -> bool:
     return bool(_FILTERISH_RE.search(q))
 
 
-def _split_items(materials: str, *, limit: int = 40) -> list[str]:
+def _split_items(materials: str, *, limit: int = 48) -> list[str]:
     items: list[str] = []
+    seen: set[str] = set()
+
+    def add(line: str) -> None:
+        p = (line or "").strip()
+        if len(p) < 8:
+            return
+        key = p[:80]
+        if key in seen:
+            return
+        seen.add(key)
+        items.append(p[:320])
+
     for m in _ITEM_RE.finditer(materials or ""):
-        line = (m.group(1) or "").strip()
-        if len(line) < 8:
-            continue
-        items.append(line[:320])
+        add(m.group(1) or "")
         if len(items) >= limit:
-            break
-    if items:
+            return items
+    if len(items) >= 4:
         return items
     # 无 markdown 列表：按非空行切（CRM/周报材料常是一行一条）
     for line in (materials or "").splitlines():
         p = line.strip()
-        if len(p) < 24:
-            continue
         if p.startswith("#") or p.startswith("【") or p.startswith("说明"):
             continue
-        items.append(p[:320])
-        if len(items) >= limit:
-            break
-    if items:
-        return items
-    # 再退：按段落
-    for para in re.split(r"\n{2,}", materials or ""):
-        p = para.strip()
-        if len(p) < 20:
+        if p.startswith("###"):
             continue
-        items.append(p[:320])
+        add(p)
+        if len(items) >= limit:
+            return items
+    if len(items) >= 4:
+        return items
+    for para in re.split(r"\n{2,}", materials or ""):
+        add(para)
         if len(items) >= limit:
             break
     return items
+
+
+def _query_tokens(q: str) -> list[str]:
+    toks = []
+    for t in _TOKEN_RE.findall(q or ""):
+        t = t.strip()
+        if len(t) < 2 or t in _STOP_TOK:
+            continue
+        if t not in toks:
+            toks.append(t)
+    return toks[:16]
+
+
+def _lexical_rank(q: str, items: list[str], *, max_keep: int) -> tuple[list[int], list[int]]:
+    """LLM 空结果时的确定性回退：按问句 token 重叠打分。"""
+    toks = _query_tokens(q)
+    if not toks:
+        return [], []
+    scored: list[tuple[float, int]] = []
+    for i, it in enumerate(items):
+        low = it.lower()
+        hit = 0
+        for t in toks:
+            if t.lower() in low:
+                hit += 1
+        if hit <= 0:
+            continue
+        # 短命中也给分；多 token 命中加权
+        score = hit + (0.25 * hit * hit / max(1, len(toks)))
+        scored.append((score, i))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    if not scored:
+        return [], []
+    # 分数阈值：至少 1 token；前 max_keep 为 keep，其后少量为 uncertain
+    keep = [i for s, i in scored[:max_keep] if s >= 1.0]
+    rest = [i for s, i in scored[max_keep : max_keep + 6] if s >= 1.0]
+    return keep, rest
+
+
+def _parse_gate_json(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    m = re.search(r"\{[\s\S]*\}", text)
+    if not m:
+        return {}
+    try:
+        data = json.loads(m.group(0))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _as_indices(raw: Any, n: int) -> list[int]:
+    out: list[int] = []
+    if not isinstance(raw, list):
+        return out
+    for x in raw:
+        try:
+            i = int(x)
+        except Exception:
+            continue
+        if 0 <= i < n and i not in out:
+            out.append(i)
+    return out
 
 
 def distill_materials(
@@ -88,8 +197,9 @@ def distill_materials(
         meta["reason"] = "not_filterish"
         return materials, meta
     items = _split_items(body)
-    if len(items) < 4:
+    if len(items) < 3:
         meta["reason"] = "too_few_items"
+        meta["n_candidates"] = len(items)
         return materials, meta
 
     numbered = "\n".join(f"{i}. {t}" for i, t in enumerate(items))
@@ -97,42 +207,51 @@ def distill_materials(
         "你是相关性筛选器。根据用户问句，判断下列材料条目是否相关。"
         "只输出 JSON：{\"keep\":[索引整数…],\"uncertain\":[索引…]}。"
         "keep=明确相关；uncertain=可能相关但不确定。不要编造条目。"
-        f"最多 keep {max_keep} 条；宁可多放 uncertain 也不要漏掉可能相关的。"
+        "宁可多放 uncertain，也不要输出空 keep（除非全部明显跑题）。"
+        f"最多 keep {max_keep} 条。"
     )
     user = f"用户问句：{q[:400]}\n\n材料条目：\n{numbered}\n"
+    data: dict[str, Any] = {}
     try:
         from .. import llm
 
-        raw = llm.call(system, user, max_tokens=400, json_mode=True, task="answer")
-        data = json.loads(raw) if isinstance(raw, str) else {}
-        if not isinstance(data, dict):
-            data = {}
+        raw = llm.call(system, user, max_tokens=500, json_mode=True, task="answer")
+        data = _parse_gate_json(raw)
+        meta["model"] = True
     except Exception as e:
         log.info("relevance_gate llm fail: %s", e)
-        meta["reason"] = "llm_fail"
-        return materials, meta
+        meta["llm_error"] = str(e)[:120]
 
-    keep_idx = [int(x) for x in (data.get("keep") or []) if str(x).isdigit() or isinstance(x, int)]
-    unc_idx = [
-        int(x) for x in (data.get("uncertain") or []) if str(x).isdigit() or isinstance(x, int)
-    ]
-    keep_idx = [i for i in keep_idx if 0 <= i < len(items)][:max_keep]
-    unc_idx = [i for i in unc_idx if 0 <= i < len(items) and i not in keep_idx][:8]
-    # 模型只标 uncertain 时：升为 soft keep，避免 empty_keep 白跑一轮
+    keep_idx = _as_indices(data.get("keep"), len(items))[:max_keep]
+    unc_idx = [i for i in _as_indices(data.get("uncertain"), len(items)) if i not in keep_idx][:8]
+
     if not keep_idx and unc_idx:
         keep_idx = unc_idx[:max_keep]
         unc_idx = []
         meta["soft_from_uncertain"] = True
-    if not keep_idx and not unc_idx:
+
+    if not keep_idx:
+        lex_keep, lex_unc = _lexical_rank(q, items, max_keep=max_keep)
+        if lex_keep:
+            keep_idx = lex_keep
+            unc_idx = [i for i in lex_unc if i not in keep_idx][:6]
+            meta["lexical_fallback"] = True
+            meta["reason_detail"] = "llm_empty_or_fail"
+
+    if not keep_idx:
         meta["reason"] = "empty_keep"
+        meta["n_candidates"] = len(items)
         return materials, meta
 
+    # 闸后仍保留过多（>85%）：视为几乎没筛，标 soft_pass 但仍输出标注
+    ratio = len(keep_idx) / max(1, len(items))
     kept = [items[i] for i in keep_idx]
     uncertain = [items[i] for i in unc_idx]
     lines = [
         "【相关性闸后材料 · 非全集】",
         f"问句筛选：「{q[:80]}」→ 保留 {len(kept)} / 候选 {len(items)}；"
-        f"不确定 {len(uncertain)}。成文须说明这是约略范围，不要假装穷尽。",
+        f"不确定 {len(uncertain)}。成文须说明这是约略范围，不要假装穷尽。"
+        "若没有精确命中筛选条件，先说清楚缺口，再列最接近的样例。",
         "",
         "### 较相关",
     ]
@@ -143,7 +262,6 @@ def distill_materials(
         lines.append("### 可能相关（不确定）")
         for t in uncertain:
             lines.append(f"- {t}")
-    # 保留原文头部结构提示（源桶标题等）若有
     head = ""
     for line in body.splitlines()[:6]:
         if line.startswith("###") or line.startswith("【"):
@@ -156,7 +274,7 @@ def distill_materials(
             "n_candidates": len(items),
             "n_keep": len(kept),
             "n_uncertain": len(uncertain),
-            "model": True,
+            "keep_ratio": round(ratio, 2),
         }
     )
     return out, meta
