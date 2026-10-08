@@ -185,6 +185,21 @@ def _handle_message_locked(
             if isinstance(iref, dict):
                 issue = normalize_issue_slug(iref.get("slug"))
         team = str(getattr(identity, "primary_team", None) or "") or ""
+        # 会话粘性：记录本轮主证据族（crm/published/feishu）
+        tools = [str(t) for t in (answer.tools_called or [])]
+        tier = str((answer.trace or {}).get("source_tier") or "")
+        source_family = ""
+        has_crm = any(t == "crm.search" for t in tools) or tier == "crm_prior"
+        has_pub = any(t.startswith("ask.") for t in tools) or tier == "published"
+        has_fs = any(t.startswith("feishu.") for t in tools) or tier == "feishu_live"
+        if sum(1 for x in (has_crm, has_pub, has_fs) if x) >= 2:
+            source_family = "mixed"
+        elif has_crm:
+            source_family = "crm"
+        elif has_pub:
+            source_family = "published"
+        elif has_fs:
+            source_family = "feishu"
         sstore.save(
             conv.update_state_after_turn(
                 session,
@@ -195,6 +210,7 @@ def _handle_message_locked(
                 issue=issue,
                 evidence_refs=list(answer.evidence_refs or []),
                 team=team,
+                source_family=source_family,
             )
         )
         answer.trace = dict(answer.trace or {})
@@ -262,6 +278,7 @@ def _handle_message_locked(
         session.last_query_refs = []
         session.last_evidence_refs = []
         session.last_topic_frame = ""
+        session.last_source_family = ""
         session.unresolved_references = []
         session.recent_turns = []
         session.topic_stack = []

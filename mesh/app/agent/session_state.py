@@ -49,6 +49,8 @@ class SessionContextState:
     last_query_refs: list[str] = field(default_factory=list)
     last_evidence_refs: list[str] = field(default_factory=list)
     last_topic_frame: str = ""
+    # 上一轮主证据族：crm|published|feishu|mixed（会话粘性用，非事实缓存）
+    last_source_family: str = ""
     unresolved_references: list[str] = field(default_factory=list)
     conversation_mode: str = ""  # enterprise|chat|clarify|meta|error
     recent_turns: list[dict[str, Any]] = field(default_factory=list)

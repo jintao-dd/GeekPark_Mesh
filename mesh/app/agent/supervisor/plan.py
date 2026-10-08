@@ -548,8 +548,17 @@ def work_memory_block(
 
     last_q = str(getattr(session, "last_query", "") or "").strip()
     team = str(getattr(session, "active_team", "") or "").strip()
+    fam = str(getattr(session, "last_source_family", "") or "").strip().lower()
     if last_q:
         lines.append(f"上一问：{last_q[:200]}")
+    if fam:
+        lines.append(f"上一轮主源：{fam}")
+    if fam == "crm" or str(getattr(session, "last_intent", "") or "") == "crm_search":
+        lines.append(
+            "会话粘性：上一轮在聊硅谷 CRM / Takes。"
+            "若本问是短追问（详细吗/还有谁/历史呢/名单呢），继续 crm.search，"
+            "mode=take 或 recent，query 继承上一问主题；不要跳去只查周报。"
+        )
     if team:
         lines.append(f"当前组织范围：{team}")
     turns = list(getattr(session, "recent_turns", None) or [])[-4:]

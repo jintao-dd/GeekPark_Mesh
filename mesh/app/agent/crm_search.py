@@ -532,6 +532,8 @@ def _search_interactions(
 
 
 def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
+    # 多取一些再排序：已沟通 Takes 优先，尚未联系垫后
+    fetch_n = max(int(limit) * 2, int(limit) + 8)
     if not (q or "").strip() or (q or "").strip().lower() in _SIQI_ALIASES:
         rows = con.execute(
             """
@@ -541,7 +543,7 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
             ORDER BY last_reviewed DESC, name
             LIMIT ?
             """,
-            (int(limit),),
+            (int(fetch_n),),
         ).fetchall()
     else:
         rows = con.execute(
@@ -552,9 +554,9 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
             ORDER BY last_reviewed DESC, name
             LIMIT ?
             """,
-            (_like(q), _like(q), _like(q), _like(q), int(limit)),
+            (_like(q), _like(q), _like(q), _like(q), int(fetch_n)),
         ).fetchall()
-    return [
+    items = [
         {
             "notion_id": r["notion_id"] or "",
             "person": r["person_names"] or "",
@@ -567,6 +569,29 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+    items.sort(
+        key=lambda t: (
+            1 if _is_precontact_verdict(t.get("verdict") or "") else 0,
+            # last_reviewed DESC
+            "" if not (t.get("last_reviewed") or "") else t.get("last_reviewed") or "",
+        ),
+        reverse=False,
+    )
+    # 已沟通按日期倒序：分两段拼
+    contacted = [t for t in items if not _is_precontact_verdict(t.get("verdict") or "")]
+    pre = [t for t in items if _is_precontact_verdict(t.get("verdict") or "")]
+    contacted.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
+    pre.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
+    return (contacted + pre)[: int(limit)]
+
+
+def _wants_takes_analysis_pack(q: str, mode: str) -> bool:
+    """详情/近期沟通：多塞 Takes + timeline，供 mouth 分析。"""
+    m = (mode or "").strip().lower()
+    if m in ("take", "recent"):
+        return True
+    qq = q or ""
+    return any(x in qq for x in ("详细", "跟进记录", "Takes", "沟通详情", "沟通记录"))
 
 
 def _infer_mode(q: str, mode: str) -> str:
@@ -726,21 +751,28 @@ def search_crm(
     companies: list[dict] = []
     interactions: list[dict] = []
     takes: list[dict] = []
+    analysis = _wants_takes_analysis_pack(q, m)
+    take_limit = max(int(limit), 16) if analysis else int(limit)
+    timeline_n = 8 if analysis else 5
 
     if m == "recent" or (m == "auto" and not q):
         # 近期沟通以 Takes 为主（完整）；Interactions 仅作补充分
-        takes = _search_takes(con, q, limit=limit)
-        interactions = _search_interactions(con, q, recent=True, limit=min(5, limit))
+        takes = _search_takes(con, q, limit=take_limit)
+        interactions = _search_interactions(con, q, recent=True, limit=min(5, take_limit))
     elif m == "take":
-        takes = _search_takes(con, q, limit=limit)
+        takes = _search_takes(con, q, limit=take_limit)
         if q:
-            interactions = _search_interactions(con, q, limit=min(4, limit))
+            interactions = _search_interactions(con, q, limit=min(4, take_limit))
             people = _search_people(con, q, limit=3)
     elif m == "company":
         companies = _search_companies(con, q, limit=limit)
     elif m == "person":
         people = _search_people(con, q, limit=limit) if q else []
-        takes = _search_takes(con, q, limit=limit) if q else _search_takes(con, "", limit=8)
+        takes = (
+            _search_takes(con, q, limit=take_limit)
+            if q
+            else _search_takes(con, "", limit=max(8, take_limit // 2))
+        )
         interactions = (
             _search_interactions(con, q, limit=min(5, limit))
             if q
@@ -750,17 +782,17 @@ def search_crm(
             companies = _search_companies(con, q, limit=5)
     else:
         people = _search_people(con, q, limit=limit)
-        takes = _search_takes(con, q, limit=limit)
+        takes = _search_takes(con, q, limit=take_limit if analysis else limit)
         interactions = _search_interactions(con, q, limit=min(5, limit))
         companies = _search_companies(con, q, limit=5)
         if not (people or takes or interactions or companies):
-            takes = _search_takes(con, "", limit=limit)
+            takes = _search_takes(con, "", limit=take_limit if analysis else limit)
 
-    # 命中 Take 时挂上页面正文（详细沟通记录）。Takes 是主源，多挂几条。
+    # 命中 Take 时挂上页面正文（详细沟通记录）。分析包多挂几条供 mouth 归纳。
     if takes:
         from .. import notion_crm
 
-        for t in takes[:6]:
+        for t in takes[:timeline_n]:
             nid = t.get("notion_id") or ""
             if nid:
                 t["timeline"] = notion_crm.page_timeline_text(con, nid)

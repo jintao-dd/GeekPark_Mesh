@@ -112,6 +112,14 @@ _FU_LATER = re.compile(r"^(后来呢|后来怎么样|之后呢|然后呢)[?？!�
 _FU_MORE = re.compile(r"^(还有吗|还有没有|还有别的吗|还有其他吗)[?？!！。.\s]*$", re.I)
 _FU_THIS_PROJECT = re.compile(r"^(这个项目|那个项目)\s*(?:呢|怎么样|如何)?[?？!！。.\s]*$", re.I)
 _FU_WHICH_ISSUE = re.compile(r"^(那个|这个)?是哪一期|依据呢|依据在哪|哪一期", re.I)
+# CRM 话题短追问（结构跟进，不绑业务实体词表）
+_STICKY_CRM_DETAIL_RE = re.compile(
+    r"^(?:那|再|还有)?"
+    r"(?:有详细记录吗|详细吗|详细一点|再详细[点些]|展开说说|详细信息|细一点"
+    r"|这些人呢|名单呢|都有谁|有哪些人|历史呢|历史总量(?:是?多少)?|总量呢|完整名单)"
+    r"(?:呢)?[?？!！。.\s]*$",
+    re.I,
+)
 
 _STOP = frozenset(
     {
@@ -146,6 +154,45 @@ def normalize_query(text: str) -> str:
     q = re.sub(r"\s+", " ", q).strip()
     q = re.sub(r"(?i)^(?:geekpark\s+)?mesh\s+", "", q).strip()
     return q
+
+
+def is_crm_sticky_session(state: SessionContextState | None) -> bool:
+    if state is None:
+        return False
+    fam = str(getattr(state, "last_source_family", "") or "").strip().lower()
+    if fam == "crm":
+        return True
+    return str(getattr(state, "last_intent", "") or "").strip() == "crm_search"
+
+
+def sticky_rewrite(
+    user_text: str, state: SessionContextState | None
+) -> tuple[str, dict[str, Any]]:
+    """短追问承接上轮 CRM 主题，改写成可检索问句。
+
+    仅做会话结构粘性，不按业务实体关键词分流。
+    """
+    q = normalize_query(user_text)
+    meta: dict[str, Any] = {"sticky": False}
+    if not state or not q:
+        return (user_text or "").strip(), meta
+    if not is_crm_sticky_session(state):
+        return q, meta
+    if not _STICKY_CRM_DETAIL_RE.match(q):
+        return q, meta
+    base = str(getattr(state, "last_query", "") or "").strip()
+    if "详细沟通" in base or "Takes" in base:
+        topic = base
+    else:
+        topic = base or "思琪侧沟通"
+    rewritten = f"{topic}：请基于 Takes 给出详细沟通记录与跟进要点"
+    meta = {
+        "sticky": True,
+        "reason": "crm_detail_followup",
+        "rewritten_query": rewritten,
+        "original": q,
+    }
+    return rewritten, meta
 
 
 def _topic_frame_from_query(q: str, intent_hint: str = "") -> str:
@@ -344,6 +391,16 @@ def _try_followup(q: str, st: SessionContextState) -> RouteDecision | None:
     frame = st.last_topic_frame or "about"
     primary = (st.active_entities[0] if st.active_entities else "") or ""
 
+    if is_crm_sticky_session(st) and _STICKY_CRM_DETAIL_RE.match(q):
+        rw, meta = sticky_rewrite(q, st)
+        return RouteDecision(
+            route="followup",
+            intent="crm_search",
+            rewritten_query=rw,
+            topic_frame="contact",
+            notes=str(meta.get("reason") or "followup_crm_detail"),
+        )
+
     if _FU_THIS_PROJECT.match(q):
         if not primary:
             return RouteDecision(
@@ -520,6 +577,7 @@ def update_state_after_turn(
     issue: str = "",
     evidence_refs: list[str] | None = None,
     team: str = "",
+    source_family: str = "",
 ) -> SessionContextState:
     """写入会话状态。answer 只用于抽实体名，不作事实缓存。"""
     prev_mode = state.conversation_mode or ""
@@ -536,6 +594,7 @@ def update_state_after_turn(
         "ask_relations",
         "list_issues",
         "feishu_search",
+        "crm_search",
     ):
         new_mode = "enterprise"
     elif route.route in ("general_conversation",) or intent == "casual":
@@ -592,8 +651,20 @@ def update_state_after_turn(
         state.last_topic_frame = route.topic_frame
     elif intent == "ask_relations":
         state.last_topic_frame = "relations"
+    elif intent == "crm_search":
+        state.last_topic_frame = "contact"
     elif new_mode == "enterprise" and not state.last_topic_frame:
         state.last_topic_frame = _topic_frame_from_query(state.last_query, intent)
+
+    fam = (source_family or "").strip().lower()
+    if fam in ("crm", "published", "feishu", "mixed"):
+        state.last_source_family = fam
+    elif intent == "crm_search":
+        state.last_source_family = "crm"
+    elif intent in ("ask_published", "ask_relations"):
+        state.last_source_family = "published"
+    elif intent and str(intent).startswith("feishu"):
+        state.last_source_family = "feishu"
 
     if route.route == "clarify":
         state.unresolved_references = [user_text.strip()]

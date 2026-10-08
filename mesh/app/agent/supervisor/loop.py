@@ -220,7 +220,10 @@ def handle_turn(
     # 请求级缓存：避免同请求内重复构建 company_context / person_resolve
     request_cache = RequestCache(ttl_s=60.0)
 
-    q = (user_text or "").strip()
+    from .. import conversation as convmod
+
+    raw_q = (user_text or "").strip()
+    q, sticky_meta = convmod.sticky_rewrite(raw_q, session)
     company = company_context.assemble(
         identity=identity,
         permission=permission,
@@ -238,6 +241,7 @@ def handle_turn(
     pr.remember_hits(session, people_res.hits)
     resolved_names = [h.canonical for h in people_res.hits if getattr(h, "canonical", "")]
     if session is not None:
+        # 粘性改写后的问句进工作记忆，便于本轮 planner / 下轮承接
         session.last_query = q[:200]
         ident_team = str(getattr(identity, "primary_team", None) or "").strip()
         if ident_team and not str(getattr(session, "active_team", "") or "").strip():
@@ -281,6 +285,7 @@ def handle_turn(
         trace={
             "supervisor": True,
             "colleague_v4": True,
+            "sticky_rewrite": sticky_meta if sticky_meta.get("sticky") else None,
             "person_resolve": people_res.to_dict(),
             "company_understanding": {
                 "ontology_team": company.ontology.primary_team,
@@ -320,6 +325,33 @@ def handle_turn(
     timings["plan_ms"] = int((time.monotonic() - t_plan) * 1000)
     out.llm_used = bool(pmeta.get("llm_used"))
     out.model = pmeta.get("model")
+    # CRM 短追问粘性：保证走 Takes 详情，不落成周报/空 stats
+    if sticky_meta.get("sticky"):
+        steps = list(graph.steps or [])
+        crm_steps = [s for s in steps if (s.tool or "").strip() == "crm.search"]
+        if not crm_steps:
+            steps.insert(
+                0,
+                PlanStep(
+                    id="crm_sticky",
+                    worker=workers.resolve_worker("crm.search", {"mode": "take"}),
+                    tool="crm.search",
+                    args={"query": q[:160], "mode": "take", "limit": 16},
+                    parallel_group="evidence",
+                ),
+            )
+            graph.steps = steps
+            out.trace["crm_sticky_ensured"] = True
+        else:
+            for s in crm_steps:
+                args = dict(s.args or {})
+                mode_s = str(args.get("mode") or "").strip().lower()
+                if mode_s in ("", "auto", "stats", "recent"):
+                    args["mode"] = "take"
+                args["query"] = str(args.get("query") or q)[:160]
+                args["limit"] = max(int(args.get("limit") or 0), 16)
+                s.args = args
+            out.trace["crm_sticky_forced_take"] = True
     out.trace["planner"] = pmeta
     out.trace["task_graph"] = graph.to_dict()
     replans_left = int((graph.budget or DEFAULT_BUDGET).get("replans") or 2)
@@ -535,6 +567,7 @@ def handle_turn(
     out.trace["source_tier"] = out.payload["source_tier"]
     out.trace["crm_metric"] = crm_metric
     out.trace["cross_op"] = cross_op
+    out.trace["ask_query"] = q
     out.trace["progress"] = list(out.progress)
     out.trace["envelopes"] = [e.to_dict() for e in envelopes]
     out.trace["budget_hit"] = budget_hit
