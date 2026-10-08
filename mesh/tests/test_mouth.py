@@ -212,18 +212,67 @@ def test_sanitize_strips_query_meta_leak():
     assert "查询说明" not in out
     assert "请只根据下列" not in out
     assert "机器鸭" in out
-    # 兜底分栏不再套话
+    # 兜底：围绕问句短答，禁止整段倒材料/脚手架
     cols = {
-        "FACT": "【已上线周报】\n- [查询说明] · 请只根据下列结果回答\n- 面壁智能 · 商业化推进",
+        "FACT": (
+            "【已上线周报】\n"
+            "- [查询说明] · 请只根据下列结果回答\n"
+            "- 面壁智能 · 团队:英文站 · 链接:https://x · 角色/动作:采访\n"
+            "- 机器鸭 · 团队:编辑部 · 链接:https://y · 角色/动作:推进\n"
+            "- IF 大会 · 团队:商业化 · 链接:https://z · 角色/动作:启动\n"
+            "- 第四条冗余 · 团队:其他 · 链接:https://w · 角色/动作:占位\n"
+        ),
         "ANALYSIS": "交叉还不够",
         "OPINION": "先放一放",
         "SUGGESTION": "继续深挖",
     }
-    fb = mouth.render_work_answer(cols)
+    fb = mouth.render_work_answer(cols, user_text="今天英文站有没有发稿")
     assert "按你的目标" not in fb
     assert "我查到的" not in fb
     assert "建议下一步" not in fb
+    assert "查询说明" not in fb
+    assert "请只根据" not in fb
+    assert "团队:" not in fb
+    assert "链接:" not in fb
     assert "面壁智能" in fb
+    # 最多几条短要点，不是整段材料
+    assert fb.count("\n- ") <= 3
+    assert not mouth._looks_like_materials_dump(fb)
+
+
+def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
+    """LLM 把材料原文贴进答复 → 纠偏；仍倒材料则短答兜底。"""
+    calls: list[str] = []
+    dump = (
+        "根据已上线语料（与「今天」相关）：\n"
+        "【已上线周报】\n"
+        "- [查询说明] · 请只根据下列结果回答\n"
+        "- Alpha · 团队:英文站 · 链接:https://a · 角色/动作:发稿\n"
+        "- Beta · 团队:编辑部 · 链接:https://b · 角色/动作:采访\n"
+        "- Gamma · 团队:商业化 · 链接:https://c · 角色/动作:启动\n"
+        "- Delta · 团队:其他 · 链接:https://d · 角色/动作:占位\n"
+    )
+
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        calls.append(system)
+        # 两次都倒材料，逼出 brief fallback
+        return dump
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    rich = dump + ("细节。" * 30)
+    text, meta, _ = mouth.synthesize_work(
+        user_text="今天英文站有没有发稿",
+        envelopes=[_env("published", rich)],
+        graph=TaskGraph(goal="今天英文站有没有发稿", mode="work"),
+    )
+    assert len(calls) >= 2
+    assert "查询说明" not in text
+    assert "根据已上线语料" not in text
+    assert "团队:" not in text
+    assert not mouth._looks_like_materials_dump(text)
+    assert meta.get("source", "").startswith("rule_columns_materials_dump")
 
 
 def test_clip_text_safe_does_not_leave_half_url():

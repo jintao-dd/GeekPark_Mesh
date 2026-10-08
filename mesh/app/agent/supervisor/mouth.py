@@ -75,6 +75,7 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 13) 引用周报期次时，**必须用材料里的「期号」字段原样**（读者可见形如 2026.8.31，与网站「往期周报」一致）。写成 `[2026.8.31 期]`；禁止改写成库内 slug（如 2026-08-17），也禁止把期号当成项目发布日。
 14) **文章来源超链接**：若材料里已发布文章 / 外部媒体条目带有**完整** URL（含域名），成文时把标题写成 Markdown 超链接 `[《标题》](URL)`；无 URL、或 URL 不完整/被截断时，只用《标题》格式，**禁止编造或截断链接**（如 `https://ab`）。不要把裸 URL 直接贴在答案里。
 15) **禁止照抄材料脚手架**：不得输出「按你的目标，我分几块说 / 我查到的 / 怎么串起来看 / 查询说明 / 请只根据下列结果回答 / 不要编造未列出的主体 / 根据已上线语料（与「…」相关）」等内部提示词或检索说明；用自然语言写给人看的简报。
+16) **禁止倒材料**：分桶材料只是依据，绝不能把材料原文、【已上线周报】长列表、`团队:/链接:/角色/动作:` 字段行整段贴进答复。先用自己的话回答用户问句（有没有/今天/列表/谁），再视需要列最多几条短要点。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -456,15 +457,88 @@ def format_columns(
     }
 
 
-def render_work_answer(columns: dict[str, str]) -> str:
-    """LLM 失败兜底：只出清洗后的事实，禁止「按你的目标 / 我查到的」套话分栏。"""
+_MATERIALS_DUMP_RE = re.compile(
+    r"根据已上线语料|查询说明|请只根据下列结果|"
+    r"团队\s*[:：]|链接\s*[:：]|角色/动作\s*[:：]|"
+    r"【已上线周报】\s*\n\s*[-•]",
+    re.I,
+)
+
+
+def _looks_like_materials_dump(text: str) -> bool:
+    """成文是否把检索材料原样倒给了用户。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _MATERIALS_DUMP_RE.search(t):
+        return True
+    lines = [ln.strip() for ln in t.splitlines() if ln.strip().startswith(("-", "•"))]
+    fieldish = sum(1 for ln in lines if ("团队:" in ln or "团队：" in ln or "链接:" in ln or "链接：" in ln))
+    if len(lines) >= 4 and fieldish >= 3:
+        return True
+    # 超长 + 大量间隔符，多半是材料粘贴
+    if len(t) > 1200 and t.count("·") >= 10:
+        return True
+    return False
+
+
+def _distill_bullets_from_text(blob: str, *, limit: int = 3) -> list[str]:
+    """从材料/FACT 里抽短要点，禁止整段字段行。"""
+    out: list[str] = []
+    for raw in (blob or "").splitlines():
+        line = raw.strip().lstrip("-• ").strip()
+        if not line:
+            continue
+        if line.startswith("【") and line.endswith("】"):
+            continue
+        if any(
+            x in line
+            for x in ("查询说明", "请只根据", "不要编造", "根据已上线语料", "检索范围")
+        ):
+            continue
+        # 压掉脚手架字段行，尽量留可读短句
+        if "团队:" in line or "团队：" in line or "链接:" in line or "链接：" in line:
+            # 尝试抽出标题《…》或破折号前主体
+            m = re.search(r"《([^》]{2,80})》", line)
+            if m:
+                line = f"《{m.group(1)}》"
+            else:
+                # 取第一个 · 前的短名
+                head = re.split(r"[·•]", line, maxsplit=1)[0].strip()
+                head = re.sub(r"^\[.*?\]\s*", "", head).strip(" ·-")
+                if len(head) < 2 or len(head) > 40:
+                    continue
+                line = head
+        if len(line) > 100:
+            line = line[:100] + "…"
+        if line and line not in out:
+            out.append(line)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _fallback_lead(user_text: str) -> str:
+    q = (user_text or "").strip()
+    if re.search(r"今天|今日|有没有发|没发|发了吗|有没有", q):
+        return "按已上线周报，和你问的相关近期记录有这些（不一定覆盖「今天」）："
+    if _looks_like_latest_question(q):
+        return "按材料，近期相关有这些："
+    if re.search(r"都发了什么|发了哪些|有哪些文章|列出", q):
+        return "按已上线周报，简要如下："
+    return "按已查到的材料，简要回答如下："
+
+
+def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
+    """LLM 失败兜底：围绕用户问题给短答，**禁止**整段倒材料/FACT。"""
     fact = strip_internal_leak((columns.get("FACT") or "").strip())
-    if not fact:
-        return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
-    # 去掉分栏装饰后若只剩空壳标签
-    if fact in ("【已上线周报】", "【飞书侧】", "【人脉库】", "【其他】"):
-        return sanitize("这轮材料不够，没法整理成可读简报。你可以换个问法再试。")
-    return sanitize(fact)
+    if not fact or fact in ("【已上线周报】", "【飞书侧】", "【人脉库】", "【其他】"):
+        return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
+    bullets = _distill_bullets_from_text(fact, limit=3)
+    if not bullets:
+        return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
+    lead = _fallback_lead(user_text)
+    return sanitize(lead + "\n" + "\n".join(f"- {b}" for b in bullets))
 
 
 def _history_block(session: Any, *, limit: int = 6) -> str:
@@ -499,7 +573,7 @@ def synthesize_work(
     partial: bool = False,
     budget_hit: str = "",
 ) -> tuple[str, dict[str, Any], dict[str, str]]:
-    """默认：LLM 按用户完整原话 + 完整材料成文；失败才回落规则分栏。"""
+    """默认：LLM 按用户问句成文；材料仅作依据。任何路径都禁止把材料原文倒给用户。"""
     graph = graph or TaskGraph(goal=(user_text or "")[:200], mode="work")
     planned_tools = [s.tool for s in (graph.steps or []) if s.tool]
     columns = format_columns(
@@ -526,17 +600,22 @@ def synthesize_work(
     hist = _history_block(session)
     user = (
         (hist + "\n\n" if hist else "")
-        + f"用户完整原话（不得弱化）：\n{(user_text or '').strip()}\n\n"
-        f"分桶材料：\n{material}\n"
+        + f"用户完整原话（不得弱化；答复必须直接回答这句话）：\n{(user_text or '').strip()}\n\n"
+        f"分桶材料（仅供依据，禁止原文粘贴进答复）：\n{material}\n"
     )
     if notes:
         user += "\n" + "\n".join(notes) + "\n"
     if is_cross:
-        user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；分栏引用，别塌成空壳名单）："
+        user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；用自己的话，别倒材料）："
     elif is_dual:
-        user += "\nMesh 答复（人脉库与周报分栏；先结论，别把两源糊成一段）："
+        user += "\nMesh 答复（人脉库与周报分栏；先结论，别倒材料）："
     else:
-        user += "\nMesh 答复（先结论，短列表，别注水）："
+        user += "\nMesh 答复（先直接回答用户问句，再短列表；禁止粘贴材料原文）："
+
+    def _brief_fallback(*, source: str) -> str:
+        meta["source"] = source
+        return render_work_answer(columns, user_text=user_text)
+
     try:
         from ... import llm
 
@@ -552,8 +631,7 @@ def synthesize_work(
         meta["source"] = "llm_mouth"
         text = sanitize(str(out or "").strip())
         if not text:
-            text = render_work_answer(columns)
-            meta["source"] = "rule_columns_empty_llm"
+            text = _brief_fallback(source="rule_columns_empty_llm")
         grounded = [
             e
             for e in envelopes
@@ -561,7 +639,35 @@ def synthesize_work(
         ]
         rich_material = bool(grounded) and max(len(e.text or "") for e in grounded) > 80
 
-        # Guard 先于短答塌缩：材料非空却报「没有/0 条」→ 纠偏重抽。
+        # Guard：成文把材料原文倒出来 → 纠偏重抽，仍失败则短答兜底。
+        if text and _looks_like_materials_dump(text):
+            log.warning("supervisor mouth materials-dump guard triggered, retrying")
+            dump_system = (
+                system
+                + "\n\n【硬性纠偏】上一版把检索材料原文贴进了答复，这是禁止的。\n"
+                "请用自己的话直接回答用户问句；最多列几条短要点。\n"
+                "禁止出现：根据已上线语料、查询说明、团队:/链接:/角色/动作: 字段行、【已上线周报】长列表粘贴。"
+            )
+            try:
+                out_d = llm.call(
+                    dump_system,
+                    user,
+                    max_tokens=_mouth_max_tokens(cross=is_cross),
+                    json_mode=False,
+                    task="answer",
+                )
+                text_d = sanitize(str(out_d or "").strip())
+                if text_d and not _looks_like_materials_dump(text_d) and not _looks_like_negative_answer(text_d):
+                    text = text_d
+                    meta["source"] = "llm_mouth_retry_materials_dump"
+                else:
+                    log.warning("materials-dump retry still bad, brief fallback")
+                    text = _brief_fallback(source="rule_columns_materials_dump")
+            except Exception as e_d:
+                log.warning("materials-dump guard retry failed: %s", e_d)
+                text = _brief_fallback(source="rule_columns_materials_dump_err")
+
+        # Guard：材料非空却报「没有/0 条」→ 纠偏重抽。
         if _looks_like_negative_answer(text) and _has_grounded_evidence(envelopes):
             is_latest = _looks_like_latest_question(user_text)
             if is_latest or rich_material:
@@ -571,7 +677,7 @@ def synthesize_work(
                     system
                     + "\n\n【硬性纠偏】工作材料里已有可读事实。\n"
                     "禁止回答「0 条 / 没有可用记录 / 无法列出」。\n"
-                    "必须依据材料列出具体项目、主体或要点；材料不足时只写材料里确有的部分。\n"
+                    "必须用自己的话回答用户问句，并列出材料里确有的要点；禁止粘贴材料原文/字段行。\n"
                     "若用户问「最新/最近」，按时间倒序列出最近条目。"
                 )
                 try:
@@ -583,17 +689,19 @@ def synthesize_work(
                         task="answer",
                     )
                     text2 = sanitize(str(out2 or "").strip())
-                    if text2 and not _looks_like_negative_answer(text2):
+                    if (
+                        text2
+                        and not _looks_like_negative_answer(text2)
+                        and not _looks_like_materials_dump(text2)
+                    ):
                         text = text2
                         meta["source"] = f"llm_mouth_retry_{why}"
                     else:
-                        log.warning("retry still negative, falling back to rule columns")
-                        text = render_work_answer(columns)
-                        meta["source"] = f"rule_columns_{why}_guard"
+                        log.warning("retry still negative/dump, brief fallback")
+                        text = _brief_fallback(source=f"rule_columns_{why}_guard")
                 except Exception as e2:
                     log.warning("%s guard retry failed: %s", why, e2)
-                    text = render_work_answer(columns)
-                    meta["source"] = f"rule_columns_{why}_guard_err"
+                    text = _brief_fallback(source=f"rule_columns_{why}_guard_err")
 
         # cross 材料通常很长；短答更像塌缩，阈值略抬高
         min_chars = 96 if is_cross else 48
@@ -605,14 +713,18 @@ def synthesize_work(
             and meta.get("source") == "llm_mouth"
         ):
             log.warning("supervisor mouth contradicted non-empty materials")
-            text = render_work_answer(columns)
-            meta["source"] = "rule_columns_contradiction"
+            text = _brief_fallback(source="rule_columns_contradiction")
+
+        # 最终保险：任何路径都不允许材料倒出
+        if text and _looks_like_materials_dump(text):
+            log.warning("supervisor mouth final materials-dump block")
+            text = _brief_fallback(source="rule_columns_materials_dump_final")
 
         return text, meta, columns
     except Exception as e:
         log.warning("supervisor mouth synthesize failed: %s", e)
         meta["error"] = str(e)[:160]
-        return render_work_answer(columns), meta, columns
+        return render_work_answer(columns, user_text=user_text), meta, columns
 
 
 def speak(
