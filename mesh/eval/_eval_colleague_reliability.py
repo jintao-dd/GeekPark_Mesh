@@ -193,14 +193,22 @@ def run_one(con, *, model: str, question: str) -> dict[str, Any]:
     )
     latency_ms = int((time.monotonic() - t0) * 1000)
     text = str(row.get("display_text") or row.get("text") or "")
-    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
     trace = row.get("trace") if isinstance(row.get("trace"), dict) else {}
     mouth = trace.get("mouth") if isinstance(trace.get("mouth"), dict) else {}
+    sup = trace.get("supervisor_payload") if isinstance(trace.get("supervisor_payload"), dict) else {}
     tools = row.get("tools_called") or []
     try:
         status = str(_answer_status(row) or "unknown")
     except Exception:
         status = str(row.get("answer_status") or "unknown")
+    cross_op = str(trace.get("cross_op") or sup.get("cross_op") or "")
+    crm_metric = str(trace.get("crm_metric") or sup.get("crm_metric") or "")
+    # 交叉题代理：答复/工具是否真正走了交叉语义（可查，不靠猜测）
+    preview_l = text
+    cross_text_hit = any(
+        k in preview_l
+        for k in ("两边都", "交叉", "CRM", "同时接触", "重叠")
+    ) and ("crm.search" in tools)
 
     return {
         "model": model,
@@ -210,13 +218,19 @@ def run_one(con, *, model: str, question: str) -> dict[str, Any]:
         "answer_preview": text[:400],
         "wiki_score": _wiki_score(text),
         "answer_status": status,
-        "evidence_count": int(row.get("evidence_count") or 0),
+        "evidence_count": int(len(row.get("evidence_refs") or [])),
         "tools_called": list(tools),
-        "cross_op": str(payload.get("cross_op") or ""),
-        "crm_metric": str(payload.get("crm_metric") or ""),
-        "source_tier": str(payload.get("source_tier") or ""),
+        "cross_op": cross_op,
+        "crm_metric": crm_metric,
+        "cross_text_hit": cross_text_hit,
+        "source_tier": str(trace.get("source_tier") or sup.get("source_tier") or ""),
         "relevance_gate": mouth.get("relevance_gate") or {},
-        "mouth_source": str(payload.get("mouth_source") or mouth.get("source") or ""),
+        "mouth_source": str(
+            trace.get("mouth_source")
+            or mouth.get("source")
+            or sup.get("mouth_source")
+            or ""
+        ),
         "timings": (trace.get("timings") if isinstance(trace.get("timings"), dict) else {}),
     }
 
@@ -229,7 +243,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for m, rs in by_model.items():
         statuses = Counter(str(r.get("answer_status") or "unknown") for r in rs)
         gate_on = sum(1 for r in rs if (r.get("relevance_gate") or {}).get("applied"))
+        gate_reasons = Counter(
+            str((r.get("relevance_gate") or {}).get("reason") or "missing") for r in rs
+        )
         cross_hit = sum(1 for r in rs if r.get("cross_op"))
+        cross_text = sum(1 for r in rs if r.get("cross_text_hit"))
         summary[m] = {
             "n": len(rs),
             "wiki_avg": round(sum(r["wiki_score"] for r in rs) / max(1, len(rs)), 2),
@@ -240,8 +258,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "answer_status": dict(statuses),
             "relevance_gate_applied": gate_on,
             "relevance_gate_rate": round(gate_on / max(1, len(rs)), 2),
+            "relevance_gate_reasons": dict(gate_reasons),
             "cross_op_present": cross_hit,
             "cross_op_rate": round(cross_hit / max(1, len(rs)), 2),
+            "cross_text_hit": cross_text,
+            "cross_text_rate": round(cross_text / max(1, len(rs)), 2),
             "materials_dump_penalty_hits": sum(
                 1 for r in rs if "【已上线周报】" in (r.get("answer_preview") or "")
             ),

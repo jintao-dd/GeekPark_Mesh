@@ -617,8 +617,7 @@ def synthesize_work(
         from .. import relevance_gate as rgate
 
         material, gmeta = rgate.distill_materials(user_text, material)
-        if gmeta.get("applied"):
-            meta["relevance_gate"] = gmeta
+        meta["relevance_gate"] = gmeta  # 含未触发原因，便于评测对账
     except Exception as e:
         meta["relevance_gate_error"] = str(e)[:80]
     notes = []

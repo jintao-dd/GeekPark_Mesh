@@ -45,7 +45,19 @@ def _split_items(materials: str, *, limit: int = 40) -> list[str]:
             break
     if items:
         return items
-    # 无列表时按段落粗切
+    # 无 markdown 列表：按非空行切（CRM/周报材料常是一行一条）
+    for line in (materials or "").splitlines():
+        p = line.strip()
+        if len(p) < 24:
+            continue
+        if p.startswith("#") or p.startswith("【") or p.startswith("说明"):
+            continue
+        items.append(p[:320])
+        if len(items) >= limit:
+            break
+    if items:
+        return items
+    # 再退：按段落
     for para in re.split(r"\n{2,}", materials or ""):
         p = para.strip()
         if len(p) < 20:

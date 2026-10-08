@@ -806,6 +806,24 @@ def _handle_colleague_v3(
         tr["claim_support"] = result.payload.get("claim_support")
     if result.payload.get("progress"):
         tr["progress"] = result.payload.get("progress")
+    # 交叉/成文观测：进 trace，供 harness/qa_log/评测读取（AgentAnswer 无顶层 payload）
+    for k in ("cross_op", "crm_metric", "source_tier", "mouth_source", "partial"):
+        if (result.payload or {}).get(k) not in (None, ""):
+            tr[k] = result.payload.get(k)
+    if isinstance(result.payload, dict) and result.payload:
+        tr["supervisor_payload"] = {
+            k: result.payload.get(k)
+            for k in (
+                "cross_op",
+                "crm_metric",
+                "source_tier",
+                "mouth_source",
+                "partial",
+                "supervised",
+                "crm_cross",
+            )
+            if k in result.payload
+        }
 
     answer = AgentAnswer(
         text=result.text,
