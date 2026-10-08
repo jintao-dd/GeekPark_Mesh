@@ -1,6 +1,6 @@
 """Notion CRM 检索（硅谷/思琪·Lilyann 对外沟通底盘）。
 
-People 为枢纽；Interactions=事件；Takes=判断。
+People 为枢纽；Takes=沟通详情主源（最完整）；Interactions=轻量事件壳（往往不全）。
 支持 mode=stats（结构化计数）与 mode=cross（与周报交叉）。
 不进 Published Ask 主链；source_tier=crm_prior。
 永不返回 email / wechat。
@@ -46,13 +46,22 @@ _CROSS_RE = re.compile(
     r"CRM.*周报|周报.*CRM|人脉库.*周报|周报.*人脉)",
     re.I,
 )
+# Takes 里尚未真正沟通的条目（档案预填），不计「沟通过」
+_PRECONTACT_RE = re.compile(
+    r"(尚未联系|待联系|Pre-contact|未接触|还没联系|未联系|尚未接触)",
+    re.I,
+)
 
 _METRIC_LABELS = {
     "people_archive": "人脉档案人数",
-    "people_touched": "沟通过的人数（Interactions 去重）",
+    "people_touched": "沟通过的人数（Takes 去重，排除尚未联系）",
     "companies": "公司档案数",
-    "takes": "有判断的 Takes 数",
+    "takes": "有判断的 Takes 数（含尚未联系）",
 }
+
+
+def _is_precontact_verdict(verdict: str) -> bool:
+    return bool(_PRECONTACT_RE.search(verdict or ""))
 
 
 def _owner_label(raw: str) -> str:
@@ -228,42 +237,51 @@ def stats_crm(
             }
             for r in rows
         ]
-        caveats.append("Takes 是跟进判断，属 CRM 语境，不是已上线周报事实。")
-    else:  # people_touched
-        where = "1=1"
+        caveats.append(
+            "Takes 含跟进判断与沟通详情，属 CRM 语境，不是已上线周报事实；"
+            "本口径含「尚未联系」预填条，若问沟通过多少人请用 people_touched。"
+        )
+    else:  # people_touched — Takes 是沟通主源；Interactions 过薄，不作计数依据
+        where = "verdict IS NOT NULL AND TRIM(verdict) != ''"
         params: list[Any] = []
         if date_from:
-            where += " AND date_start IS NOT NULL AND date_start >= ?"
+            where += " AND last_reviewed IS NOT NULL AND last_reviewed >= ?"
             params.append(date_from)
         if date_to:
-            where += " AND date_start IS NOT NULL AND date_start <= ?"
+            where += " AND last_reviewed IS NOT NULL AND last_reviewed <= ?"
             params.append(date_to)
         rows = con.execute(
             f"""
-            SELECT date_start, interact_type, people_names, title, our_side
-            FROM crm_interactions WHERE {where}
-            ORDER BY date_start DESC, title DESC
+            SELECT name, person_names, verdict, owner, last_reviewed
+            FROM crm_takes WHERE {where}
+            ORDER BY last_reviewed DESC, name
             """,
             params,
         ).fetchall()
-        event_count = len(rows)
+        contacted = [r for r in rows if not _is_precontact_verdict(r["verdict"] or "")]
+        event_count = len(contacted)
         seen: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            names = _split_people_names(r["people_names"] or "")
+        for r in contacted:
+            names = _split_people_names(r["person_names"] or "")
+            if not names and (r["name"] or "").strip():
+                names = [(r["name"] or "").strip()]
+            if not names:
+                names = ["（未挂人）"]
             for name in names:
                 key = name.casefold()
                 if key not in seen:
                     seen[key] = {
                         "name": name,
-                        "last_date": r["date_start"] or "",
-                        "last_type": r["interact_type"] or "",
+                        "last_date": r["last_reviewed"] or "",
+                        "last_type": "Take",
                         "events": 1,
+                        "verdict": (r["verdict"] or "")[:120],
                     }
                 else:
                     seen[key]["events"] = int(seen[key].get("events") or 0) + 1
-                    if (r["date_start"] or "") > (seen[key].get("last_date") or ""):
-                        seen[key]["last_date"] = r["date_start"] or ""
-                        seen[key]["last_type"] = r["interact_type"] or ""
+                    if (r["last_reviewed"] or "") > (seen[key].get("last_date") or ""):
+                        seen[key]["last_date"] = r["last_reviewed"] or ""
+                        seen[key]["verdict"] = (r["verdict"] or "")[:120]
         ordered = sorted(
             seen.values(),
             key=lambda x: (x.get("last_date") or "", x.get("name") or ""),
@@ -271,16 +289,28 @@ def stats_crm(
         )
         total = len(ordered)
         sample = ordered[: int(sample_limit)]
-        ix_total = int(con.execute("SELECT COUNT(*) AS c FROM crm_interactions").fetchone()["c"] or 0)
+        takes_total = int(con.execute("SELECT COUNT(*) AS c FROM crm_takes").fetchone()["c"] or 0)
+        pre_n = len(rows) - event_count
         caveats.append(
-            f"按沟通事件（Interactions）去重计人；含会前准备等类型。"
-            f"当前底库共同步 {ix_total} 条沟通事件"
-            + (f"，本窗命中 {event_count} 条" if (date_from or date_to) else "")
-            + "——不是完整历史，勿当全年真实总量。"
+            f"按 Takes（沟通详情主源）去重计人；已排除「尚未联系/待联系」"
+            f"{f' {pre_n} 条' if pre_n else ''}。"
+            f"当前底库共 {takes_total} 条 Takes"
+            + (f"，本窗已沟通口径 {event_count} 条" if (date_from or date_to) else f"，已沟通口径 {event_count} 条")
+            + "。"
         )
         if event_count and total:
             caveats.append(
-                f"沟通事件 {event_count} 次 / 去重人数 {total}（同一人多次不计多人）。"
+                f"Takes {event_count} 条 / 去重人数 {total}（同一人多条 Takes 不计多人）。"
+            )
+        try:
+            ix_total = int(
+                con.execute("SELECT COUNT(*) AS c FROM crm_interactions").fetchone()["c"] or 0
+            )
+        except Exception:
+            ix_total = 0
+        if ix_total:
+            caveats.append(
+                f"Interactions 事件表另有 {ix_total} 条（偏事件壳，通常不如 Takes 完整），不计入本口径。"
             )
 
     label = _METRIC_LABELS[m]
@@ -303,9 +333,11 @@ def stats_crm(
             if m == "people_touched":
                 bit = f"- **{it.get('name')}**"
                 if it.get("last_date"):
-                    bit += f"（最近 {it['last_date']} · {it.get('last_type') or '沟通'}）"
-                if it.get("events"):
-                    bit += f" · {it['events']} 次"
+                    bit += f"（审阅 {it['last_date']}）"
+                if it.get("events") and int(it.get("events") or 0) > 1:
+                    bit += f" · {it['events']} 条 Takes"
+                if it.get("verdict"):
+                    bit += f"：{it['verdict'][:80]}"
                 lines.append(bit)
             elif m == "companies":
                 bit = f"- **{it.get('name')}**"
@@ -563,7 +595,7 @@ def _format_text(
 
     if takes:
         lines.append("")
-        lines.append("## 判断 / 下一步（Takes）")
+        lines.append("## 沟通详情（Takes · 主源）")
         for t in takes:
             who = t["person"] or t["name"] or "（未挂人）"
             bit = f"- **{who}**"
@@ -584,7 +616,7 @@ def _format_text(
 
     if interactions:
         lines.append("")
-        lines.append("## 沟通时间线（Interactions）")
+        lines.append("## 事件索引（Interactions · 补充分，往往不全）")
         for ix in interactions:
             bit = f"- {ix['date'] or '?'} · {ix['type'] or '沟通'}"
             if ix["people"]:
@@ -696,54 +728,39 @@ def search_crm(
     takes: list[dict] = []
 
     if m == "recent" or (m == "auto" and not q):
-        interactions = _search_interactions(con, q, recent=True, limit=limit)
-        names = []
-        for ix in interactions:
-            for p in (ix.get("people") or "").split(","):
-                p = p.strip()
-                if p and p not in names:
-                    names.append(p)
-        for name in names[:8]:
-            takes.extend(_search_takes(con, name, limit=2))
-        seen: set = set()
-        uniq = []
-        for t in takes:
-            k = (t.get("person"), t.get("verdict"))
-            if k in seen:
-                continue
-            seen.add(k)
-            uniq.append(t)
-        takes = uniq[:limit]
+        # 近期沟通以 Takes 为主（完整）；Interactions 仅作补充分
+        takes = _search_takes(con, q, limit=limit)
+        interactions = _search_interactions(con, q, recent=True, limit=min(5, limit))
     elif m == "take":
         takes = _search_takes(con, q, limit=limit)
         if q:
-            interactions = _search_interactions(con, q, limit=min(6, limit))
+            interactions = _search_interactions(con, q, limit=min(4, limit))
             people = _search_people(con, q, limit=3)
     elif m == "company":
         companies = _search_companies(con, q, limit=limit)
     elif m == "person":
         people = _search_people(con, q, limit=limit) if q else []
-        takes = _search_takes(con, q, limit=limit) if q else _search_takes(con, "", limit=5)
+        takes = _search_takes(con, q, limit=limit) if q else _search_takes(con, "", limit=8)
         interactions = (
-            _search_interactions(con, q, limit=min(8, limit))
+            _search_interactions(con, q, limit=min(5, limit))
             if q
-            else _search_interactions(con, "", recent=True, limit=5)
+            else _search_interactions(con, "", recent=True, limit=4)
         )
         if not people and not takes and not interactions and q:
             companies = _search_companies(con, q, limit=5)
     else:
         people = _search_people(con, q, limit=limit)
         takes = _search_takes(con, q, limit=limit)
-        interactions = _search_interactions(con, q, limit=min(8, limit))
+        interactions = _search_interactions(con, q, limit=min(5, limit))
         companies = _search_companies(con, q, limit=5)
         if not (people or takes or interactions or companies):
-            interactions = _search_interactions(con, "", recent=True, limit=limit)
+            takes = _search_takes(con, "", limit=limit)
 
-    # 命中 Take 时挂上页面正文（详细沟通记录）。只取前几条，避免上下文爆掉。
+    # 命中 Take 时挂上页面正文（详细沟通记录）。Takes 是主源，多挂几条。
     if takes:
         from .. import notion_crm
 
-        for t in takes[:3]:
+        for t in takes[:6]:
             nid = t.get("notion_id") or ""
             if nid:
                 t["timeline"] = notion_crm.page_timeline_text(con, nid)

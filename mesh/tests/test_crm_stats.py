@@ -61,6 +61,21 @@ def crm_db(monkeypatch):
         "VALUES(?,?,?,?,?)",
         ("t1", "take1", "Alice Zhang", "值得跟进", "2026-09-10"),
     )
+    con.execute(
+        "INSERT INTO crm_takes(notion_id, name, person_names, verdict, last_reviewed) "
+        "VALUES(?,?,?,?,?)",
+        ("t2", "take2", "Alice Zhang", "二次见面，继续跟进", "2026-09-12"),
+    )
+    con.execute(
+        "INSERT INTO crm_takes(notion_id, name, person_names, verdict, last_reviewed) "
+        "VALUES(?,?,?,?,?)",
+        ("t3", "take3", "Dana Pre", "Pre-contact — 尚未联系。Stealth founder", "2026-09-15"),
+    )
+    con.execute(
+        "INSERT INTO crm_takes(notion_id, name, person_names, verdict, last_reviewed) "
+        "VALUES(?,?,?,?,?)",
+        ("t4", "take4", "Bob Li", "旧接触备注", "2024-01-02"),
+    )
     # 周报侧：Alice 也在；Charlie 仅周报
     con.execute(
         "INSERT INTO issues(slug,date_start,date_end,period_label,status,published_json) "
@@ -109,12 +124,25 @@ def test_stats_people_archive(crm_db):
 
 
 def test_stats_people_touched_dedup_and_window(crm_db):
+    """沟通人数以 Takes 为准（排除尚未联系），不是 Interactions。"""
     out = cs.stats_crm(crm_db, metric="people_touched", date_from="2025-09-01")
-    # Alice 两次 → 1 人；Bob 在窗外
+    # Alice 两条 Takes → 1 人；Bob 在窗外；Dana Pre-contact 不计
     assert out["total"] == 1
     assert out["event_count"] == 2
     assert out["sample"][0]["name"] == "Alice Zhang"
     assert out["sample"][0]["events"] == 2
+    assert "Takes" in out["text"]
+    assert "尚未联系" in out["text"] or "排除" in out["text"]
+    # Interactions 条数不应决定 total
+    assert "Interactions 去重" not in (out.get("metric_label") or "")
+
+
+def test_stats_people_touched_excludes_precontact(crm_db):
+    out = cs.stats_crm(crm_db, metric="people_touched")
+    names = {s["name"] for s in out["sample"]}
+    assert "Alice Zhang" in names or out["total"] >= 2  # Alice + Bob
+    assert "Dana Pre" not in names
+    assert all(not cs._is_precontact_verdict(s.get("verdict") or "") for s in out["sample"])
 
 
 def test_stats_companies(crm_db):
@@ -150,9 +178,10 @@ def test_cross_both(crm_db):
     assert "Acme" in (detail.get("company") or "")
     assert "AI infra" in (detail.get("headline") or "")
     assert (detail.get("last_interaction") or {}).get("date") == "2026-09-10"
-    assert "值得跟进" in ((detail.get("take") or {}).get("verdict") or "")
+    take_v = ((detail.get("take") or {}).get("verdict") or "")
+    assert "跟进" in take_v  # 最新 Take（二次见面…）或旧 Take
     assert "AI infra" in out["text"]
-    assert "值得跟进" in out["text"]
+    assert "跟进" in out["text"]
     assert "国内队也在跟" in out["text"]
 
 

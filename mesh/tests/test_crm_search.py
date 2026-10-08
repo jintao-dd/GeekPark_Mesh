@@ -37,14 +37,15 @@ def test_crm_search_auto_hits_without_phrase_routing():
     ))
 
 
-def test_crm_search_recent_interactions():
+def test_crm_search_recent_prefers_takes():
     con = db.connect()
     if not cs._table_ready(con):
         pytest.skip("local CRM empty")
     out = cs.search_crm(con, query="最近沟通", mode="recent")
     assert out["ok"]
-    assert out["interactions"]
-    assert out["interactions"][0].get("date")
+    # 沟通主源是 Takes；Interactions 可为补充
+    assert out["takes"]
+    assert "Takes" in out["text"] or "沟通详情" in out["text"]
 
 
 def test_crm_tool_no_email_leak():

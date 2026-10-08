@@ -401,12 +401,15 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 }
 
 可用源（按意图选用，不要混成一个假事实源）：
-- crm.search：硅谷对外人脉/BD 底库（People 枢纽、Interactions 事件、Takes 判断）。内部同事通讯录不是这个源。
+- crm.search：硅谷对外人脉/BD 底库。
+  **证据层级**：Takes = 沟通详情与跟进判断主源（最完整，含页面跟进记录）；
+  Interactions = 轻量事件索引（往往不全，勿当沟通全集）；People/Companies = 档案。
+  内部同事通讯录不是这个源。
   **按证据需要选用，不要等用户点名「硅谷/CRM」才查。**
   下列语义 → 主源用 crm.search（可并行一条 ask.published 作周报分栏补充）：
     · 找创业者/创始人/人脉、列 N 个对外联系人；
     · 找初创公司/融资轮次/赛道/地点（如新加坡、湾区）等库内档案属性；
-    · 硅谷/海外 BD/思琪侧对外沟通、Takes 判断。
+    · 硅谷/海外 BD/思琪侧对外沟通、沟通详情、Takes 判断。
   下列语义 → 不要灌 CRM：
     · 内部同事进展、周报两队/多队的关注交集差集、组织花名册、「该关注什么」按队视角。
   你（planner）自己判断意图，在 args 里给结构化字段，不要指望下游再猜：
@@ -414,8 +417,10 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     args.mode：auto|person|company|recent|take|stats|cross —— 你按语义选：
       · 计数/规模/一共多少人、多少家公司 → stats；
       · 与周报/其它团队对照、是否重叠、谁也在接触同一批人、撞车 → cross；
-      · 其余找人/找公司/找沟通 → person|company|recent|take 或 auto。
+      · 沟通详情/最近跟进/见了谁 → take 或 recent（系统以 Takes 为主）；
+      · 其余找人/找公司 → person|company 或 auto。
     mode=stats 时给 args.metric：people_archive|people_touched|companies|takes。
+      people_touched = 按 Takes 去重（排除尚未联系），不是 Interactions。
     mode=cross 时给 args.cross_op：both|crm_only|weekly_only，并给 args.entity_kind：person|company。
       （cross 的对照面是「已上线周报」；「其它团队是否同时接触」在数据上只能用周报近似，both=两边都有=可能被其它团队碰到。）
       cross 只用于「硅谷 CRM × 已上线周报」的对照；**不要**把「多个团队/跨团队/跨部门同时出现」这类
