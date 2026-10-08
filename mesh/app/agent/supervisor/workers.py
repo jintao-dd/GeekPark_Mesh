@@ -202,12 +202,12 @@ def enrich_args(
             for n in _names_from_prior(prior):
                 if n not in names:
                     names.append(n)
-        # 点名同事（named）只扩被点名的人，不要把提问者自己塞进检索
-        # self / team / default 才钉本人，保证「和我相关」能召回
-        # 角色扮演其他队时不钉提问者本人
-        # 推送频道：同题多人应对齐召回，不因收件人姓名分叉（self 除外）
+        # 点名同事（named）只扩被点名的人；话题问（default）也不钉提问者——
+        # 否则「英文站发了什么」会被本人名 FTS 挤空（见 _probe_empty_ask_path）。
+        # 仅 self / team 钉本人，保证「和我相关 / 我们团队」能召回。
+        # 角色扮演其他队 / 推送频道：不钉提问者（self 除外）。
         ch = str(getattr(context, "channel", None) or getattr(identity, "channel", None) or "").strip()
-        pin_asker = scope != "named" and bool(name) and not acting_team
+        pin_asker = scope in ("self", "team") and bool(name) and not acting_team
         if ch == "push" and scope != "self":
             pin_asker = False
         if pin_asker and name not in names:

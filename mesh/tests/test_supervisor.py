@@ -237,6 +237,33 @@ def test_enrich_ask_push_does_not_pin_asker_on_default():
     assert "张山山" not in (args.get("person_names") or [])
 
 
+def test_enrich_ask_dm_default_does_not_pin_asker():
+    """DM 话题问（default）不钉提问者，避免人名 FTS 挤掉主题召回。"""
+    from app.agent.supervisor.types import PlanStep
+
+    class Ctx:
+        channel = "feishu_dm"
+
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={"query": "我们英文站都发了什么文章"},
+    )
+    args = workers.enrich_args(
+        step,
+        identity=IdentityResult(
+            status="bound",
+            display_hint="杜锦涛",
+            primary_team="品牌创意团队",
+            channel="feishu_dm",
+        ),
+        context=Ctx(),
+        user_text="我们英文站都发了什么文章",
+    )
+    assert "杜锦涛" not in (args.get("person_names") or [])
+
+
 def test_enrich_user_without_open_id_rewrites_directory():
     from app.agent.supervisor.types import PlanStep
 

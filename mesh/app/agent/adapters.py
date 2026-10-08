@@ -635,13 +635,21 @@ def ask_published(
         status=status,
         reason=f"ask_engine:{prepared.get('mode') or 'unknown'}{'+llm' if llm_used else ''}",
     )
+    # 真未命中：标 empty，供 Supervisor need_replan / unused_sources 换源（CRM/飞书）
+    # temporal_direct / abstain 是确定性结论，不算 empty。
+    mode_out = prepared.get("mode") or "hybrid"
+    is_empty_miss = (
+        n_hits == 0
+        and not (materials or "").strip()
+        and mode_out not in ("temporal_direct", "claim_support_abstain", "stats", "cross")
+    )
     return ToolResult(
         ok=True,
         tool_id="ask.published",
         payload={
             "answer": answer,
             "materials": materials,
-            "mode": prepared.get("mode") or "hybrid",
+            "mode": mode_out,
             "n_hits": n_hits,
             "n_context": prepared.get("n_context"),
             "issue": slug,
@@ -653,6 +661,7 @@ def ask_published(
             "date_from": scope.date_from,
             "date_to": scope.date_to,
             "claim_support": support_assess,
+            "empty": is_empty_miss,
         },
         evidence_refs=evidence,
         claim_bindings=[binding] if status != "unsupported" else [

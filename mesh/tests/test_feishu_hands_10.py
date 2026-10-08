@@ -206,10 +206,16 @@ def test_prepare_and_confirm_write_flow():
         assert "action" not in r2.text
 
 
-def test_hard_confirm_regex_without_llm_decide():
+def test_hard_confirm_regex_without_llm_decide(tmp_path, monkeypatch):
     os.environ["MESH_FEISHU_HANDS"] = "1"
     os.environ["MESH_FEISHU_HANDS_WRITE"] = "1"
     os.environ["MESH_FEISHU_HANDS_BACKEND"] = "mock"
+    monkeypatch.setenv("MESH_DATA_DIR", str(tmp_path))
+    from app.agent import feishu_user_auth as uauth
+
+    uauth.save_user_token(
+        "ou_x", access_token="u-cal", refresh_token="r-1", expires_in=3600
+    )
     st = SessionContextState()
     st.pending_write = {
         "tool": "feishu.calendar.create",

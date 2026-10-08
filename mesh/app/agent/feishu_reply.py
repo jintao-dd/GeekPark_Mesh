@@ -88,11 +88,40 @@ def _failure_kind(
         return "permission" if "无权" in (answer.text or "") else "ok"
     if answer.intent in ("help", "whoami", "casual", "clarify", "list_issues"):
         return "ok"
-    # Orchestrator / 多源 Hands：即使某一步 Published 空，也不能整段盖成周报 no_hit
+    # Orchestrator / 多源 Hands：有现场/CRM 实质内容时保留成文；
+    # 整段空命中（无证据、无 hits、罐头未命中）仍走 no_hit UX，避免「材料不够」原样甩给用户。
     if _is_orchestrated(answer, payload):
         body = (answer.text or "").strip()
         if "超时" in body or "timeout" in body.lower():
             return "timeout"
+        p = payload or {}
+        cols = p.get("columns") if isinstance(p.get("columns"), dict) else {}
+        cols_have_text = any(str(v or "").strip() for v in (cols or {}).values())
+        has_live = (
+            "【飞书" in body
+            or "飞书侧" in body
+            or "硅谷 CRM" in body
+            or "【CRM" in body
+            or cols_have_text
+        )
+        if has_live and not (
+            bool(p.get("empty"))
+            and not cols_have_text
+            and any(m in body for m in _NO_HIT_MARKERS)
+        ):
+            return "ok"
+        n_hits = p.get("n_hits")
+        ev = list(answer.evidence_refs or [])
+        if not ev:
+            for b in answer.claim_bindings or []:
+                ev.extend(list(getattr(b, "evidence_refs", None) or []))
+        emptyish = bool(p.get("empty")) or reason in ("no_evidence", "no_hit", "empty")
+        if emptyish or (
+            (n_hits == 0 or n_hits is None)
+            and not ev
+            and any(m in body for m in _NO_HIT_MARKERS)
+        ):
+            return "no_hit"
         return "ok"
     if answer.intent in (
         "feishu_search",

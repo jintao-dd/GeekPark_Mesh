@@ -47,6 +47,36 @@ def test_ensure_identity_allows_directory_without_uat(tmp_path, monkeypatch):
     assert uat == ""
 
 
+def test_ensure_identity_blocks_doc_search_without_uat(tmp_path, monkeypatch):
+    monkeypatch.setenv("MESH_DATA_DIR", str(tmp_path))
+    ident = IdentityResult(status="bound", feishu_open_id="ou_x")
+    uat, block = _ensure_identity(
+        "feishu.search", ident, {}, resource_type="doc"
+    )
+    assert uat == ""
+    assert block is not None
+    assert block.error == "user_auth_required"
+    assert "授权" in (block.payload or {}).get("auth_text", "")
+
+
+def test_doc_get_injects_stored_uat(tmp_path, monkeypatch):
+    monkeypatch.setenv("MESH_DATA_DIR", str(tmp_path))
+    uauth.save_user_token(
+        "ou_x", access_token="u-doc", refresh_token="r-1", expires_in=3600
+    )
+    ident = IdentityResult(status="bound", feishu_open_id="ou_x")
+    args: dict = {}
+    uat, block = _ensure_identity("feishu.doc.get", ident, args)
+    assert block is None
+    assert uat == "u-doc"
+    assert args.get("user_access_token") == "u-doc"
+
+
+def test_identity_policy_doc_search_user_preferred():
+    assert need_for_tool("feishu.search", resource_type="doc") == IdentityNeed.USER_PREFERRED
+    assert need_for_tool("feishu.search", resource_type="wiki") == IdentityNeed.USER_PREFERRED
+
+
 def test_parse_calendar_range_tomorrow_afternoon():
     from app.agent.colleague_v3 import _parse_calendar_range
 

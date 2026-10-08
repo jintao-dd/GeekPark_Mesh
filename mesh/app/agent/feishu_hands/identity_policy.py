@@ -20,9 +20,10 @@ SEARCH_IDENTITY: dict[str, IdentityNeed] = {
     "member": IdentityNeed.BOT,
     "user": IdentityNeed.BOT,
     "directory": IdentityNeed.BOT,
-    "folder": IdentityNeed.EITHER,
-    "wiki": IdentityNeed.EITHER,
-    "doc": IdentityNeed.EITHER,  # drive+search 可用 bot；个人私有盘需 UAT
+    # native suite docs-api 强制 UAT；缺 token 时引导授权，勿硬失败甩 error code
+    "folder": IdentityNeed.USER_PREFERRED,
+    "wiki": IdentityNeed.USER_PREFERRED,
+    "doc": IdentityNeed.USER_PREFERRED,
     "message": IdentityNeed.EITHER,
     "calendar": IdentityNeed.USER_PREFERRED,  # 「我的日程」细节靠 UAT；bot 只能 freebusy 凑合
 }
@@ -30,7 +31,9 @@ SEARCH_IDENTITY: dict[str, IdentityNeed] = {
 # 具名工具
 TOOL_IDENTITY: dict[str, IdentityNeed] = {
     "feishu.search": IdentityNeed.EITHER,  # 再按 resource_type 细分
+    # get：注入已存 UAT（私有文档）；无 UAT 时仍允许 bot 试读公开文档 → EITHER
     "feishu.doc.get": IdentityNeed.EITHER,
+    # create：bot 可建；注入 UAT 便于后续 member-grant（若后端支持）
     "feishu.doc.create": IdentityNeed.EITHER,
     "feishu.calendar.list": IdentityNeed.USER_PREFERRED,
     "feishu.calendar.create": IdentityNeed.USER,

@@ -36,6 +36,61 @@ def supervisor_enabled() -> bool:
     return v not in ("0", "false", "off", "no")
 
 
+def _envelope_contributed(e: TieredEnvelope) -> bool:
+    """信封是否带来了可用事实（空命中 / 罐头未命中文不算贡献）。"""
+    if not getattr(e, "ok", False):
+        return False
+    pl = getattr(e, "payload", None) or {}
+    if not isinstance(pl, dict):
+        pl = {}
+    if pl.get("empty"):
+        return False
+    if getattr(e, "need_replan", False) and getattr(e, "replan_reason", "") == "empty_result":
+        return False
+    n_hits = int(pl.get("n_hits") or 0)
+    mats = str(pl.get("materials") or "").strip()
+    text = (getattr(e, "text", None) or "").strip()
+    if n_hits > 0 or mats:
+        return True
+    if not text:
+        return False
+    # 仅罐头「未命中」不算贡献
+    if "未在已上线周报" in text[:80] or "没查到相关结果" in text[:80]:
+        return False
+    return True
+
+
+def dominant_source_tier(envelopes: list[TieredEnvelope], tools_called: list[str] | None = None) -> str:
+    """按**有贡献的证据**定脚注来源，禁止「调过 feishu 工具就标飞书侧」。"""
+    tiers: list[str] = []
+    for e in envelopes or []:
+        if not _envelope_contributed(e):
+            continue
+        t = (getattr(e, "tier", None) or "").strip()
+        tool = str(getattr(e, "tool", "") or "")
+        if not t:
+            if tool.startswith("feishu."):
+                t = "feishu_live"
+            elif tool == "crm.search":
+                t = "crm_prior"
+            else:
+                t = "published"
+        tiers.append(t)
+    if any(t == "published" for t in tiers):
+        return "published"
+    if any(t == "crm_prior" for t in tiers):
+        return "crm_prior"
+    if any(t == "feishu_live" or t.startswith("feishu") for t in tiers):
+        return "feishu_live"
+    # 全空时再回落工具列表（避免脚注乱飘）
+    tools = [str(t) for t in (tools_called or [])]
+    if any(t.startswith("feishu.") for t in tools) and not any(t.startswith("ask.") for t in tools):
+        return "feishu_live"
+    if any(t == "crm.search" for t in tools) and not any(t.startswith("ask.") for t in tools):
+        return "crm_prior"
+    return "published"
+
+
 def _remember_org_scope(session: Any, envelopes: list[TieredEnvelope]) -> None:
     if session is None:
         return
@@ -456,18 +511,8 @@ def handle_turn(
         )
     )
     out.text = mouth.sanitize(text)
-    # 来源分层：纯 CRM → crm_prior；有飞书 → feishu_live；否则 published
-    tools = [str(t) for t in out.tools_called]
-    if any(t.startswith("feishu.") for t in tools):
-        source_tier = "feishu_live"
-    elif any(t == "crm.search" for t in tools) and not any(
-        t.startswith("ask.") for t in tools
-    ):
-        source_tier = "crm_prior"
-    elif any(t == "crm.search" for t in tools):
-        source_tier = "crm_prior"  # 混源时脚注仍以 CRM 优先，避免写成「已上线周报」
-    else:
-        source_tier = "published"
+    # 来源分层：按有贡献的证据主导（空 feishu/空 CRM 调用不再抢脚注）
+    source_tier = dominant_source_tier(envelopes, out.tools_called)
     crm_metric = ""
     cross_op = ""
     for e in envelopes:

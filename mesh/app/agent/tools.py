@@ -71,7 +71,13 @@ def _ensure_identity(
     if need == IdentityNeed.USER and not uat:
         return "", _auth_required(tool_id, open_id=oid, resource_type=resource_type)
     if need == IdentityNeed.USER_PREFERRED and not uat:
-        # 日历：无 UAT 仍可 bot freebusy，但标注；若用户明确要「我的日程」则引导
+        rt = (resource_type or "").strip().lower()
+        # 云文档/知识库/文件夹：native 路径强制 UAT，缺了就引导授权
+        if tool_id == "feishu.search" and rt in ("doc", "wiki", "folder"):
+            return "", _auth_required(tool_id, open_id=oid, resource_type=rt or "doc")
+        if tool_id in ("feishu.doc.get", "feishu.doc.create"):
+            return "", _auth_required(tool_id, open_id=oid, resource_type=rt or "doc")
+        # 日历：无 UAT 仍可 bot freebusy；用户明确要「我的日程」则引导
         q = str(args.get("q") or args.get("query") or args.get("keyword") or "").strip()
         if any(x in q for x in ("我的日程", "我的日历", "agenda", "今天有什么会")):
             return "", _auth_required(tool_id, open_id=oid, resource_type=resource_type or "calendar")
@@ -296,6 +302,23 @@ def tool_crm_search(
     return _impl(con, identity, permission, context, args)
 
 
+def _maybe_promote_uat_error(
+    tr: ToolResult,
+    identity: IdentityResult,
+    tool_id: str,
+    *,
+    resource_type: str = "",
+) -> ToolResult:
+    """native `user_token_required:*` → 授权引导，勿把 error code 甩给用户。"""
+    if tr.ok:
+        return tr
+    err = str(tr.error or "")
+    if "user_token_required" not in err and "user_auth_required" not in err:
+        return tr
+    oid = str(getattr(identity, "feishu_open_id", None) or "").strip()
+    return _auth_required(tool_id, open_id=oid, resource_type=resource_type)
+
+
 def _feishu_tool_result(tool_id: str, env, *, empty_msg: str) -> ToolResult:
     from .tool_contract import SourceTier, TruthLevel, speech_hint
 
@@ -404,7 +427,9 @@ def tool_feishu_search(
         empty_msg=f"飞书 {resource_type} 这边这轮没查到相关结果。",
     )
     tr.payload["resource_type"] = resource_type
-    return tr
+    return _maybe_promote_uat_error(
+        tr, identity, "feishu.search", resource_type=resource_type
+    )
 
 
 def tool_feishu_doc_get(con, identity, permission, context, args=None):
@@ -414,6 +439,8 @@ def tool_feishu_doc_get(con, identity, permission, context, args=None):
         return blocked
     from . import feishu_hands
 
+    # 注入已存 UAT（EITHER：有则用，无私有文档可读性下降）
+    _uat, _auth_block = _ensure_identity("feishu.doc.get", identity, args)
     env = feishu_hands.doc_get(
         doc_token=str(args.get("doc_token") or ""),
         url=str(args.get("url") or ""),
@@ -421,7 +448,8 @@ def tool_feishu_doc_get(con, identity, permission, context, args=None):
         identity=identity,
         user_access_token=str(args.get("user_access_token") or ""),
     )
-    return _feishu_tool_result("feishu.doc.get", env, empty_msg="这篇飞书文档这轮没读到要点。")
+    tr = _feishu_tool_result("feishu.doc.get", env, empty_msg="这篇飞书文档这轮没读到要点。")
+    return _maybe_promote_uat_error(tr, identity, "feishu.doc.get", resource_type="doc")
 
 
 def tool_feishu_calendar_list(con, identity, permission, context, args=None):
@@ -503,6 +531,8 @@ def tool_feishu_doc_create(con, identity, permission, context, args=None):
         return blocked
     from . import feishu_hands
 
+    # 注入已存 UAT（创建仍可用 bot；有 token 时后端可做 member-grant）
+    _uat, _auth_block = _ensure_identity("feishu.doc.create", identity, args)
     env = feishu_hands.doc_create(
         title=str(args.get("title") or "").strip() or "未命名文档",
         content=str(args.get("content") or args.get("q") or ""),

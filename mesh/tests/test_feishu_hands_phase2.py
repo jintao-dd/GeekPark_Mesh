@@ -104,8 +104,14 @@ def test_search_normalize_and_tier():
     assert "feishu.cn" in env.items[0]["url"]
 
 
-def test_tool_feishu_search_payload_not_published():
+def test_tool_feishu_search_payload_not_published(tmp_path, monkeypatch):
     os.environ["MESH_FEISHU_HANDS"] = "1"
+    monkeypatch.setenv("MESH_DATA_DIR", str(tmp_path))
+    from app.agent import feishu_user_auth as uauth
+
+    uauth.save_user_token(
+        "ou_x", access_token="u-test", refresh_token="r-1", expires_in=3600
+    )
 
     def fake(query, **kwargs):
         from app.agent.feishu_hands.normalize import envelope_ok
@@ -135,13 +141,24 @@ def test_tool_feishu_search_payload_not_published():
     assert "产品纪要" in tr.payload["answer"]
 
 
-def test_colleague_v3_feishu_search_path():
+def test_colleague_v3_feishu_search_path(tmp_path, monkeypatch):
     os.environ["MESH_FEISHU_HANDS"] = "1"
+    monkeypatch.setenv("MESH_DATA_DIR", str(tmp_path))
+    from app.agent import feishu_user_auth as uauth
+
+    uauth.save_user_token(
+        "ou_v3", access_token="u-v3", refresh_token="r-1", expires_in=3600
+    )
     st = SessionContextState()
 
     def fake_llm(system, user, max_tokens=4000, json_mode=False, task="default"):
         if json_mode:
-            return '{"action":"ask","tool":"feishu.search","query":"Q3 规划"}'
+            # Decide / Planner 均可消费：带 resource_type，否则 plan_steps_from_decision 会空步
+            return (
+                '{"action":"ask","tool":"feishu.search","query":"Q3 规划",'
+                '"resource_type":"doc","steps":[{"id":"s1","tool":"feishu.search",'
+                '"args":{"query":"Q3 规划","resource_type":"doc"}}]}'
+            )
         # synthesize
         assert "live_context" in system or "飞书" in system
         return "飞书最近的文档里有一份《Q3 规划》。"
@@ -154,7 +171,12 @@ def test_colleague_v3_feishu_search_path():
         )
 
     backends.set_search_backend(fake_backend)
-    ident = IdentityResult(status="bound", primary_team="编辑部", display_hint="小王")
+    ident = IdentityResult(
+        status="bound",
+        primary_team="编辑部",
+        display_hint="小王",
+        feishu_open_id="ou_v3",
+    )
     perm = PermissionDecision(
         agent_access=True,
         tool_acl=["ask.published", "feishu.search", "context.list_issues"],
