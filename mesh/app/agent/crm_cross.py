@@ -1,7 +1,8 @@
 """CRM × 已上线周报交叉（both / crm_only / weekly_only）。
 
-CRM 侧：people / companies（+ aliases）
-周报侧：entity_team_facts.name（复用 _entity_keys 对齐）
+CRM 侧：people / companies（+ aliases）底库
+周报侧：entity_team_facts，但**排除 CRM 进刊回声**（Takes 融进周报的切片），
+避免「底库 × 进刊」自己和自己对表造成假「两边都有」。
 匹配不上的进 pending 桶，不硬并。
 
 both / crm_only 样例会附带 CRM 明细（headline / 最近沟通 / Take），
@@ -16,6 +17,14 @@ from .. import qa_structured
 from .crm_search import _owner_label
 
 _CROSS_OPS = frozenset({"both", "crm_only", "weekly_only"})
+
+# 周报里 CRM 进刊切片的识别（与 crm_ingest.SOURCE_* 对齐）
+_CRM_WEEKLY_ECHO_RE = re.compile(
+    r"硅谷\s*BD\s*团队创业者数据库|Notion\s*CRM|创业者数据库|"
+    r"Takes\s*增量|notion-crm-incremental",
+    re.I,
+)
+_CRM_ECHO_TEAMS = frozenset({"硅谷 BD 团队"})
 
 
 def infer_cross_op(q: str) -> str:
@@ -80,6 +89,32 @@ def _crm_company_index(con) -> tuple[dict[str, str], list[str]]:
     return key_to_name, names
 
 
+def _is_crm_weekly_echo(
+    *,
+    team: str = "",
+    source_hint: str = "",
+    snippet: str = "",
+    group_title: str = "",
+) -> bool:
+    """是否周报侧的 CRM 进刊回声（不应再拿去和底库交叉）。"""
+    blob = f"{source_hint or ''} {snippet or ''} {group_title or ''}"
+    if _CRM_WEEKLY_ECHO_RE.search(blob):
+        return True
+    t = (team or "").strip()
+    if t in _CRM_ECHO_TEAMS:
+        # 硅谷 BD 桶是 Takes 进刊默认归属；交叉时整桶不当「其他团队周报」
+        return True
+    try:
+        from .. import db as mesh_db
+
+        nt = mesh_db.normalize_team(t) or t
+        if nt in _CRM_ECHO_TEAMS:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _weekly_entities(
     con,
     *,
@@ -88,7 +123,7 @@ def _weekly_entities(
     date_to: str | None,
     weekly_team: str = "",
 ) -> tuple[dict[str, str], list[str]]:
-    """key -> original name from entity_team_facts。"""
+    """key -> original name from entity_team_facts（已剔 CRM 进刊回声）。"""
     where = ["1=1"]
     params: list[Any] = []
     if date_from:
@@ -105,12 +140,22 @@ def _weekly_entities(
         where.append("team = ?")
         params.append(nt)
     # kind 在生产里常不是 person；对人/公司都拉，再用名字启发式不强滤
-    sql = f"SELECT DISTINCT name, team, section FROM entity_team_facts WHERE {' AND '.join(where)}"
+    sql = (
+        f"SELECT DISTINCT name, team, section, snippet, source_hint, group_title "
+        f"FROM entity_team_facts WHERE {' AND '.join(where)}"
+    )
     key_to_name: dict[str, str] = {}
     names: list[str] = []
     for r in con.execute(sql, params).fetchall():
         name = (r["name"] or "").strip()
         if not name or len(name) < 2:
+            continue
+        if _is_crm_weekly_echo(
+            team=r["team"] or "",
+            source_hint=r["source_hint"] or "",
+            snippet=r["snippet"] or "",
+            group_title=r["group_title"] or "",
+        ):
             continue
         names.append(name)
         for k in _norm_keys(name):
@@ -272,16 +317,27 @@ def _weekly_detail(
         nt = mesh_db.normalize_team(team) or team
         where.append("team = ?")
         params.append(nt)
-    row = con.execute(
+    rows = con.execute(
         f"""
-        SELECT team, section, snippet, group_title, date_end, issue_slug
+        SELECT team, section, snippet, group_title, date_end, issue_slug, source_hint
         FROM entity_team_facts
         WHERE {' AND '.join(where)}
         ORDER BY date_end DESC, id DESC
-        LIMIT 1
+        LIMIT 12
         """,
         params,
-    ).fetchone()
+    ).fetchall()
+    row = None
+    for cand in rows:
+        if _is_crm_weekly_echo(
+            team=cand["team"] or "",
+            source_hint=cand["source_hint"] or "",
+            snippet=cand["snippet"] or "",
+            group_title=cand["group_title"] or "",
+        ):
+            continue
+        row = cand
+        break
     if not row:
         return {}
     return {
@@ -440,8 +496,10 @@ def cross_crm_weekly(
 
     lines = [
         "【硅谷 CRM × 已上线周报 · 交叉】",
-        "说明：CRM 与周报口径不同（思琪侧人脉库 vs 国内各队周报事实），分栏对照，不合成一个假总数。",
-        "成文提示：下列样例含 CRM 进展明细；请按节点写重叠结论，勿只复读「CRM X ↔ 周报 Y」。",
+        "说明：底库 CRM（思琪 Takes/人脉）× 国内各队周报；"
+        "周报里已进刊的硅谷 CRM 切片（创业者数据库 / 硅谷 BD 进刊桶）已排除，避免和底库重复对表。",
+        "成文提示：下列样例含 CRM 进展明细；请按节点写重叠结论，勿只复读「CRM X ↔ 周报 Y」。"
+        "对人说清：重叠=底库有且国内队周报也提过；不是「周报硅谷栏又对了一次」。",
         f"运算：{label}（{op}）",
         f"实体类型：{kind}",
         f"命中：**{total}**",

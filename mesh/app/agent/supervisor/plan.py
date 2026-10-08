@@ -422,7 +422,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     mode=stats 时给 args.metric：people_archive|people_touched|companies|takes。
       people_touched = 按 Takes 去重（排除尚未联系），不是 Interactions。
     mode=cross 时给 args.cross_op：both|crm_only|weekly_only，并给 args.entity_kind：person|company。
-      （cross 的对照面是「已上线周报」；「其它团队是否同时接触」在数据上只能用周报近似，both=两边都有=可能被其它团队碰到。）
+      （cross = 底库 CRM × 国内各队周报；周报里已进刊的硅谷 CRM 切片会被系统排除，避免假重叠。
+      both=底库有且国内队周报也提过。）
       cross 只用于「硅谷 CRM × 已上线周报」的对照；**不要**把「多个团队/跨团队/跨部门同时出现」这类
       周报内部跨队统计判成 cross——那走 ask.published，系统会做确定性的跨队集合运算。
       **同理**：两个周报团队之间的差集/交集（如「A 团队接触了、但 B 团队还没接触」「A 和 B 都接触过的公司」）

@@ -76,7 +76,8 @@ def crm_db(monkeypatch):
         "VALUES(?,?,?,?,?)",
         ("t4", "take4", "Bob Li", "旧接触备注", "2024-01-02"),
     )
-    # 周报侧：Alice 也在；Charlie 仅周报
+    # 周报侧：Alice 在编辑部（真交叉）；Charlie 仅国内周报；
+    # Echo 仅在硅谷 BD 进刊桶（应被交叉排除，不能造成假 both）
     con.execute(
         "INSERT INTO issues(slug,date_start,date_end,period_label,status,published_json) "
         "VALUES(?,?,?,?,?,?)",
@@ -85,12 +86,31 @@ def crm_db(monkeypatch):
     con.execute(
         "INSERT INTO entity_team_facts(issue_slug,date_end,section,name,team,kind,snippet) "
         "VALUES(?,?,?,?,?,?,?)",
-        ("2026-09-08", "2026-09-08", "接触", "Alice Zhang", "硅谷 BD 团队", "unknown", "国内队也在跟 Acme"),
+        ("2026-09-08", "2026-09-08", "接触", "Alice Zhang", "编辑部", "unknown", "国内队也在跟 Acme"),
     )
     con.execute(
         "INSERT INTO entity_team_facts(issue_slug,date_end,section,name,team,kind) "
         "VALUES(?,?,?,?,?,?)",
-        ("2026-09-08", "2026-09-08", "接触", "Charlie", "硅谷 BD 团队", "unknown"),
+        ("2026-09-08", "2026-09-08", "接触", "Charlie", "编辑部", "unknown"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(notion_id, display_name, aliases, company_names) VALUES(?,?,?,?)",
+        ("p3", "Echo Person", "", "EchoCo"),
+    )
+    con.execute(
+        "INSERT INTO entity_team_facts"
+        "(issue_slug,date_end,section,name,team,kind,snippet,source_hint) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (
+            "2026-09-08",
+            "2026-09-08",
+            "接触",
+            "Echo Person",
+            "硅谷 BD 团队",
+            "unknown",
+            "Takes 进刊",
+            "硅谷 BD 团队创业者数据库",
+        ),
     )
     con.commit()
     yield con
@@ -116,9 +136,8 @@ def test_is_crm_count_question():
 
 def test_stats_people_archive(crm_db):
     out = cs.stats_crm(crm_db, metric="people_archive")
-    assert out["total"] == 2
-    assert out["sample_n"] <= 2
-    assert out["total"] != out["sample_n"] or out["total"] == 2
+    assert out["total"] == 3  # Alice, Bob, Echo Person
+    assert out["sample_n"] <= out["total"]
     assert "档案" in out["text"]
     assert "不是已上线周报" in out["text"]
 
@@ -173,6 +192,8 @@ def test_cross_both(crm_db):
     out = crm_cross.cross_crm_weekly(crm_db, op="both", entity_kind="person")
     assert out["counts"]["both"] >= 1
     assert any(r.get("crm") == "Alice Zhang" for r in out["rows"])
+    # 进刊回声不得造成假 both
+    assert not any(r.get("crm") == "Echo Person" for r in out["rows"])
     alice = next(r for r in out["rows"] if r.get("crm") == "Alice Zhang")
     detail = alice.get("crm_detail") or {}
     assert "Acme" in (detail.get("company") or "")
@@ -183,6 +204,7 @@ def test_cross_both(crm_db):
     assert "AI infra" in out["text"]
     assert "跟进" in out["text"]
     assert "国内队也在跟" in out["text"]
+    assert "进刊" in out["text"] or "排除" in out["text"]
 
 
 def test_cross_crm_only(crm_db):
@@ -190,12 +212,25 @@ def test_cross_crm_only(crm_db):
     names = [r["name"] for r in out["rows"]]
     assert "Bob Li" in names
     assert "Alice Zhang" not in names
+    # 仅有硅谷进刊周报、无国内队提及 → 仍算仅 CRM
+    assert "Echo Person" in names
 
 
 def test_cross_weekly_only(crm_db):
     out = crm_cross.cross_crm_weekly(crm_db, op="weekly_only", entity_kind="person")
     names = [r["name"] for r in out["rows"]]
     assert "Charlie" in names
+
+
+def test_cross_excludes_sv_bd_echo_bucket():
+    assert crm_cross._is_crm_weekly_echo(
+        team="硅谷 BD 团队",
+        source_hint="硅谷 BD 团队创业者数据库",
+    )
+    assert crm_cross._is_crm_weekly_echo(team="硅谷 BD 团队", source_hint="")
+    assert not crm_cross._is_crm_weekly_echo(
+        team="编辑部", source_hint="", snippet="国内队接触 Alice"
+    )
 
 
 def test_mouth_detects_crm_cross_envelope():
