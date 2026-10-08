@@ -295,7 +295,9 @@ def test_materials_from_contexts_surfaces_article_url():
         ],
         "英文站发了什么",
     )
-    assert "链接:" + url in out
+    # 完整 URL 嵌进标题 Markdown，不再用「链接:」字段
+    assert f"[《宇树科技》]({url})" in out
+    assert "链接:" + url not in out
     assert "英文站" in out
 
 

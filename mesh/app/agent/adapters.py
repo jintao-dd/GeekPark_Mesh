@@ -232,6 +232,45 @@ def _extract_urls(*blobs: str) -> list[str]:
     return out
 
 
+def _url_looks_complete(url: str) -> bool:
+    """与 mouth.url_looks_complete 同口径，避免半截链进材料。"""
+    u = (url or "").strip().rstrip(".,;:。、）)")
+    if len(u) < 12:
+        return False
+    low = u.lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    rest = u.split("://", 1)[-1]
+    host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if not host or "." not in host or host.startswith(".") or host.endswith("."):
+        return False
+    labels = [x for x in host.split(".") if x]
+    if len(labels) < 2 or len(labels[-1]) < 2:
+        return False
+    return True
+
+
+def _linked_title(title: str, urls: list[str]) -> str:
+    """标题直接带可点 Markdown 链，避免 mouth 因禁「链接:」字段而丢 URL。"""
+    t = (title or "").strip()
+    if not t:
+        return t
+    if "](http" in t or "](https" in t:
+        return t
+    u = ""
+    for cand in urls or []:
+        if _url_looks_complete(cand):
+            u = cand.strip()
+            break
+    if not u:
+        return t
+    label = t if (t.startswith("《") and t.endswith("》")) else f"《{t}》"
+    # 已是 [《x》](...) 形态则不重复包
+    if label.startswith("[") and "](" in label:
+        return label
+    return f"[{label}]({u})"
+
+
 def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
     """用 items 表补全正文/团队/角色/链接，避免成文只剩标题词。"""
     import json
@@ -355,11 +394,15 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         team = (ctx.get("归属团队") or ctx.get("团队") or "").strip()
         roles = (ctx.get("角色") or "").strip()
         ents = (ctx.get("实体") or "").strip()
-        urls = _extract_urls(
-            str(ctx.get("链接") or ""),
-            " ".join(str(u) for u in (ctx.get("链接列表") or []) if u),
-            body,
-        )
+        urls = [
+            u
+            for u in _extract_urls(
+                str(ctx.get("链接") or ""),
+                " ".join(str(u) for u in (ctx.get("链接列表") or []) if u),
+                body,
+            )
+            if _url_looks_complete(u)
+        ]
         if not (title or body):
             continue
         # 正文若只是重复标题，尽量仍带出团队/角色
@@ -373,19 +416,19 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         bits = []
         if issue:
             bits.append(f"[{issue}]")
+        # 完整 URL 直接嵌进标题 Markdown，不再用「链接:」字段（避免成文禁字段时丢链）
         if title:
-            bits.append(title)
+            bits.append(_linked_title(title, urls))
+        elif urls:
+            bits.append(f"[相关链接]({urls[0]})")
         if team:
             bits.append(f"团队:{team}")
         if roles:
             bits.append(f"角色/动作:{roles}")
         if ents and ents not in (title or ""):
             bits.append(f"实体:{ents}")
-        if urls:
-            # 链接单独字段；mouth 规则 14 会写成 Markdown
-            bits.append("链接:" + urls[0])
-            for u in urls[1:3]:
-                bits.append("链接:" + u)
+        for u in urls[1:3]:
+            bits.append(f"[相关链接]({u})")
         if body_use and body_use not in (title or ""):
             bits.append(body_use[:2500])
         elif not body_use and not team and not roles and not urls:

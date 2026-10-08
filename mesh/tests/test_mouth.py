@@ -236,8 +236,22 @@ def test_sanitize_strips_query_meta_leak():
     assert "链接:" not in fb
     assert "面壁智能" in fb
     # 最多几条短要点，不是整段材料
-    assert fb.count("\n- ") <= 3
+    assert fb.count("\n- ") <= 6
     assert not mouth._looks_like_materials_dump(fb)
+
+
+def test_distill_keeps_markdown_article_links():
+    fact = (
+        "【已上线周报】\n"
+        "- [2026.9.22] · [《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/) · 团队:英文站\n"
+        "- [2026.8.31] · [《Unitree IPO》](https://about.geekpark.net/unitree/) · 团队:英文站\n"
+    )
+    bullets = mouth._distill_bullets_from_text(fact, limit=4)
+    assert any("about.geekpark.net/eric-pan" in b for b in bullets)
+    assert any("](http" in b for b in bullets)
+    # 带 Markdown 链的成文不算材料倾倒
+    sample = "英文站近期有：\n- [《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/)\n"
+    assert mouth._looks_like_materials_dump(sample) is False
 
 
 def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):

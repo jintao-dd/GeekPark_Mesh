@@ -70,14 +70,15 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
    某人材料里已有「部门:」就据实说；周报「硅谷 BD 团队」只是内容标签。
    若名单里有海外拓展的赵思琪/Sean Shen/胡清远，且用户在问硅谷/海外相关，即使条目挂在「硅谷 BD」下也要纳入。
 10) 问「相关 / 周报 / 进展」时以周报与人名进展为主；日历只作一句补充（除非用户明确问会议/忙不忙）。
-11) 目标长度：普通问 ≤400 字；多问清单 / 沟通详情 ≤900 字。宁可短，不要注水。
+11) 目标长度：普通问 ≤600 字；清单 / 文章列表 / 沟通详情 ≤1200 字。该写清的事实与链接不要为「短」而删。
 12) **禁止谎称已查询某源**。若材料分桶里没有「硅谷 CRM（思琪侧）」，你绝不可写「CRM 没查出」；只说你实际查到的源即可。
 13) 用户问「最新 / 最近」时按时间倒序答；材料里有带时间戳的相关事实就要答出来。
 14) 引用周报期次时，**必须用材料里的「期号」字段原样**，写成 `[2026.8.31 期]`；禁止改写成库内 slug。
-15) **文章来源超链接**：材料带完整 URL 时用 `[《标题》](URL)`；无完整 URL 只用《标题》，禁止编造或截断链接。
+15) **文章链接必带**：材料标题若已是 `[《标题》](URL)` 或旁有完整 URL，成文必须保留可点 Markdown 链；禁止只留《标题》丢掉 URL。无完整 URL 才只用书名号。禁止编造或截断链接。
 16) **禁止照抄材料脚手架**与内部检索说明；用自然语言写给人看。
-17) **禁止倒材料**：分桶材料只是依据，绝不能把【已上线周报】长列表或 `团队:/链接:` 字段行整段贴进答复。
+17) **禁止倒材料脚手架**：不要整段粘贴【已上线周报】检索框、`团队:/角色/动作:` 字段行；但 **Markdown 链接与可读要点必须保留**。
 18) 语义筛选题（如某赛道/某类人）：在材料里做判断后给「约略范围 + 样例 + 不确定点」，不要只说「没有标签所以没有答案」。
+19) 详情/列表题允许多写几条要点（仍禁开场白）；数字题仍要短而准。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -128,7 +129,7 @@ def _envelopes_have_dual_crm_published(envelopes: list[TieredEnvelope]) -> bool:
             tiers.add(tier)
     return "crm_prior" in tiers and "published" in tiers
 
-def _mouth_max_tokens(*, cross: bool = False) -> int:
+def _mouth_max_tokens(*, cross: bool = False, rich: bool = False) -> int:
     import os
 
     try:
@@ -137,7 +138,20 @@ def _mouth_max_tokens(*, cross: bool = False) -> int:
         base = 1600
     if cross:
         return max(base, min(3200, int(os.environ.get("MESH_MOUTH_CROSS_MAX_TOKENS") or "2400")))
+    if rich:
+        return max(base, min(2800, int(os.environ.get("MESH_MOUTH_RICH_MAX_TOKENS") or "2200")))
     return base
+
+
+def _wants_richer_mouth(user_text: str) -> bool:
+    """清单/详情/发稿列表：放宽成文预算，避免为「短」丢链接与要点。"""
+    q = user_text or ""
+    return bool(
+        re.search(
+            r"详细|详情|发了什么|发了哪些|有哪些文章|列出|沟通详情|跟进记录|都发了|清单",
+            q,
+        )
+    )
 
 
 def _looks_like_latest_question(user_text: str) -> bool:
@@ -461,31 +475,40 @@ def format_columns(
 
 _MATERIALS_DUMP_RE = re.compile(
     r"根据已上线语料|查询说明|请只根据下列结果|"
-    r"团队\s*[:：]|链接\s*[:：]|角色/动作\s*[:：]|"
+    r"团队\s*[:：]|角色/动作\s*[:：]|"
     r"【已上线周报】\s*\n\s*[-•]",
     re.I,
 )
+# 旧材料里的「链接:」脚手架字段（Markdown 链不算）
+_LEGACY_LINK_FIELD_RE = re.compile(r"链接\s*[:：]\s*https?://", re.I)
 
 
 def _looks_like_materials_dump(text: str) -> bool:
-    """成文是否把检索材料原样倒给了用户。"""
+    """成文是否把检索材料原样倒给了用户。Markdown 文章链不算倒材料。"""
     t = (text or "").strip()
     if not t:
         return False
     if _MATERIALS_DUMP_RE.search(t):
         return True
+    if _LEGACY_LINK_FIELD_RE.search(t) and ("团队:" in t or "团队：" in t):
+        return True
     lines = [ln.strip() for ln in t.splitlines() if ln.strip().startswith(("-", "•"))]
-    fieldish = sum(1 for ln in lines if ("团队:" in ln or "团队：" in ln or "链接:" in ln or "链接：" in ln))
+    fieldish = sum(
+        1
+        for ln in lines
+        if ("团队:" in ln or "团队：" in ln or "角色/动作" in ln)
+        and "](http" not in ln
+    )
     if len(lines) >= 4 and fieldish >= 3:
         return True
-    # 超长 + 大量间隔符，多半是材料粘贴
-    if len(t) > 1200 and t.count("·") >= 10:
+    # 超长 + 大量间隔符，且几乎没有 Markdown 链 → 多半是材料粘贴
+    if len(t) > 1400 and t.count("·") >= 12 and t.count("](http") < 2:
         return True
     return False
 
 
 def _distill_bullets_from_text(blob: str, *, limit: int = 3) -> list[str]:
-    """从材料/FACT 里抽短要点，禁止整段字段行。"""
+    """从材料/FACT 里抽短要点；保留完整 Markdown 文章链。"""
     out: list[str] = []
     for raw in (blob or "").splitlines():
         line = raw.strip().lstrip("-• ").strip()
@@ -498,21 +521,25 @@ def _distill_bullets_from_text(blob: str, *, limit: int = 3) -> list[str]:
             for x in ("查询说明", "请只根据", "不要编造", "根据已上线语料", "检索范围")
         ):
             continue
-        # 压掉脚手架字段行，尽量留可读短句
-        if "团队:" in line or "团队：" in line or "链接:" in line or "链接：" in line:
-            # 尝试抽出标题《…》或破折号前主体
-            m = re.search(r"《([^》]{2,80})》", line)
-            if m:
-                line = f"《{m.group(1)}》"
+        md = _MD_LINK_RE.search(line)
+        if md and url_looks_complete(md.group(2)):
+            line = f"[{md.group(1)}]({md.group(2)})"
+        elif "团队:" in line or "团队：" in line or "链接:" in line or "链接：" in line:
+            title_m = re.search(r"《([^》]{2,80})》", line)
+            url_m = re.search(r"(?:链接\s*[:：]\s*)?(https?://[^\s·]+)", line)
+            u = (url_m.group(1) if url_m else "").rstrip(".,;:。、")
+            if title_m and u and url_looks_complete(u):
+                line = f"[《{title_m.group(1)}》]({u})"
+            elif title_m:
+                line = f"《{title_m.group(1)}》"
             else:
-                # 取第一个 · 前的短名
                 head = re.split(r"[·•]", line, maxsplit=1)[0].strip()
                 head = re.sub(r"^\[.*?\]\s*", "", head).strip(" ·-")
                 if len(head) < 2 or len(head) > 40:
                     continue
                 line = head
-        if len(line) > 100:
-            line = line[:100] + "…"
+        if len(line) > 180 and "](http" not in line:
+            line = line[:180] + "…"
         if line and line not in out:
             out.append(line)
         if len(out) >= limit:
@@ -532,11 +559,12 @@ def _fallback_lead(user_text: str) -> str:
 
 
 def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
-    """LLM 失败兜底：围绕用户问题给短答，**禁止**整段倒材料/FACT。"""
+    """LLM 失败兜底：围绕用户问题给短答，**禁止**整段倒材料/FACT；尽量保留文章链。"""
     fact = strip_internal_leak((columns.get("FACT") or "").strip())
     if not fact or fact in ("【已上线周报】", "【飞书侧】", "【人脉库】", "【其他】"):
         return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
-    bullets = _distill_bullets_from_text(fact, limit=3)
+    n = 6 if _wants_richer_mouth(user_text) else 3
+    bullets = _distill_bullets_from_text(fact, limit=n)
     if not bullets:
         return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
     lead = _fallback_lead(user_text)
@@ -607,12 +635,18 @@ def synthesize_work(
     )
     if notes:
         user += "\n" + "\n".join(notes) + "\n"
+    rich = _wants_richer_mouth(user_text)
     if is_cross:
-        user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；用自己的话，别倒材料）："
+        user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；用自己的话，别倒脚手架）："
     elif is_dual:
-        user += "\nMesh 答复（人脉库与周报分栏；先结论，别倒材料）："
+        user += "\nMesh 答复（人脉库与周报分栏；先结论，别倒脚手架）："
+    elif rich:
+        user += (
+            "\nMesh 答复（先直接回答问句；列表可稍长。"
+            "材料里已有的 `[《标题》](URL)` 必须原样保留在答复中）："
+        )
     else:
-        user += "\nMesh 答复（先直接回答用户问句，再短列表；禁止粘贴材料原文）："
+        user += "\nMesh 答复（先直接回答用户问句，再短列表；禁止粘贴材料脚手架）："
 
     def _brief_fallback(*, source: str) -> str:
         meta["source"] = source
@@ -621,10 +655,11 @@ def synthesize_work(
     try:
         from ... import llm
 
+        tok = _mouth_max_tokens(cross=is_cross, rich=rich)
         out = llm.call(
             system,
             user,
-            max_tokens=_mouth_max_tokens(cross=is_cross),
+            max_tokens=tok,
             json_mode=False,
             task="answer",
         )
@@ -646,15 +681,16 @@ def synthesize_work(
             log.warning("supervisor mouth materials-dump guard triggered, retrying")
             dump_system = (
                 system
-                + "\n\n【硬性纠偏】上一版把检索材料原文贴进了答复，这是禁止的。\n"
-                "请用自己的话直接回答用户问句；最多列几条短要点。\n"
-                "禁止出现：根据已上线语料、查询说明、团队:/链接:/角色/动作: 字段行、【已上线周报】长列表粘贴。"
+                + "\n\n【硬性纠偏】上一版把检索脚手架贴进了答复，这是禁止的。\n"
+                "请用自己的话直接回答用户问句；可列要点。\n"
+                "禁止：根据已上线语料、查询说明、团队:/角色/动作: 字段行、【已上线周报】整段粘贴。\n"
+                "必须保留：材料里已有的 Markdown 文章链接 `[《标题》](URL)`。"
             )
             try:
                 out_d = llm.call(
                     dump_system,
                     user,
-                    max_tokens=_mouth_max_tokens(cross=is_cross),
+                    max_tokens=tok,
                     json_mode=False,
                     task="answer",
                 )
@@ -686,7 +722,7 @@ def synthesize_work(
                     out2 = llm.call(
                         retry_system,
                         user,
-                        max_tokens=_mouth_max_tokens(cross=is_cross),
+                        max_tokens=tok,
                         json_mode=False,
                         task="answer",
                     )
