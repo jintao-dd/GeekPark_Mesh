@@ -197,19 +197,8 @@ def run_one(con, *, model: str, question: str) -> dict[str, Any]:
     trace = row.get("trace") if isinstance(row.get("trace"), dict) else {}
     mouth = trace.get("mouth") if isinstance(trace.get("mouth"), dict) else {}
     tools = row.get("tools_called") or []
-    status = _answer_status(row) if callable(_answer_status) else str(row.get("answer_status") or "")
     try:
-        status = _answer_status(
-            text=text,
-            evidence_count=int(row.get("evidence_count") or 0),
-            claim_bindings=row.get("claim_bindings"),
-            tools_called=tools,
-        )
-    except TypeError:
-        try:
-            status = str(_answer_status(row) or "")
-        except Exception:
-            status = str(row.get("answer_status") or "unknown")
+        status = str(_answer_status(row) or "unknown")
     except Exception:
         status = str(row.get("answer_status") or "unknown")
 
