@@ -118,6 +118,11 @@ def distill_materials(
     ]
     keep_idx = [i for i in keep_idx if 0 <= i < len(items)][:max_keep]
     unc_idx = [i for i in unc_idx if 0 <= i < len(items) and i not in keep_idx][:8]
+    # 模型只标 uncertain 时：升为 soft keep，避免 empty_keep 白跑一轮
+    if not keep_idx and unc_idx:
+        keep_idx = unc_idx[:max_keep]
+        unc_idx = []
+        meta["soft_from_uncertain"] = True
     if not keep_idx and not unc_idx:
         meta["reason"] = "empty_keep"
         return materials, meta
