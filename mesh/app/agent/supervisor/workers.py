@@ -468,7 +468,19 @@ def run_step(
             payload={
                 **{
                     k: payload.get(k)
-                    for k in ("empty", "user_auth_required", "meta", "source_tier")
+                    for k in (
+                        "empty",
+                        "user_auth_required",
+                        "meta",
+                        "source_tier",
+                        # 交叉/统计观测：供 mouth 提示、脚注、qa_log（勿只靠 text 猜）
+                        "mode",
+                        "cross_op",
+                        "cross_op_obs",
+                        "crm_metric",
+                        "n_hits",
+                        "answer",
+                    )
                     if k in payload
                 },
                 **ids,

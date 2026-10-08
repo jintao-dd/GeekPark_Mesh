@@ -612,6 +612,15 @@ def synthesize_work(
     )
     meta: dict[str, Any] = {"llm_used": False, "model": None, "source": "rule_columns"}
     material = materials_block(envelopes, planned_tools=planned_tools)
+    # 语义筛选题：检索后相关性闸（不按业务实体分流问句）
+    try:
+        from .. import relevance_gate as rgate
+
+        material, gmeta = rgate.distill_materials(user_text, material)
+        if gmeta.get("applied"):
+            meta["relevance_gate"] = gmeta
+    except Exception as e:
+        meta["relevance_gate_error"] = str(e)[:80]
     notes = []
     if budget_hit:
         notes.append(f"执行备注：预算触顶（{budget_hit}），材料可能不完整。")

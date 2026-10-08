@@ -120,6 +120,14 @@ _STICKY_CRM_DETAIL_RE = re.compile(
     r"(?:呢)?[?？!！。.\s]*$",
     re.I,
 )
+# 周报短追问（通用形态，不绑业务实体）
+_STICKY_PUBLISHED_RE = re.compile(
+    r"^(?:那|再|还有)?"
+    r"(?:详细吗|详细一点|再详细[点些]|展开说说|细一点|还有呢|还有吗|继续|然后呢"
+    r"|这个人呢|那个人呢|这家呢|那家呢|这条呢|那条呢)"
+    r"(?:呢)?[?？!！。.\s]*$",
+    re.I,
+)
 
 _STOP = frozenset(
     {
@@ -165,10 +173,20 @@ def is_crm_sticky_session(state: SessionContextState | None) -> bool:
     return str(getattr(state, "last_intent", "") or "").strip() == "crm_search"
 
 
+def is_published_sticky_session(state: SessionContextState | None) -> bool:
+    if state is None:
+        return False
+    fam = str(getattr(state, "last_source_family", "") or "").strip().lower()
+    if fam == "published":
+        return True
+    intent = str(getattr(state, "last_intent", "") or "").strip()
+    return intent in ("ask_published", "ask_relations", "list")
+
+
 def sticky_rewrite(
     user_text: str, state: SessionContextState | None
 ) -> tuple[str, dict[str, Any]]:
-    """短追问承接上轮 CRM 主题，改写成可检索问句。
+    """短追问承接上轮主题，改写成可检索问句。
 
     仅做会话结构粘性，不按业务实体关键词分流。
     """
@@ -176,23 +194,47 @@ def sticky_rewrite(
     meta: dict[str, Any] = {"sticky": False}
     if not state or not q:
         return (user_text or "").strip(), meta
-    if not is_crm_sticky_session(state):
-        return q, meta
-    if not _STICKY_CRM_DETAIL_RE.match(q):
-        return q, meta
-    base = str(getattr(state, "last_query", "") or "").strip()
-    if "详细沟通" in base or "Takes" in base:
-        topic = base
-    else:
-        topic = base or "思琪侧沟通"
-    rewritten = f"{topic}：请基于 Takes 给出详细沟通记录与跟进要点"
-    meta = {
-        "sticky": True,
-        "reason": "crm_detail_followup",
-        "rewritten_query": rewritten,
-        "original": q,
-    }
-    return rewritten, meta
+
+    # CRM 优先：Takes 详情粘性
+    if is_crm_sticky_session(state) and _STICKY_CRM_DETAIL_RE.match(q):
+        base = str(getattr(state, "last_query", "") or "").strip()
+        if "详细沟通" in base or "Takes" in base:
+            topic = base
+        else:
+            topic = base or "思琪侧沟通"
+        rewritten = f"{topic}：请基于 Takes 给出详细沟通记录与跟进要点"
+        meta = {
+            "sticky": True,
+            "reason": "crm_detail_followup",
+            "rewritten_query": rewritten,
+            "original": q,
+        }
+        return rewritten, meta
+
+    # 周报短追问：扩写上轮问句 + 活跃实体
+    if is_published_sticky_session(state) and _STICKY_PUBLISHED_RE.match(q):
+        base = str(getattr(state, "last_query", "") or "").strip()
+        ents = [
+            str(x).strip()
+            for x in (getattr(state, "active_entities", None) or [])
+            if str(x).strip()
+        ][:4]
+        ent_bit = "、".join(ents)
+        if not base and not ent_bit:
+            return q, meta
+        topic = base or ent_bit
+        if ent_bit and ent_bit not in topic:
+            topic = f"{topic}（关注：{ent_bit}）"
+        rewritten = f"{topic}：请继续补充相关已上线周报要点与可点链接"
+        meta = {
+            "sticky": True,
+            "reason": "published_followup",
+            "rewritten_query": rewritten,
+            "original": q,
+        }
+        return rewritten, meta
+
+    return q, meta
 
 
 def _topic_frame_from_query(q: str, intent_hint: str = "") -> str:

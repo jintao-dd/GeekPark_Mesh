@@ -372,7 +372,55 @@ def answer_preset(
     ans = str(out.get("display_text") or out.get("text") or "").strip()
     if answer_cache is not None:
         answer_cache[cache_key] = ans
+    # 推送→私聊轻桥：写入 dm:{open_id}，便于用户私聊短追问承接；
+    # 推送本身仍用独立 session_id，不污染同题多人采样。
+    if open_id and (q or ans):
+        try:
+            bridge_push_to_dm_session(
+                open_id=open_id,
+                question=q,
+                answer=ans,
+                mesh_user_id=int(uid) if uid is not None else None,
+            )
+        except Exception:
+            pass
     return q, ans
+
+
+def bridge_push_to_dm_session(
+    *,
+    open_id: str,
+    question: str,
+    answer: str,
+    mesh_user_id: int | None = None,
+) -> None:
+    """把最近一次推送 Q/A 写入私聊会话工作记忆（非企业事实缓存）。"""
+    oid = (open_id or "").strip()
+    if not oid:
+        return
+    from .agent import session_state as sstore
+
+    key = sstore.session_key_of(
+        channel="feishu_dm",
+        feishu_open_id=oid,
+        mesh_user_id=mesh_user_id,
+    )
+    st = sstore.load(key)
+    st.session_key = key
+    q = (question or "").strip()[:200]
+    a = (answer or "").strip()[:2000]
+    if q:
+        st.last_query = q
+        st.append_turn(role="user", text=q, route="push")
+    if a:
+        st.append_turn(role="assistant", text=a, route="push")
+    # 推送内容默认来自材料问答 → 按周报族粘性，便于「详细一点」
+    if not str(st.last_source_family or "").strip():
+        st.last_source_family = "published"
+    if not str(st.last_intent or "").strip():
+        st.last_intent = "ask_published"
+    st.conversation_mode = "enterprise"
+    sstore.save(st)
 
 
 def lookup_test_recipient(con) -> dict | None:

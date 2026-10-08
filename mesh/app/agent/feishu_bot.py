@@ -73,6 +73,7 @@ def _elog(msg: str, *args: Any) -> None:
 _DEDUP_LOCK = threading.Lock()
 _DEDUP: dict[str, float] = {}
 _DEDUP_TTL_S = 15 * 60
+# 共享 KV 去重：多 uvicorn worker / 多实例一致；进程 dict 仅作加速
 
 
 def _verification_token() -> str:
@@ -364,18 +365,47 @@ def _parse_mentions(raw: Any) -> list[dict[str, Any]]:
 
 
 def _dedup_seen(message_id: str) -> bool:
-    """True = 已处理过，应跳过。"""
+    """True = 已处理过，应跳过。
+
+    优先共享 KV（mesh_agent_kv kind=feishu_dedup），多 worker 一致；
+    KV 不可用时回退进程内 dict。
+    """
     mid = (message_id or "").strip()
     if not mid:
         return False
     now = time.time()
+    # 1) 进程内快路径
     with _DEDUP_LOCK:
-        # GC
         stale = [k for k, t in _DEDUP.items() if now - t > _DEDUP_TTL_S]
         for k in stale:
             _DEDUP.pop(k, None)
         if mid in _DEDUP:
             return True
+
+    # 2) 共享 KV：已存在 → 重复；否则写入
+    try:
+        from . import session_kv
+
+        existing = session_kv.read("feishu_dedup", mid)
+        if isinstance(existing, dict) and existing.get("seen"):
+            with _DEDUP_LOCK:
+                _DEDUP[mid] = now
+            return True
+        session_kv.write(
+            "feishu_dedup",
+            mid,
+            {"seen": 1, "at": now},
+        )
+        # 偶尔回收过期（尽力；失败忽略）
+        if hash(mid) % 32 == 0:
+            try:
+                session_kv.purge_expired("feishu_dedup", int(_DEDUP_TTL_S))
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    with _DEDUP_LOCK:
         _DEDUP[mid] = now
         return False
 

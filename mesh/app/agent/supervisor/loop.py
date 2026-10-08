@@ -223,6 +223,13 @@ def handle_turn(
     from .. import conversation as convmod
 
     raw_q = (user_text or "").strip()
+    # 会话内语气/偏好信号 → colleague_pref（供 mouth；非事实）
+    try:
+        from .. import colleague_core as ccore
+
+        ccore.apply_user_signal(session, raw_q)
+    except Exception:
+        pass
     q, sticky_meta = convmod.sticky_rewrite(raw_q, session)
     company = company_context.assemble(
         identity=identity,
@@ -290,6 +297,18 @@ def handle_turn(
         )
         if profile_block:
             company_block += "\n\n" + profile_block
+    except Exception:
+        pass
+
+    # 用户会话偏好（说短点 / 像同事）：进成文上下文
+    try:
+        pref = str(getattr(session, "colleague_pref", "") or "").strip()
+        if pref:
+            company_block += (
+                "\n\n## 本会话用户表达偏好（非事实）\n"
+                f"{pref}\n"
+                "成文时遵守；不要复读这条偏好给用户。\n"
+            )
     except Exception:
         pass
 

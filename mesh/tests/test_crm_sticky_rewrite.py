@@ -24,9 +24,23 @@ def test_sticky_rewrite_detail_followup():
 
 def test_sticky_rewrite_noop_without_crm_session():
     st = SessionContextState(last_query="英文站发了什么", last_source_family="published")
+    # 「有详细记录吗」仅 CRM 粘性形态；周报侧用「详细一点」等
     out, meta = conv.sticky_rewrite("有详细记录吗", st)
     assert meta.get("sticky") is False
     assert out == "有详细记录吗"
+
+
+def test_sticky_rewrite_published_followup():
+    st = SessionContextState(
+        last_query="英文站最近发了什么",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["英文站"],
+    )
+    out, meta = conv.sticky_rewrite("详细一点", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "published_followup"
+    assert "英文站" in out
 
 
 def test_update_state_sets_crm_source_family():
