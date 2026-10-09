@@ -103,10 +103,15 @@ def _guard_common(
     if not tool_allowed(permission, tool_id):
         return _deny(tool_id, "acl_denied")
 
-    # 禁止调用方偷偷塞 draft/raw surface
-    surface = str(args.get("fact_surface") or args.get("surface") or "published").lower()
-    if surface in ("draft", "raw", "unpublished", "source", "sources"):
-        return _deny(tool_id, "published_only")
+    # 禁止原文/敏感面；filtered_items / published 均可（published=过闸语料别名）
+    surface = str(
+        args.get("fact_surface") or args.get("surface") or "filtered_items"
+    ).lower()
+    if surface in ("raw", "source", "sources", "blocked"):
+        return _deny(tool_id, "raw_forbidden")
+    if surface in ("draft", "unpublished"):
+        # 旧参数名：曾表示读草稿原文；现一律拒绝，过闸条走默认 filtered_items
+        return _deny(tool_id, "raw_forbidden")
 
     # 禁止绕过 IssueRef：args.issue 必须与 Context 一致（或为空用 Context）
     req_issue = str(args.get("issue") or args.get("slug") or "").strip()

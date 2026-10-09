@@ -137,7 +137,7 @@ class PermissionDecision:
     data_visibility: dict[str, Any]
     query_scope: dict[str, Any]
     deny_reason: str = ""
-    published_only: bool = True
+    published_only: bool = False  # 历史字段；False=允许未上线过闸条，仍禁原文
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -146,7 +146,7 @@ class PermissionDecision:
             "data_visibility": dict(self.data_visibility),
             "query_scope": dict(self.query_scope),
             "deny_reason": self.deny_reason,
-            "published_only": True,
+            "published_only": bool(self.published_only),
         }
 
 

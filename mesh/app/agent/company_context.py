@@ -72,7 +72,7 @@ def _cc_cache_key(
             "primary": primary,
             "query": q,
             "team_focus": str((getattr(permission, "query_scope", None) or {}).get("team_focus") or "").strip(),
-            "published_only": bool((getattr(permission, "data_visibility", None) or {}).get("published_only", True)),
+            "published_only": bool(getattr(permission, "published_only", False)),
             "session_goal": str((getattr(session, "active_goal", None) or {}).get("summary", "")).strip()[:80],
             "session_team": str(getattr(session, "active_team", "") or "").strip()[:40],
             "org_digest": sorted(

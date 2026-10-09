@@ -31,17 +31,82 @@ def _scope_key(envelope: AgentEnvelope, identity: IdentityResult, issue_slug: st
     return base
 
 
-def _issue_published(con, slug: str) -> bool:
+def _issue_slug_candidates(slug: str) -> list[str]:
+    """兼容 2026-8-17 / 2026-08-17 等历史缺零写法。"""
     from ..issue_period import normalize_issue_slug
-    norm = normalize_issue_slug(slug) or slug
-    # 兼容历史库：先按规范化 slug 查，查不到再按原样查
-    for candidate in (norm, slug):
+    import re
+
+    raw = (slug or "").strip()
+    norm = normalize_issue_slug(raw) or raw
+    out: list[str] = []
+    for c in (norm, raw):
+        if c and c not in out:
+            out.append(c)
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})$", norm or "")
+    if m:
+        loose = f"{int(m.group(1))}-{int(m.group(2))}-{int(m.group(3))}"
+        if loose not in out:
+            out.append(loose)
+    return out
+
+
+def fetch_issue_row(con, slug: str):
+    """按规范/缺零 slug 查 issues 行；找不到返回 None。"""
+    from ..issue_period import normalize_issue_slug
+
+    for candidate in _issue_slug_candidates(slug):
         row = con.execute(
-            "SELECT status, published_json FROM issues WHERE slug=?",
+            "SELECT id, slug, status, published_json, date_start, date_end "
+            "FROM issues WHERE slug=?",
             (candidate,),
         ).fetchone()
-        if row:
-            break
+        if row is not None:
+            # 测试 FakeCon 可能返回缺列 dict；无 slug/status 则视为未命中
+            try:
+                has_slug = bool(row["slug"]) if "slug" in row.keys() else False
+            except Exception:
+                has_slug = isinstance(row, dict) and bool(row.get("slug"))
+            try:
+                has_status = "status" in row.keys()
+            except Exception:
+                has_status = isinstance(row, dict) and "status" in row
+            if has_slug or has_status or (
+                isinstance(row, dict) and ("published_json" in row or "status" in row)
+            ):
+                return row
+    norm = normalize_issue_slug(slug) or (slug or "").strip()
+    if not norm:
+        return None
+    try:
+        cur = con.execute(
+            "SELECT id, slug, status, published_json, date_start, date_end "
+            "FROM issues ORDER BY id DESC LIMIT 80"
+        )
+        rows = cur.fetchall() if hasattr(cur, "fetchall") else list(cur)
+    except Exception:
+        return None
+    for row in rows or []:
+        try:
+            rs = row["slug"]
+        except Exception:
+            rs = None
+        if normalize_issue_slug(rs) == norm:
+            return row
+    return None
+
+
+def _issue_exists(con, slug: str) -> str:
+    """返回规范化 slug；不存在则空。问答锚点不再要求 published。"""
+    from ..issue_period import normalize_issue_slug
+
+    row = fetch_issue_row(con, slug)
+    if not row:
+        return ""
+    return normalize_issue_slug(row["slug"]) or str(row["slug"] or "")
+
+
+def _issue_published(con, slug: str) -> bool:
+    row = fetch_issue_row(con, slug)
     if not row:
         return False
     if (row["status"] or "") != "published":
@@ -60,15 +125,29 @@ def _latest_published_slug(con) -> str:
     return normalize_issue_slug(row["slug"]) if row else ""
 
 
+def _latest_issue_slug(con) -> str:
+    """无已上线期时：用最近一期（含 draft）作上下文锚点。"""
+    from ..issue_period import normalize_issue_slug
+
+    row = con.execute(
+        "SELECT slug FROM issues ORDER BY date_end DESC, id DESC LIMIT 1"
+    ).fetchone()
+    return normalize_issue_slug(row["slug"]) if row else ""
+
+
 def resolve_issue_ref(con, envelope: AgentEnvelope) -> IssueRef:
-    """explicit → pinned → latest_published → none。draft/unpublished 不可作 IssueRef。"""
+    """explicit → pinned → latest_published → latest_issue → none。
+
+    期次锚点允许 draft；飞书问答读过闸条目，不要求 Publish。
+    """
     from ..issue_period import normalize_issue_slug
     explicit = normalize_issue_slug(envelope.explicit_issue)
     if explicit:
-        if _issue_published(con, explicit):
+        found = _issue_exists(con, explicit)
+        if found:
             return IssueRef(
                 mode="explicit",
-                slug=explicit,
+                slug=found,
                 locked=True,  # explicit 即锁定；latest 不自动 lock
                 epoch=1,
                 reason="explicit",
@@ -78,15 +157,16 @@ def resolve_issue_ref(con, envelope: AgentEnvelope) -> IssueRef:
             slug="",
             locked=False,
             epoch=0,
-            reason="explicit_not_published",
+            reason="explicit_not_found",
         )
 
     pinned = normalize_issue_slug(envelope.pinned_issue)
     if pinned:
-        if _issue_published(con, pinned):
+        found = _issue_exists(con, pinned)
+        if found:
             return IssueRef(
                 mode="pinned",
-                slug=pinned,
+                slug=found,
                 locked=False,
                 epoch=int(envelope.pinned_issue_epoch or 0),
                 reason="pinned",
@@ -108,7 +188,16 @@ def resolve_issue_ref(con, envelope: AgentEnvelope) -> IssueRef:
             epoch=0,
             reason="latest_published",
         )
-    return IssueRef(mode="none", slug="", locked=False, epoch=0, reason="no_published")
+    draftish = _latest_issue_slug(con)
+    if draftish:
+        return IssueRef(
+            mode="latest_published",  # 兼容下游 mode 名；实际可能是 draft
+            slug=draftish,
+            locked=False,
+            epoch=0,
+            reason="latest_issue",
+        )
+    return IssueRef(mode="none", slug="", locked=False, epoch=0, reason="no_issue")
 
 
 def chat_team_of(con, chat_id: str) -> str:

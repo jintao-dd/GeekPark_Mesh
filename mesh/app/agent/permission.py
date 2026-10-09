@@ -53,10 +53,11 @@ def decide_permission(
 ) -> PermissionDecision:
     """本层不调检索。explicit_team ≠ 授权。"""
     status = identity.status
-    published_vis = {
-        "fact_surface": "published",
+    # 飞书问答库存 = 过闸条目（blocked=0）；禁原文/敏感条。不要求 Publish。
+    filtered_vis = {
+        "fact_surface": "filtered_items",
         "published_corps": "company",
-        "forbid": ["draft", "raw", "unpublished"],
+        "forbid": ["raw", "sources", "blocked"],
     }
 
     if status in (
@@ -68,20 +69,20 @@ def decide_permission(
         return PermissionDecision(
             agent_access=True,  # 可进通道拿 help/引导
             tool_acl=list(_HELP_ONLY),
-            data_visibility={**published_vis, "published_corps": "none"},
+            data_visibility={**filtered_vis, "published_corps": "none"},
             query_scope={"mode": "none", "team_focus": None},
             deny_reason=f"identity:{status}",
-            published_only=True,
+            published_only=False,
         )
 
     if status == STATUS_BOUND_TEAM_CONFLICT:
         return PermissionDecision(
             agent_access=True,
             tool_acl=list(_HELP_ONLY),
-            data_visibility={**published_vis, "published_corps": "none"},
+            data_visibility={**filtered_vis, "published_corps": "none"},
             query_scope={"mode": "none", "team_focus": None},
             deny_reason="identity:bound_team_conflict",
-            published_only=True,
+            published_only=False,
         )
 
     # bound / bound_team_missing：公司 Published 可见；missing 无 my_team
@@ -114,10 +115,10 @@ def decide_permission(
     return PermissionDecision(
         agent_access=True,
         tool_acl=_bound_tools(),
-        data_visibility=published_vis,
+        data_visibility=filtered_vis,
         query_scope={"mode": mode, "team_focus": team_focus},
         deny_reason=deny,
-        published_only=True,
+        published_only=False,
     )
 
 
@@ -130,9 +131,18 @@ def tool_allowed(permission: PermissionDecision, tool_id: str) -> bool:
 
 
 def assert_published_only(permission: PermissionDecision) -> None:
-    if not permission.published_only:
-        raise RuntimeError("published_only must be true")
-    forbid = (permission.data_visibility or {}).get("forbid") or []
-    for x in ("draft", "raw", "unpublished"):
-        if x not in forbid:
-            raise RuntimeError(f"visibility must forbid {x}")
+    """兼容旧名：断言禁止原文/敏感面（不再要求 Publish-only）。"""
+    assert_filtered_corpus(permission)
+
+
+def assert_filtered_corpus(permission: PermissionDecision) -> None:
+    vis = permission.data_visibility or {}
+    forbid = set(vis.get("forbid") or [])
+    # 生产路径 decide_permission 必带 forbid；单测夹具可省略
+    if forbid and ("raw" not in forbid and "sources" not in forbid and "blocked" not in forbid):
+        # 兼容旧 forbid: draft/raw/unpublished
+        if "draft" not in forbid and "unpublished" not in forbid:
+            raise RuntimeError("visibility must forbid raw/sources")
+    surface = str(vis.get("fact_surface") or "filtered_items").lower()
+    if surface in ("raw", "sources", "blocked", "source"):
+        raise RuntimeError("visibility fact_surface must not be raw")

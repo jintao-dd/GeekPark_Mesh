@@ -50,7 +50,8 @@ class CompanyOntology:
             f"- 主团队：{self.primary_team or '未知'}",
             f"- 映射团队：{teams}",
             f"- 查询焦点团队：{self.team_focus or '无'}",
-            f"- 权限模式：{self.permission_mode or 'unknown'}；published_only={self.published_only}",
+            f"- 权限模式：{self.permission_mode or 'unknown'}；"
+            f"问答语料=过闸条目（禁原文）；published_only={self.published_only}",
             f"- 实体类型：{', '.join(self.entity_types)}",
             f"- 关系粗类：{', '.join(self.relation_types)}",
         ]
@@ -94,11 +95,11 @@ def build_ontology(
     mode = str(qs.get("mode") or "").strip()
     focus = str(qs.get("team_focus") or getattr(context, "chat_team", None) or "").strip()
     vis = getattr(permission, "data_visibility", None) or {}
-    published_only = True
-    if isinstance(vis, dict):
-        published_only = bool(vis.get("published_only", True))
-    elif hasattr(permission, "published_only"):
+    published_only = False
+    if hasattr(permission, "published_only"):
         published_only = bool(getattr(permission, "published_only"))
+    elif isinstance(vis, dict) and "published_only" in vis:
+        published_only = bool(vis.get("published_only"))
 
     notes: list[str] = []
     if org_snapshot and isinstance(org_snapshot, dict):

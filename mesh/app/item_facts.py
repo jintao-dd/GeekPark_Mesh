@@ -1,4 +1,8 @@
-"""条目级事实索引：发刊后从 publish 快照物化，供搜索/问答结构化召回。"""
+"""条目级事实索引：从过闸条目（blocked=0）物化，供搜索/问答结构化召回。
+
+Published 期优先用 publish 快照；草稿/未上线期用 live items。
+不读 sources 原文；blocked=1 / ⑤区永不进索引。
+"""
 from __future__ import annotations
 
 import json
@@ -134,7 +138,11 @@ def row_from_item(
 
 
 def reindex_item_facts(con, issue_id: int) -> int:
-    """仅从已发布期写入 item_facts；草稿/下线清空。返回写入条数。"""
+    """从 live 过闸条目写入 item_facts（draft/published 一律）；返回写入条数。
+
+    飞书问答库存 = blocked=0 且未 merge 的 items，不依赖 Preview/Publish 快照。
+    不读 sources 原文。
+    """
     from .issue_period import normalize_issue_slug
     row = con.execute(
         "SELECT id, slug, status, date_start, date_end FROM issues WHERE id=?",
@@ -145,12 +153,18 @@ def reindex_item_facts(con, issue_id: int) -> int:
     slug = normalize_issue_slug(row["slug"])
     con.execute("DELETE FROM item_facts WHERE issue_slug=?", (slug,))
     con.execute("DELETE FROM item_entity_facts WHERE issue_slug=?", (slug,))
-    if row["status"] != "published":
-        sync_fts(con)
-        return 0
     invalid = tuple(INVALID_OWNER_TEAMS)
     n = 0
-    for it in db.iter_index_items(con, issue_id):
+    # 始终读 live 过闸条（不用 publish 快照），保证抽取后即可问
+    for it in con.execute(
+        """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet,
+                  entities, roles, signals, source_label, pointer, blocked, owner_team,
+                  channel, merged_into, source_labels
+           FROM items
+           WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
+        (issue_id,),
+    ):
+        it = dict(it)
         ot = (it.get("owner_team") or "").strip()
         if not ot or ot in invalid:
             continue
@@ -213,8 +227,9 @@ def _insert_entity_rows(con, rec: dict, entities: list[str]) -> None:
 
 
 def reindex_all_item_facts(con) -> int:
+    """重建全部期次的过闸条目索引（含 draft，供飞书问答）。"""
     n = 0
-    for r in con.execute("SELECT id FROM issues WHERE status='published'"):
+    for r in con.execute("SELECT id FROM issues"):
         n += reindex_item_facts(con, r["id"])
     return n
 

@@ -1135,8 +1135,12 @@ def _add_issue_digest(add, data: dict) -> None:
 
 
 def reindex_issue(con, issue_id: int, *, items: bool = True, rebuild_chunks: bool = True):
-    """仅已上线期进入搜索语料；草稿/未上线先清索引，避免问答/搜索泄露。
-    items=False 时只重建 published_json 层（FTS/entity），不写 live items 到 item_facts。
+    """重建检索语料。
+
+    - item_facts：任意期次的过闸条目（blocked=0），含草稿；供飞书问答。
+    - search_fts / 周报五块：仅 Published 的 published_json；草稿不写叙事 FTS。
+    - 永不索引 sources 原文或 blocked 条。
+    items=False 时只重建 published_json 层（FTS/entity），不写 items → item_facts。
     rebuild_chunks=False 时跳过 chunk_index（Publish 可异步补建）。
     """
     from . import tokenize as tok
@@ -1151,6 +1155,7 @@ def reindex_issue(con, issue_id: int, *, items: bool = True, rebuild_chunks: boo
     con.execute("DELETE FROM search_fts WHERE issue_slug=?", (slug,))
     if row["status"] != "published" or not (row["published_json"] or "").strip():
         from . import item_facts, chunk_index
+        # 草稿：无周报叙事 FTS；过闸条目仍进 item_facts 供飞书问答
         item_facts.reindex_item_facts(con, issue_id)
         reindex_entity_facts(con, issue_id)
         if rebuild_chunks:

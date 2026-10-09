@@ -280,14 +280,16 @@ def test_latest_published_fallback(db_ready):
     assert r["context"]["issue_ref"]["locked"] is False
 
 
-def test_explicit_draft_issue_rejected(db_ready):
+def test_explicit_draft_issue_allowed_as_anchor(db_ready):
+    """草稿期可作为 IssueRef 锚点；问答读过闸条目，不要求 Publish。"""
     r = _run(
         "本周进展",
         feishu_open_id="ou_bound",
         explicit_issue="2026-9-01",
     )
-    assert r["context"]["issue_ref"]["mode"] == "none"
-    assert r["context"]["issue_ref"]["reason"] == "explicit_not_published"
+    assert r["context"]["issue_ref"]["mode"] == "explicit"
+    assert r["context"]["issue_ref"]["slug"] in ("2026-9-01", "2026-09-01")
+    assert r["context"]["issue_ref"]["reason"] == "explicit"
 
 
 def test_empty_result_no_second_data_tool(db_ready):
@@ -409,7 +411,7 @@ def test_tool_defends_draft_surface_and_issue_bypass(db_ready):
             context,
             {"q": "x", "fact_surface": "draft"},
         )
-        assert r1.denied and r1.error == "published_only"
+        assert r1.denied and r1.error == "raw_forbidden"
 
         r2 = toolsmod.invoke_tool(
             "ask.published",

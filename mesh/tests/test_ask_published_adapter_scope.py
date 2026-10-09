@@ -54,9 +54,22 @@ class _FakeCon:
     def execute(self, sql, params=()):
         class R:
             def fetchone(self_inner):
-                if "published_json" in sql:
-                    return {"status": "published", "published_json": "{}"}
+                if "FROM issues" in sql or "from issues" in sql.lower():
+                    return {
+                        "id": 1,
+                        "slug": "2026-09-08",
+                        "status": "published",
+                        "published_json": "{}",
+                        "date_start": "2026-09-01",
+                        "date_end": "2026-09-08",
+                    }
+                if "COUNT(*)" in sql or "count(*)" in sql.lower():
+                    return {"c": 1}
                 return {"date_start": "2026-09-01", "date_end": "2026-09-08"}
+
+            def fetchall(self_inner):
+                one = self_inner.fetchone()
+                return [one] if one else []
 
         return R()
 

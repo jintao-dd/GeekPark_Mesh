@@ -1,6 +1,6 @@
-"""Agent Tool → Mesh 真实 Published 能力（非 stub）。
+"""Agent Tool → Mesh 真实检索能力（非 stub）。
 
-ask.published      → ask_engine.prepare（Published-only AskScope）
+ask.published      → ask_engine.prepare（过闸条目语料；工具名历史兼容）
 ask.relations_summary → published_json + relation_display.reader_visible
 
 不在此扩 Planner/ReAct；Answer 优先用 prepare.direct_answer，
@@ -271,15 +271,58 @@ def _linked_title(title: str, urls: list[str]) -> str:
     return f"[{label}]({u})"
 
 
+def _issue_status_map(con, contexts: list[dict]) -> dict[str, str]:
+    """slug → status；供成文区分已上线 vs 仅过闸未上线。"""
+    from ..issue_period import normalize_issue_slug
+
+    slugs: set[str] = set()
+    for ctx in contexts or []:
+        if not isinstance(ctx, dict):
+            continue
+        raw = ctx.get("issue_slug") or ctx.get("期号") or ctx.get("issue") or ""
+        s = normalize_issue_slug(str(raw or "").strip())
+        if s:
+            slugs.add(s)
+    out: dict[str, str] = {}
+    if not slugs or con is None:
+        return out
+    for s in list(slugs)[:40]:
+        try:
+            from .context import fetch_issue_row
+
+            r = fetch_issue_row(con, s)
+        except Exception:
+            r = None
+        if r is not None:
+            try:
+                st = r["status"] if "status" in r.keys() else None
+            except Exception:
+                st = None
+            if st is None and isinstance(r, dict):
+                st = r.get("status")
+            if st is not None:
+                out[s] = str(st or "")
+    return out
+
+
 def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
     """用 items 表补全正文/团队/角色/链接，避免成文只剩标题词。"""
     import json
 
+    from ..issue_period import normalize_issue_slug
+
+    status_map = _issue_status_map(con, contexts or [])
     out: list[dict] = []
     for ctx in contexts or []:
         if not isinstance(ctx, dict):
             continue
         row = dict(ctx)
+        raw_slug = row.get("issue_slug") or row.get("期号") or row.get("issue") or ""
+        nslug = normalize_issue_slug(str(raw_slug or "").strip())
+        if nslug and nslug in status_map:
+            row["issue_status"] = status_map[nslug]
+            if status_map[nslug] != "published":
+                row["语料状态"] = "已过滤材料·尚未上线周报"
         iid = row.get("条目ID") or row.get("item_id")
         body = str(row.get("内容") or row.get("body") or "").strip()
         team = str(row.get("归属团队") or row.get("团队") or "").strip()
@@ -416,6 +459,11 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         bits = []
         if issue:
             bits.append(f"[{issue}]")
+        st = str(ctx.get("语料状态") or "").strip()
+        if st:
+            bits.append(st)
+        elif str(ctx.get("issue_status") or "") not in ("", "published"):
+            bits.append("已过滤材料·尚未上线周报")
         # 完整 URL 直接嵌进标题 Markdown，不再用「链接:」字段（避免成文禁字段时丢链）
         if title:
             bits.append(_linked_title(title, urls))
@@ -438,8 +486,24 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         if len(lines) >= max_items:
             break
     if not lines:
-        return "未在已上线周报中找到与问题直接相关的记录。"
-    head = f"根据已上线语料（与「{q[:40]}」相关）："
+        return "未在过闸材料中找到与问题直接相关的记录。"
+    has_unpub = False
+    for c in contexts or []:
+        if not isinstance(c, dict) or _is_query_meta_ctx(c):
+            continue
+        if str(c.get("语料状态") or "").strip():
+            has_unpub = True
+            break
+        if str(c.get("issue_status") or "") not in ("", "published"):
+            has_unpub = True
+            break
+    if has_unpub:
+        head = (
+            f"根据过闸条目语料（与「{q[:40]}」相关；"
+            "含尚未上线周报的已过滤材料，引用时不得称为已上线周报结论）："
+        )
+    else:
+        head = f"根据过闸条目语料（与「{q[:40]}」相关）："
     return head + "\n" + "\n".join(lines)
 
 
@@ -510,36 +574,76 @@ def ask_published(
     context: AgentContext,
     args: dict[str, Any],
 ) -> ToolResult:
-    """真实 Published 检索 + Temporal Phase 1 成文约束。"""
+    """过闸条目检索（blocked=0）+ Temporal 成文约束；不要求 Publish。"""
     from . import temporal as temporal_mod
     from .temporal import TimeSemantics
 
     slug = (context.issue_ref.slug if context.issue_ref else "") or ""
-    if context.issue_ref and context.issue_ref.mode != "none":
-        row = con.execute(
-            "SELECT status, published_json FROM issues WHERE slug=?", (slug,)
-        ).fetchone()
-        if not row or row["status"] != "published" or not (row["published_json"] or "").strip():
-            return _deny_local("ask.published", "issue_not_published")
+    issue_status = ""
+    db_slug = slug
+    if context.issue_ref and context.issue_ref.mode != "none" and slug:
+        from .context import fetch_issue_row
+
+        row = fetch_issue_row(con, slug)
+        if not row:
+            return _deny_local("ask.published", "issue_not_found")
+        try:
+            db_slug = str(row["slug"] or slug)
+        except (KeyError, TypeError):
+            db_slug = slug
+        try:
+            issue_status = str(row["status"] or "")
+        except (KeyError, TypeError):
+            issue_status = ""
+        try:
+            issue_id = row["id"]
+        except (KeyError, TypeError):
+            issue_id = None
+        # 钉定期次：须有过闸条目（或已上线叙事）；无材料则空答而非「必须 published」
+        n_ok = 1
+        if issue_id is not None:
+            n_filtered = con.execute(
+                "SELECT COUNT(*) c FROM items WHERE issue_id=? AND COALESCE(blocked,0)=0 "
+                "AND merged_into IS NULL",
+                (issue_id,),
+            ).fetchone()
+            try:
+                n_ok = int((n_filtered["c"] if n_filtered is not None else 0) or 0)
+            except (KeyError, TypeError, ValueError):
+                n_ok = 1
+        try:
+            pub_json = row["published_json"] or ""
+        except (KeyError, TypeError):
+            pub_json = ""
+        has_pub = bool(str(pub_json).strip()) and issue_status == "published"
+        if n_ok == 0 and not has_pub:
+            return ToolResult(
+                ok=True,
+                tool_id="ask.published",
+                payload={
+                    "answer": (
+                        f"期次 {db_slug} 尚无过闸后的可引用条目"
+                        "（可能未完成抽取，或均被敏感规则拦截）。"
+                    ),
+                    "mode": "none",
+                    "n_hits": 0,
+                    "issue": db_slug,
+                    "issue_status": issue_status,
+                    "corpus": "filtered_items",
+                },
+                evidence_refs=[],
+                claim_bindings=[
+                    ClaimBinding(
+                        claim="无过闸条目",
+                        evidence_refs=[],
+                        status="unsupported",
+                        reason="no_filtered_items",
+                    )
+                ],
+            )
     elif not slug:
-        return ToolResult(
-            ok=True,
-            tool_id="ask.published",
-            payload={
-                "answer": "当前没有可引用的已上线期次。",
-                "mode": "none",
-                "n_hits": 0,
-            },
-            evidence_refs=[],
-            claim_bindings=[
-                ClaimBinding(
-                    claim="无可用 IssueRef",
-                    evidence_refs=[],
-                    status="unsupported",
-                    reason="no_issue_ref",
-                )
-            ],
-        )
+        # 无锚点时仍可跨期检索 item_facts；仅提示无 IssueRef
+        issue_status = ""
 
     # Supervisor 写 query；旧路径写 q。二者都要认。
     raw = str(args.get("q") or args.get("query") or context.text or "").strip()
@@ -655,7 +759,7 @@ def ask_published(
             else:
                 answer = _summary_from_contexts(contexts, q)
     if not answer:
-        answer = "未在已上线周报中找到与问题直接相关的记录。"
+        answer = "未在过闸材料中找到与问题直接相关的记录。"
 
     answer = temporal_mod.apply_hard_rules(answer, sem)
     # mouth 成文用的完整材料（含团队/正文），与 answer 摘要分离
@@ -686,6 +790,14 @@ def ask_published(
         and not (materials or "").strip()
         and mode_out not in ("temporal_direct", "claim_support_abstain", "stats", "cross")
     )
+    if not issue_status and slug:
+        try:
+            _st = con.execute(
+                "SELECT status FROM issues WHERE slug=?", (slug,)
+            ).fetchone()
+            issue_status = str((_st or {}).get("status") or "") if _st else ""
+        except Exception:
+            pass
     return ToolResult(
         ok=True,
         tool_id="ask.published",
@@ -696,6 +808,8 @@ def ask_published(
             "n_hits": n_hits,
             "n_context": prepared.get("n_context"),
             "issue": slug,
+            "issue_status": issue_status,
+            "corpus": "filtered_items",
             "search_q": prepared.get("search_q") or q,
             "latency_ms": prepared.get("latency_ms"),
             "team_scope": prepared.get("team_scope") or scope.team_filter,

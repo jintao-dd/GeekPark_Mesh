@@ -2612,14 +2612,16 @@ def source_extract(request: Request, sid: int):
     issue_id = s["issue_id"]
     st = con.execute("SELECT status FROM issues WHERE id=?", (issue_id,)).fetchone()
     if st and st["status"] == "published":
-        # 已上线语料：Ask/读者只认发布快照。重抽只改 live items + 标草稿失效，不改公开索引。
+        # 已上线：读者页/search_fts 仍认发布快照；过闸 live items 同步进 item_facts 供飞书问答。
         db.mark_draft_stale(con, issue_id)
+    from . import item_facts
+    item_facts.reindex_item_facts(con, issue_id)
     con.commit(); con.close()
     _ASK_CACHE.clear()
     if st and st["status"] == "published":
         return _flash_redirect(
             f"/admin/source/{sid}",
-            "已重新抽取（读者页与 Ask 仍为上次上线版本；请生成草稿并由 Owner 重新上线后才会更新公开内容）。",
+            "已重新抽取（读者页仍为上次上线版本；飞书问答已按过闸条目更新。重新上线后才会更新公开读刊页）。",
         )
     return RedirectResponse(f"/admin/source/{sid}", status_code=302)
 
@@ -2643,6 +2645,8 @@ def extract_all(request: Request, slug: str):
     r = con.execute("SELECT id FROM issues WHERE slug=?", (slug,)).fetchone()
     if r:
         merge.apply_merge(con, r["id"])
+        from . import item_facts
+        item_facts.reindex_item_facts(con, r["id"])
         con.commit()
     con.close()
     return RedirectResponse(f"/admin/issue/{slug}", status_code=302)

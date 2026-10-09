@@ -422,11 +422,14 @@ def _run(slug: str, token: int = 0) -> None:
         _mark(slug, "trace-keep", f"留痕 {blocked} 条")
 
         kept = con.execute("SELECT COUNT(*) c FROM items WHERE issue_id=? AND blocked=0 AND merged_into IS NULL", (iid,)).fetchone()["c"]
-        _mark(slug, "draft-save", f"条目 {kept}")
         # 挖掘完成后旧草稿失效，必须重新「生成周报草稿」才能上线
         if not _is_current(slug, token):
             return
         db.mark_draft_stale(con, iid)
+        # 过闸条目立刻进问答索引（不依赖 Preview/Publish）
+        from . import item_facts
+        n_ask = item_facts.reindex_item_facts(con, iid)
+        _mark(slug, "draft-save", f"条目 {kept} · 问答索引 {n_ask}")
         con.commit()
         final = "degraded" if resilience.skipped else "ok"
         msg_extra = resilience.summary_message(ok_units=ok_sources, unit_label="来源")
