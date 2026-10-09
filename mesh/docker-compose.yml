@@ -34,10 +34,8 @@ services:
       MESH_DB_URL: postgresql://${POSTGRES_USER:-mesh}:${POSTGRES_PASSWORD:-mesh}@postgres:5432/${POSTGRES_DB:-mesh}
       MESH_UVICORN_WORKERS: ${MESH_UVICORN_WORKERS:-1}
       MESH_JOB_INLINE: "0"
-      # 飞书：首字流式推到同一张卡（关则思考卡+新答案卡）
-      FEISHU_TRUE_STREAM: ${FEISHU_TRUE_STREAM:-1}
-      FEISHU_STREAM_OPEN_CHARS: ${FEISHU_STREAM_OPEN_CHARS:-1}
-      FEISHU_STREAM_STEP_CHARS: ${FEISHU_STREAM_STEP_CHARS:-12}
+      # 飞书：默认关生成期真流式；终稿另发答案卡流式上屏
+      FEISHU_TRUE_STREAM: ${FEISHU_TRUE_STREAM:-0}
       # 全员高峰：单 worker 下进程槽须 ≥ GLOBAL，否则 128 用不满
       MESH_ASK_LLM_CONCURRENCY: ${MESH_ASK_LLM_CONCURRENCY:-128}
       MESH_ASK_LLM_GLOBAL: ${MESH_ASK_LLM_GLOBAL:-128}

@@ -12,6 +12,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -41,12 +42,12 @@ log = logging.getLogger("mesh.feishu_bot")
 
 
 def _true_stream_enabled() -> bool:
-    """飞书答案上屏开关（FEISHU_TRUE_STREAM）。
+    """生成期真流式（边生成边改思考卡）。默认关。
 
-    开启后：终答 mouth 出字即往同一张思考卡流式推送，收尾不再另发答案卡。
-    默认开；FEISHU_TRUE_STREAM=0 可关回「思考卡 + 新答案卡」。
+    产品路径：思考卡空转 → 终稿就绪后另发答案卡并流式上屏。
+    FEISHU_TRUE_STREAM=1 可回到旧的「同卡边生成边推」。
     """
-    flag = (os.environ.get("FEISHU_TRUE_STREAM") or "1").strip().lower()
+    flag = (os.environ.get("FEISHU_TRUE_STREAM") or "0").strip().lower()
     return flag in ("1", "true", "yes", "on")
 
 
@@ -57,13 +58,22 @@ def _stream_int(name: str, default: int) -> int:
         return default
 
 
-# 混合流：默认首字即开播；续推步长/间隔可用环境变量调。
-# FEISHU_STREAM_OPEN_CHARS / FEISHU_STREAM_STEP_CHARS / FEISHU_STREAM_MIN_INTERVAL_MS
+# 仅 FEISHU_TRUE_STREAM=1 时使用（同卡边生成边推）
 _STREAM_OPEN_CHARS = _stream_int("FEISHU_STREAM_OPEN_CHARS", 1)
 _STREAM_STEP_CHARS = _stream_int("FEISHU_STREAM_STEP_CHARS", 12)
 _STREAM_MIN_INTERVAL_S = max(
     0.05, _stream_int("FEISHU_STREAM_MIN_INTERVAL_MS", 100) / 1000.0
 )
+
+# 与 runtime 「新对话」指令一致：不发思考卡，直接流式短回
+_RESET_CMD_RE = re.compile(
+    r"^\s*(新对话|清空对话|清空会话|清除上下文|忘掉刚才|重新开始|reset(?:\s*chat)?)\s*[。.!！]?\s*$",
+    re.I,
+)
+
+
+def _is_reset_conversation_cmd(text: str) -> bool:
+    return bool(_RESET_CMD_RE.match(str(text or "").strip()))
 
 # 保证 docker logs 能看到（uvicorn 下未单独配 handler 时也可能丢）
 _uv = logging.getLogger("uvicorn.error")
@@ -518,6 +528,108 @@ def _schedule_stage_ticker(
     threading.Thread(target=_run, name="feishu-stage-tick", daemon=True).start()
 
 
+def _paint_card_body(
+    *,
+    card_id: str,
+    seq: feishu_api.CardSeq,
+    body: str,
+    card_lock: threading.Lock,
+    chunked: bool = False,
+) -> None:
+    """把终稿流式刷到已发送的 CardKit 卡片上，再关 streaming。"""
+    text = (body or "").strip() or " "
+    try:
+        with card_lock:
+            feishu_api.update_card_settings(
+                card_id=card_id,
+                settings={
+                    "config": {
+                        "streaming_mode": True,
+                        "streaming_config": feishu_cards.streaming_config(),
+                        "summary": {"content": text[:36] or "Mesh"},
+                    }
+                },
+                sequence=seq.next(),
+            )
+    except Exception as e:
+        log.debug("feishu paint streaming_config skip: %s", e)
+    try:
+        prefixes = (
+            feishu_cards.fake_stream_prefixes(text, min_chunk=12)
+            if chunked
+            else [text]
+        )
+        for prefix in prefixes:
+            with card_lock:
+                feishu_api.stream_card_text(
+                    card_id=card_id,
+                    element_id=feishu_cards.BODY_ELEMENT_ID,
+                    content=prefix,
+                    sequence=seq.next(),
+                )
+            if chunked and prefix != prefixes[-1]:
+                time.sleep(0.04)
+        time.sleep(min(2.0, max(0.2, feishu_cards.estimate_typewriter_seconds(text))))
+    except feishu_api.StreamingModeClosedError:
+        pass
+    except Exception as e:
+        log.warning("feishu paint stream skip: %s", e)
+    try:
+        with card_lock:
+            feishu_api.update_card_settings(
+                card_id=card_id,
+                settings={
+                    "config": {
+                        "streaming_mode": False,
+                        "summary": {"content": text[:36] or "Mesh"},
+                    }
+                },
+                sequence=seq.next(),
+            )
+    except Exception as e:
+        log.warning("feishu paint close streaming skip: %s", e)
+
+
+def _send_streaming_answer_card(
+    *,
+    payload: dict[str, Any],
+    display_text: str,
+    query: str,
+    card_lock: threading.Lock,
+    chunked: bool = False,
+) -> dict[str, Any]:
+    """新发一张答案卡，并把终稿流式上屏（触发飞书通知）。"""
+    body = (display_text or "").strip() or "这期没捞到可引用的证据。"
+    receive_id, rid_type = _receive_target(payload or {})
+    # 占位正文，随后 stream 刷终稿（新 card_id，避免 binding 超限）
+    entity = feishu_cards.answer_card_v2(display_text=" ", query=query, streaming=True)
+    answer_card_id = feishu_api.create_card_entity(entity)
+    sent = feishu_api.send_card_entity(
+        receive_id=receive_id,
+        receive_id_type=rid_type,
+        card_id=answer_card_id,
+    )
+    seq = feishu_api.CardSeq(1)
+    _paint_card_body(
+        card_id=answer_card_id,
+        seq=seq,
+        body=body,
+        card_lock=card_lock,
+        chunked=chunked,
+    )
+    _elog(
+        "answer card streamed message_id=%s answer_card_id=%s chars=%s chunked=%s",
+        sent.get("message_id"),
+        answer_card_id,
+        len(body),
+        chunked,
+    )
+    return {
+        "message_id": str(sent.get("message_id") or ""),
+        "card_id": answer_card_id,
+    }
+
+
 def _finalize_cardkit(
     *,
     card_id: str,
@@ -533,11 +645,8 @@ def _finalize_cardkit(
 ) -> None:
     """完成回答。
 
-    streamed=True（FEISHU_TRUE_STREAM）：混合流收尾——以「飞书上实际推过的正文」为准补齐终稿，
-    再关 streaming；不整卡换模板、不发新卡。
-
-    关键：必须用 pushed_text（真推过的），不能用 streamed_text/final_acc（内存全文）。
-    否则会出现：短答从未开播 → 卡死在思考文案；或末段未推 → 用户看到截断。
+    默认（streamed=False）：关掉思考卡 streaming → 新发答案卡并流式刷终稿。
+    streamed=True（FEISHU_TRUE_STREAM 同卡边生成）：只补齐/关闭，不发新卡。
     """
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
 
@@ -553,7 +662,6 @@ def _finalize_cardkit(
                         content=body,
                         sequence=seq.next(),
                     )
-                # 给客户端一点时间把终稿画完再关 streaming，避免「写到一半被掐断」
                 time.sleep(min(0.55, max(0.2, feishu_cards.estimate_typewriter_seconds(body))))
         except feishu_api.StreamingModeClosedError:
             pass
@@ -571,8 +679,7 @@ def _finalize_cardkit(
             log.warning("feishu stream close streaming skip: %s", e)
         return
 
-    # ===== 非流式（原逻辑）：发一张全新答案卡触发通知 =====
-    # 1) 先关闭 streaming（避免后续操作命中 300309）
+    # 思考卡收尾：关 streaming，保留思考卡不改成答案
     with card_lock:
         try:
             feishu_api.update_card_settings(
@@ -580,35 +687,25 @@ def _finalize_cardkit(
                 settings={
                     "config": {
                         "streaming_mode": False,
-                        "summary": {"content": body.strip()[:36] or "Mesh"},
+                        "summary": {"content": "Mesh"},
                     }
                 },
                 sequence=seq.next(),
             )
         except Exception as e:
-            log.warning("feishu close streaming skip: %s", e)
+            log.warning("feishu close thinking streaming skip: %s", e)
 
-    # 2) 发送一张全新的答案卡片（作为新消息，会触发飞书通知）
-    # 必须使用新的 card_id：飞书对同一 card_id 的绑定次数有限制，复用旧 ID 会触发
-    # 200780 "card binding biz count over limit"，导致答案发不出去。
-    final = feishu_cards.answer_card_v2(display_text=body, query=query, streaming=False)
     try:
-        receive_id, rid_type = _receive_target(payload or {})
-        answer_card_id = feishu_api.create_card_entity(final)
-        sent = feishu_api.send_card_entity(
-            receive_id=receive_id,
-            receive_id_type=rid_type,
-            card_id=answer_card_id,
-        )
-        _elog(
-            "answer card sent message_id=%s answer_card_id=%s old_card_id=%s",
-            sent.get("message_id"),
-            answer_card_id,
-            card_id,
+        _send_streaming_answer_card(
+            payload=payload or {},
+            display_text=body,
+            query=query,
+            card_lock=card_lock,
+            chunked=False,
         )
     except Exception as e:
-        log.warning("feishu send answer card failed: %s", e)
-        # fallback：如果发新消息失败，至少把原卡片更新为答案
+        log.warning("feishu send streaming answer card failed: %s", e)
+        final = feishu_cards.answer_card_v2(display_text=body, query=query, streaming=False)
         with card_lock:
             feishu_api.update_card_entity(
                 card_id=card_id, card=final, sequence=seq.next()
@@ -642,7 +739,10 @@ def _finalize_legacy(
 
 
 def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
-    """后台任务：阶段态思考卡 → Agent → 假流式终答（CardKit 优先）。"""
+    """后台任务：思考卡空转 → Agent 出终稿 → 新答案卡流式上屏。
+
+    新对话 / 灰度友好拒绝：不发思考卡，直接流式推短文。
+    """
     from .. import db
 
     query = str(payload.get("text") or "")
@@ -655,11 +755,96 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
     progress_holder: list[str] = []
     d: dict[str, Any] = {}
     reply = ""
+    skip_thinking = False
     # 阶段耗时埋点：毫秒级，统一在 finalize 时输出
     timings: dict[str, int] = {}
     t0 = time.time()
     try:
-        if feishu_api.bot_reply_enabled():
+        # ---- 早闸：灰度拒 / 新对话 → 不发思考卡 ----
+        early_con = db.connect()
+        try:
+            from . import dm_canary as dm_canary_mod
+
+            blocked, refuse_early = dm_canary_mod.maybe_refuse(early_con, payload)
+            if blocked:
+                skip_thinking = True
+                reply = refuse_early
+                d = {
+                    "text": reply,
+                    "display_text": reply,
+                    "intent": "refuse",
+                    "refused": True,
+                    "deny_reason": "dm_canary",
+                    "trace": {"dm_canary": True},
+                    "context": {},
+                }
+                if feishu_api.bot_reply_enabled():
+                    try:
+                        out = _send_streaming_answer_card(
+                            payload=payload,
+                            display_text=reply,
+                            query=query,
+                            card_lock=card_lock,
+                            chunked=True,
+                        )
+                        card_message_id = out.get("message_id") or ""
+                        card_id = out.get("card_id") or ""
+                        mode = "cardkit"
+                    except Exception as e:
+                        log.warning("feishu canary direct stream failed: %s", e)
+                        receive_id, rid_type = _receive_target(payload)
+                        sent = feishu_api.send_message(
+                            receive_id=receive_id,
+                            receive_id_type=rid_type,
+                            msg_type="interactive",
+                            content=feishu_cards.answer_card(
+                                display_text=reply, query=query
+                            ),
+                        )
+                        card_message_id = str(sent.get("message_id") or "")
+                        mode = "legacy"
+                try:
+                    from .. import qa_log
+
+                    qa_log.record_answer(
+                        early_con,
+                        envelope={
+                            "channel": payload.get("channel") or "",
+                            "feishu_open_id": payload.get("feishu_open_id") or "",
+                            "chat_id": payload.get("chat_id") or "",
+                            "session_id": "",
+                        },
+                        answer=d,
+                        question=query,
+                        latency_ms=int((time.time() - t0) * 1000),
+                        request_id=str(payload.get("inbound_message_id") or ""),
+                    )
+                    early_con.commit()
+                except Exception as _e:
+                    log.debug("qa_log canary record skip: %s", _e)
+                timings["job_ms"] = int((time.time() - t0) * 1000)
+                _elog(
+                    "feishu canary direct stream finished total_ms=%s",
+                    timings["job_ms"],
+                )
+                return {
+                    "ok": True,
+                    "reply_text": reply,
+                    "card_message_id": card_message_id,
+                    "card_id": card_id,
+                    "mode": mode,
+                    "answer": d,
+                    "timings": timings,
+                    "skip_thinking": True,
+                }
+        finally:
+            early_con.close()
+
+        if _is_reset_conversation_cmd(query):
+            skip_thinking = True
+
+        answer_started = threading.Event()
+        if feishu_api.bot_reply_enabled() and not skip_thinking:
             receive_id, rid_type = _receive_target(payload)
             if feishu_api.cardkit_enabled():
                 try:
@@ -701,8 +886,6 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 card_id,
                 timings["thinking_ms"],
             )
-            # 真流式：答案首个 chunk 到达后置位，通知进度 ticker/刷新让出 mesh_body
-            answer_started = threading.Event()
             _schedule_stage_ticker(
                 mode=mode,
                 query=query,
@@ -714,10 +897,11 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 progress_holder=progress_holder,
                 answer_started=answer_started,
             )
-        else:
+        elif not feishu_api.bot_reply_enabled():
             log.warning("feishu bot reply disabled; skip outbound")
             _elog("bot reply disabled; skip outbound")
-            answer_started = threading.Event()
+        else:
+            _elog("skip thinking card reason=reset_cmd")
 
         # progress 节流：合并高频 label，最多 1 秒刷新一次卡片
         _progress_state = {
@@ -997,7 +1181,32 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
         t_finalize = time.time()
         if feishu_api.bot_reply_enabled():
             done.set()
-            if mode == "cardkit" and card_id:
+            answer_started.set()
+            if skip_thinking:
+                # 新对话等短回：无思考卡，直接流式答案卡
+                try:
+                    out = _send_streaming_answer_card(
+                        payload=payload,
+                        display_text=reply,
+                        query=query,
+                        card_lock=card_lock,
+                        chunked=True,
+                    )
+                    card_message_id = out.get("message_id") or card_message_id
+                    card_id = out.get("card_id") or card_id
+                    mode = "cardkit"
+                except Exception as e:
+                    log.warning("feishu direct stream answer failed: %s", e)
+                    receive_id, rid_type = _receive_target(payload)
+                    card_message_id = _finalize_legacy(
+                        message_id="",
+                        display_text=reply,
+                        query=query,
+                        card_lock=card_lock,
+                        receive_id=receive_id,
+                        rid_type=rid_type,
+                    )
+            elif mode == "cardkit" and card_id:
                 _finalize_cardkit(
                     card_id=card_id,
                     seq=seq,

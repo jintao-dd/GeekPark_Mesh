@@ -129,10 +129,10 @@ def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str
 
 
 def streaming_config() -> dict[str, Any]:
-    # 答案侧：匀速打字机（与 estimate_typewriter_seconds 对齐）
+    # 终稿答案卡：匀速打字机（一次推全文，客户端按步上屏；与 estimate 对齐）
     return {
-        "print_frequency_ms": {"default": 15, "android": 15, "ios": 15, "pc": 15},
-        "print_step": {"default": 80, "android": 80, "ios": 80, "pc": 80},
+        "print_frequency_ms": {"default": 18, "android": 18, "ios": 18, "pc": 18},
+        "print_step": {"default": 16, "android": 16, "ios": 16, "pc": 16},
         "print_strategy": "fast",
     }
 
@@ -306,9 +306,9 @@ def error_card(*, message: str, query: str = "") -> dict[str, Any]:
 def estimate_typewriter_seconds(text: str) -> float:
     """粗估打字机上屏秒数（与 streaming_config 答案侧对齐）。"""
     n = max(1, len(text or ""))
-    step = 80
-    freq_ms = 15
-    return min(1.2, max(0.15, (n / step) * (freq_ms / 1000.0)))
+    step = 16
+    freq_ms = 18
+    return min(2.5, max(0.2, (n / step) * (freq_ms / 1000.0)))
 
 
 def fake_stream_prefixes(text: str, *, min_chunk: int = 48) -> list[str]:

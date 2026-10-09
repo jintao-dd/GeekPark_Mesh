@@ -256,8 +256,55 @@ def test_true_stream_flag(monkeypatch):
     monkeypatch.setenv("FEISHU_TRUE_STREAM", "0")
     assert feishu_bot._true_stream_enabled() is False
     monkeypatch.delenv("FEISHU_TRUE_STREAM", raising=False)
-    # 默认开：首字即可流式上屏
-    assert feishu_bot._true_stream_enabled() is True
+    # 默认关生成期真流式：终稿另发答案卡
+    assert feishu_bot._true_stream_enabled() is False
+
+
+def test_finalize_sends_streaming_answer_card(monkeypatch):
+    """默认路径：关思考卡 streaming → 新答案卡 → stream 终稿。"""
+    from app.agent import feishu_api, feishu_bot
+    import threading
+
+    events = []
+    monkeypatch.setattr(
+        feishu_api, "update_card_settings", lambda **kw: events.append(("settings", kw))
+    )
+    monkeypatch.setattr(
+        feishu_api, "stream_card_text", lambda **kw: events.append(("stream", kw))
+    )
+    monkeypatch.setattr(
+        feishu_api, "create_card_entity", lambda card: "new-card"
+    )
+    monkeypatch.setattr(
+        feishu_api,
+        "send_card_entity",
+        lambda **kw: events.append(("send", kw)) or {"message_id": "om_new"},
+    )
+    monkeypatch.setattr(feishu_bot.time, "sleep", lambda *_a, **_k: None)
+
+    body = "这是终稿答案。"
+    feishu_bot._finalize_cardkit(
+        card_id="think-card",
+        seq=feishu_api.CardSeq(1),
+        display_text=body,
+        query="随便问",
+        card_lock=threading.Lock(),
+        payload={"chat_id": "oc_x"},
+        streamed=False,
+    )
+    kinds = [e[0] for e in events]
+    assert "send" in kinds
+    assert "stream" in kinds
+    stream_events = [e for e in events if e[0] == "stream"]
+    assert stream_events[-1][1]["content"] == body
+
+
+def test_reset_cmd_detection():
+    from app.agent import feishu_bot
+
+    assert feishu_bot._is_reset_conversation_cmd("新对话")
+    assert feishu_bot._is_reset_conversation_cmd(" 重新开始 ")
+    assert not feishu_bot._is_reset_conversation_cmd("新对话里有什么")
 
 
 def test_answer_stream_concurrent_jobs_do_not_cross_write():
