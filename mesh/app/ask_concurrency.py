@@ -10,17 +10,18 @@ import os
 import threading
 import time
 
-_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "2") or "2"))
+# 默认按全员同时问配置：进程内 16、全站 64；可用环境变量覆盖。
+_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "16") or "16"))
 _ASK_GLOBAL = max(
     _ASK_CONCURRENCY,
-    int(os.environ.get("MESH_ASK_LLM_GLOBAL", "4") or "4"),
+    int(os.environ.get("MESH_ASK_LLM_GLOBAL", "64") or "64"),
 )
-_JOB_CONCURRENCY = max(1, int(os.environ.get("MESH_JOB_LLM_CONCURRENCY", "2") or "2"))
+_JOB_CONCURRENCY = max(1, int(os.environ.get("MESH_JOB_LLM_CONCURRENCY", "8") or "8"))
 _JOB_GLOBAL = max(
     _JOB_CONCURRENCY,
-    int(os.environ.get("MESH_JOB_LLM_GLOBAL", "2") or "2"),
+    int(os.environ.get("MESH_JOB_LLM_GLOBAL", "16") or "16"),
 )
-_ASK_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_ASK_QUEUE_TIMEOUT", "120") or "120"))
+_ASK_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_ASK_QUEUE_TIMEOUT", "180") or "180"))
 _JOB_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_JOB_QUEUE_TIMEOUT", "600") or "600"))
 
 # 兼容旧测试/引用
