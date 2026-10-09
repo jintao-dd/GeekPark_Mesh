@@ -15,6 +15,7 @@ from typing import Any
 
 
 from . import embeddings, item_facts, qa_structured, search
+from . import retrieval_anchors
 from .chunk_index import expand_children_to_parents as ingest_chunk_expand
 
 from .ranking_quality import apply_ranking_v1_4
@@ -148,7 +149,7 @@ def _enrich_hits(con, hits: list[dict]) -> list[dict]:
 
 def _term_overlap(q: str, h: dict) -> float:
 
-    terms = set(re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}", q or ""))
+    terms = retrieval_anchors.ranking_terms(q)
 
     if not terms:
 
@@ -200,7 +201,7 @@ def rerank_hits(
     fusion_legacy = (os.environ.get("MESH_FUSION") or "rrf").strip().lower() == "legacy"
     u = 1.0 if fusion_legacy else search.rrf_unit()
 
-    terms = set(re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}", q or ""))
+    terms = retrieval_anchors.ranking_terms(q)
 
     seeds = {str(x) for x in (seed_chunk_ids or []) if x}
 
@@ -224,7 +225,12 @@ def rerank_hits(
 
             tl = t.lower()
 
-            if tl in title:
+            # 多词拉丁专名整词命中：强加权，避免半截/噪声压过主体
+            if " " in tl and tl in f"{title} {body}":
+
+                bonus += 0.55 * u
+
+            elif tl in title:
 
                 bonus += 0.25 * u
 
@@ -479,7 +485,15 @@ def _hybrid_recall(
     if slug:
         ranked = [h for h in ranked if (h.get("issue_slug") or "") == slug]
 
-    return ranked, {"date_from": date_from, "date_to": date_to, "used_vector": used_vector}
+    # 强主体锚定：有明确专名/实体时丢掉未点名条目，避免「最近/记录」噪声顶上无关主体
+    ranked, anchor_meta = retrieval_anchors.filter_hits_by_strong_anchors(ranked, search_q)
+
+    return ranked, {
+        "date_from": date_from,
+        "date_to": date_to,
+        "used_vector": used_vector,
+        "anchor_filter": anchor_meta,
+    }
 
 
 
