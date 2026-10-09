@@ -10,8 +10,8 @@ import os
 import threading
 import time
 
-# 默认按全员高峰配置：进程内 32、全站 128；可用环境变量覆盖。
-_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "32") or "32"))
+# 默认按全员高峰：进程内与全站同为 128（单 worker 时进程槽=真实上限）。
+_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "128") or "128"))
 _ASK_GLOBAL = max(
     _ASK_CONCURRENCY,
     int(os.environ.get("MESH_ASK_LLM_GLOBAL", "128") or "128"),
