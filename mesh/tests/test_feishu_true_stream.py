@@ -256,7 +256,8 @@ def test_true_stream_flag(monkeypatch):
     monkeypatch.setenv("FEISHU_TRUE_STREAM", "0")
     assert feishu_bot._true_stream_enabled() is False
     monkeypatch.delenv("FEISHU_TRUE_STREAM", raising=False)
-    assert feishu_bot._true_stream_enabled() is False
+    # 默认开：首字即可流式上屏
+    assert feishu_bot._true_stream_enabled() is True
 
 
 def test_answer_stream_concurrent_jobs_do_not_cross_write():

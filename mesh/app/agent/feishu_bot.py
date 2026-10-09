@@ -43,18 +43,27 @@ log = logging.getLogger("mesh.feishu_bot")
 def _true_stream_enabled() -> bool:
     """飞书答案上屏开关（FEISHU_TRUE_STREAM）。
 
-    开启后用「缓冲混合流」：先攒约 120 字再开播，之后按大段续推；
-    兼顾首字速度与匀速观感。默认关。
+    开启后：终答 mouth 出字即往同一张思考卡流式推送，收尾不再另发答案卡。
+    默认开；FEISHU_TRUE_STREAM=0 可关回「思考卡 + 新答案卡」。
     """
-    flag = (os.environ.get("FEISHU_TRUE_STREAM") or "0").strip().lower()
+    flag = (os.environ.get("FEISHU_TRUE_STREAM") or "1").strip().lower()
     return flag in ("1", "true", "yes", "on")
 
 
-# 混合流：开播门槛 / 续推门槛（字）与最小推送间隔（秒）
-# 开播门槛不宜过高：短答（<120）从未推送时，若收尾又误判「已同步」会永久停在思考文案。
-_STREAM_OPEN_CHARS = 36
-_STREAM_STEP_CHARS = 60
-_STREAM_MIN_INTERVAL_S = 0.15
+def _stream_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name) or default))
+    except Exception:
+        return default
+
+
+# 混合流：默认首字即开播；续推步长/间隔可用环境变量调。
+# FEISHU_STREAM_OPEN_CHARS / FEISHU_STREAM_STEP_CHARS / FEISHU_STREAM_MIN_INTERVAL_MS
+_STREAM_OPEN_CHARS = _stream_int("FEISHU_STREAM_OPEN_CHARS", 1)
+_STREAM_STEP_CHARS = _stream_int("FEISHU_STREAM_STEP_CHARS", 12)
+_STREAM_MIN_INTERVAL_S = max(
+    0.05, _stream_int("FEISHU_STREAM_MIN_INTERVAL_MS", 100) / 1000.0
+)
 
 # 保证 docker logs 能看到（uvicorn 下未单独配 handler 时也可能丢）
 _uv = logging.getLogger("uvicorn.error")
