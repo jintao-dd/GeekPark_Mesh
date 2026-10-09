@@ -260,6 +260,14 @@ def test_cardkit_v2_and_stream_prefixes():
         e.get("tag") == "markdown" and "接着问" in str(e.get("content") or "")
         for e in ans["body"]["elements"]
     )
+    # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
+    placeholder = feishu_cards.answer_card_v2(
+        display_text=" ", query="新对话", streaming=True
+    )
+    body0 = placeholder["body"]["elements"][0]
+    content0 = str(body0.get("content") or body0.get("text", {}).get("content") or "")
+    assert "没捞到" not in content0
+    assert "…" in content0 or content0.strip()
     prefs = feishu_cards.fake_stream_prefixes("第一段。第二段内容比较长用于切分。" * 3)
     assert prefs[-1].startswith(prefs[0][:10]) or len(prefs) >= 1
     assert prefs[-1].endswith("切分。") or "第一段" in prefs[-1]

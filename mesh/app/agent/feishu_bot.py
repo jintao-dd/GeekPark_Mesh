@@ -601,8 +601,8 @@ def _send_streaming_answer_card(
     """新发一张答案卡，并把终稿流式上屏（触发飞书通知）。"""
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
     receive_id, rid_type = _receive_target(payload or {})
-    # 占位正文，随后 stream 刷终稿（新 card_id，避免 binding 超限）
-    entity = feishu_cards.answer_card_v2(display_text=" ", query=query, streaming=True)
+    # 占位须非空且勿用「没捞到」默认文案——空/空白会被 answer_card_v2 落成该句，首帧闪给用户
+    entity = feishu_cards.answer_card_v2(display_text="…", query=query, streaming=True)
     answer_card_id = feishu_api.create_card_entity(entity)
     sent = feishu_api.send_card_entity(
         receive_id=receive_id,

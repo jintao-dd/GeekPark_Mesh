@@ -221,13 +221,17 @@ def answer_card_v2(
     query: str = "",
     streaming: bool = False,
 ) -> dict[str, Any]:
+    clipped = _clip(display_text, 10000)
+    if not clipped:
+        # streaming 首帧占位勿用「没捞到」——空正文会落成该默认句，用户先看到假失败
+        clipped = "…" if streaming else "这期没捞到可引用的证据。"
     return card_json_v2(
         title="Mesh",
-        body_md=_clip(display_text, 10000) or "这期没捞到可引用的证据。",
+        body_md=clipped,
         template="green",
         streaming=streaming,
         followups=followup_suggestions(query, display_text=display_text),
-        summary=_clip(display_text, 36) or "Mesh 回答",
+        summary=_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
     )
 
 
