@@ -111,8 +111,46 @@ def _colleague_turn(
         astream.end_final_stream()
 
 
+def _agent_llm_pool(channel: str) -> str:
+    """交互问答走 ask 池；推送走 job 池，避免全员推送挤占同事提问。"""
+    return "job" if (channel or "").strip().lower() == "push" else "ask"
+
+
+def _busy_answer(exc: BaseException) -> AgentAnswer:
+    msg = str(exc).strip() or "当前问答较多，请稍后再试"
+    return AgentAnswer(
+        text=msg,
+        intent="refuse",
+        refused=True,
+        deny_reason="busy",
+        trace={"display_text": msg, "busy": True},
+    )
+
+
 def handle_message(con, envelope: AgentEnvelope) -> AgentAnswer:
     """本地/HTTP Harness 入口。不依赖飞书事件。"""
+    # MESH_AGENT_LLM_SLOT=0 可关槽（仅压测对照）；默认开启，与 Web Ask 共用全站槽。
+    slot_on = (os.environ.get("MESH_AGENT_LLM_SLOT") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    if not slot_on:
+        return _handle_message_inner(con, envelope)
+    from .. import ask_concurrency
+
+    pool = _agent_llm_pool(envelope.channel or "")
+    try:
+        with ask_concurrency.llm_slot(pool=pool):
+            return _handle_message_inner(con, envelope)
+    except ask_concurrency.AskBusyError as e:
+        return _busy_answer(e)
+    except ask_concurrency.JobBusyError as e:
+        return _busy_answer(e)
+
+
+def _handle_message_inner(con, envelope: AgentEnvelope) -> AgentAnswer:
     identity = idmod.resolve_identity(con, envelope)
     chat_team = ctxmod.chat_team_of(con, envelope.chat_id)
     permission = permmod.decide_permission(
