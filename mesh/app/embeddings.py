@@ -11,6 +11,7 @@ import json
 import math
 import re
 import threading
+import time
 from typing import Any, Literal
 
 import requests
@@ -18,6 +19,57 @@ import requests
 from .providers.base import env
 
 _HTTP = requests.Session()
+
+
+def _embed_timeout_s() -> float:
+    """单次 HTTP 超时（秒）。MESH_EMBED_TIMEOUT 可调，夹在 30–300。"""
+    try:
+        return max(30.0, min(300.0, float(env("MESH_EMBED_TIMEOUT") or "120")))
+    except ValueError:
+        return 120.0
+
+
+def _embed_retries() -> int:
+    """瞬时失败重试次数（含首次）。MESH_EMBED_RETRIES 默认 3，夹在 1–5。"""
+    try:
+        return max(1, min(5, int(env("MESH_EMBED_RETRIES") or "3")))
+    except ValueError:
+        return 3
+
+
+def _is_transient_embed_error(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+        ),
+    ):
+        return True
+    msg = str(exc).lower()
+    return any(
+        k in msg
+        for k in (
+            "timed out",
+            "timeout",
+            "connection aborted",
+            "connection reset",
+            "remotely disconnected",
+            "remote end closed",
+            "temporarily unavailable",
+        )
+    )
+
+
+def _item_id_ok(raw: Any) -> bool:
+    """向量候选必须挂得上条目；空 / None 的 section 块不进召回池。"""
+    if raw is None:
+        return False
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null"):
+        return False
+    return True
 
 # 向量矩阵进程内缓存：941 条 × 4096 维 JSON 约 86MB，每次查询重新解析会白花数秒。
 # 按 (model, 语料指纹) 缓存「全量」矩阵；slug/team/date 过滤在检索时做，禁止按过滤后结果缓存
@@ -189,12 +241,15 @@ def _post_embeddings(url: str, payload: dict) -> requests.Response:
         url,
         headers={"Authorization": f"Bearer {_api_key()}", "Content-Type": "application/json"},
         json=payload,
-        timeout=120,
+        timeout=_embed_timeout_s(),
     )
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    """批量 embedding；失败返回空列表并记录 last_error。"""
+    """批量 embedding；失败返回空列表并记录 last_error。
+
+    瞬时网络错误（超时 / 断连）按 MESH_EMBED_RETRIES 重试；5xx 也可重试一次换端点前。
+    """
     global _last_error, _call_count
     _last_error = ""
     if texts:
@@ -206,28 +261,38 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
         return []
     payload = {"model": model_name(), "input": texts}
     errors: list[str] = []
+    attempts = _embed_retries()
     for base in _base_urls():
         url = base + "/embeddings"
-        try:
-            r = _post_embeddings(url, payload)
-            if r.status_code >= 400:
-                body = (r.text or "")[:500]
-                msg = f"HTTP {r.status_code} {url}: {body}"
-                errors.append(msg)
-                continue
-            data = r.json().get("data") or []
-            out: list[list[float]] = []
-            for row in sorted(data, key=lambda x: x.get("index", 0)):
-                vec = row.get("embedding")
-                if isinstance(vec, list):
-                    out.append([float(x) for x in vec])
-            if len(out) != len(texts):
-                msg = f"expected {len(texts)} vectors, got {len(out)} from {url}"
-                errors.append(msg)
-                continue
-            return out
-        except Exception as e:
-            errors.append(f"{url}: {e}")
+        for attempt in range(attempts):
+            try:
+                r = _post_embeddings(url, payload)
+                if r.status_code >= 500 and attempt + 1 < attempts:
+                    errors.append(f"HTTP {r.status_code} {url} (retry {attempt + 1})")
+                    time.sleep(min(8.0, 0.8 * (2**attempt)))
+                    continue
+                if r.status_code >= 400:
+                    body = (r.text or "")[:500]
+                    msg = f"HTTP {r.status_code} {url}: {body}"
+                    errors.append(msg)
+                    break  # 4xx：换下一个 base，不空耗重试
+                data = r.json().get("data") or []
+                out: list[list[float]] = []
+                for row in sorted(data, key=lambda x: x.get("index", 0)):
+                    vec = row.get("embedding")
+                    if isinstance(vec, list):
+                        out.append([float(x) for x in vec])
+                if len(out) != len(texts):
+                    msg = f"expected {len(texts)} vectors, got {len(out)} from {url}"
+                    errors.append(msg)
+                    break
+                return out
+            except Exception as e:
+                errors.append(f"{url}: {e}")
+                if _is_transient_embed_error(e) and attempt + 1 < attempts:
+                    time.sleep(min(8.0, 0.8 * (2**attempt)))
+                    continue
+                break
     _last_error = errors[-1] if errors else "embedding request failed"
     print(f"[mesh] embed error: {_last_error}", flush=True)
     return []
@@ -259,17 +324,28 @@ def vector_search(
     date_to: str | None = None,
     limit: int = 24,
 ) -> list[dict]:
-    """对 chunk_embeddings 做 brute-force cosine（语料百～千级足够）。"""
+    """对 chunk_embeddings 做 brute-force cosine（语料百～千级足够）。
+
+    只返回挂得上 item_id 的候选：section/概览等空 item 块不进向量通道，
+    避免 RRF 被「像但不挂条目」的噪声挤占。
+    """
     if not query_vec:
         return []
     model = model_name()
     rows, norms = _load_full_matrix(con, model)
-    top_k = max(limit * 4, limit)
+    # 过滤空 item 后仍尽量凑满 limit：多取一些再截断
+    top_k = max(limit * 6, limit)
     qn = math.sqrt(sum(x * x for x in query_vec))
     if qn <= 0:
         return []
     heap: list[tuple[float, dict]] = []
     for (r, vec), rn in zip(rows, norms):
+        try:
+            iid = r["item_id"]
+        except Exception:
+            iid = None
+        if not _item_id_ok(iid):
+            continue
         if not _row_passes_filters(
             r, slug=slug, team=team, date_from=date_from, date_to=date_to,
         ):
@@ -294,7 +370,7 @@ def vector_search(
             "body": r["body"] or "",
             "date_end": r["date_end"] or "",
             "score": -sc,
-            "item_id": r["item_id"],
+            "item_id": iid,
             "owner_team": r["owner_team"] or "",
             "stype": r["stype"] or "",
             "source": "vector",

@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -166,3 +167,97 @@ def test_base_urls_supports_comma_fallback(monkeypatch):
         "https://kspmas.ksyun.com/v1",
         "https://kapws.ksyun.com/v1",
     ]
+
+
+def test_vector_search_drops_null_item_id(monkeypatch):
+    """空 item_id 的向量块不得进入候选（避免 RRF 噪声）。"""
+    embeddings.clear_vector_cache()
+
+    class _R(dict):
+        pass
+
+    rows_data = [
+        _R(
+            chunk_id="c_null",
+            issue_slug="2026-08-17",
+            date_end="2026-08-17",
+            layer="section",
+            section="概览",
+            title="破壳创智",
+            body="破壳创智拜访",
+            owner_team="",
+            stype="",
+            item_id=None,
+            source_label="",
+            meta_json="{}",
+            vector_json="[1,0,0]",
+        ),
+        _R(
+            chunk_id="c_ok",
+            issue_slug="2026-08-17",
+            date_end="2026-08-17",
+            layer="item",
+            section="接触",
+            title="破壳创智吴伟",
+            body="拜访计划",
+            owner_team="GP",
+            stype="",
+            item_id=4356,
+            source_label="",
+            meta_json="{}",
+            vector_json="[0.9,0.1,0]",
+        ),
+    ]
+
+    class _Con:
+        def execute(self, sql, params=()):
+            sql_l = str(sql).lower()
+            if "count(*)" in sql_l and "chunk_embeddings" in sql_l:
+
+                class One:
+                    def __getitem__(self, k):
+                        return 2 if k == "c" else 20
+
+                return type("X", (), {"fetchone": lambda self: One()})()
+            return rows_data
+
+    hits = embeddings.vector_search(_Con(), [1.0, 0.0, 0.0], limit=10)
+    assert len(hits) == 1
+    assert hits[0]["item_id"] == 4356
+    assert hits[0]["chunk_id"] == "c_ok"
+    embeddings.clear_vector_cache()
+
+
+def test_embed_texts_retries_transient(monkeypatch):
+    monkeypatch.setenv("MESH_EMBED_ENABLED", "1")
+    monkeypatch.setenv("MESH_EMBED_BASE_URL", "https://example.com/v1")
+    monkeypatch.setenv("MESH_EMBED_API_KEY", "sk-test")
+    monkeypatch.setenv("MESH_EMBED_RETRIES", "3")
+    monkeypatch.setenv("MESH_EMBED_MODEL", "test-emb")
+
+    calls = {"n": 0}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+
+    def _post(url, payload):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise requests.exceptions.Timeout("read timed out")
+        return _Resp()
+
+    monkeypatch.setattr(embeddings, "_post_embeddings", _post)
+    out = embeddings.embed_texts(["hello"])
+    assert out and len(out[0]) == 2
+    assert calls["n"] == 3
+
+
+def test_item_id_ok_helpers():
+    assert embeddings._item_id_ok(1) is True
+    assert embeddings._item_id_ok("4356") is True
+    assert embeddings._item_id_ok(None) is False
+    assert embeddings._item_id_ok("") is False
+    assert embeddings._item_id_ok("None") is False
