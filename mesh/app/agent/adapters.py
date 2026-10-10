@@ -322,7 +322,8 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
         if nslug and nslug in status_map:
             row["issue_status"] = status_map[nslug]
             if status_map[nslug] != "published":
-                row["语料状态"] = "已过滤材料·尚未上线周报"
+                # 短标签：给成文模型区分时效即可，勿写成长段内部术语（易被照抄）
+                row["语料状态"] = "尚未上线"
         iid = row.get("条目ID") or row.get("item_id")
         body = str(row.get("内容") or row.get("body") or "").strip()
         team = str(row.get("归属团队") or row.get("团队") or "").strip()
@@ -461,9 +462,9 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
             bits.append(f"[{issue}]")
         st = str(ctx.get("语料状态") or "").strip()
         if st:
-            bits.append(st)
+            bits.append(f"（{st}）")
         elif str(ctx.get("issue_status") or "") not in ("", "published"):
-            bits.append("已过滤材料·尚未上线周报")
+            bits.append("（尚未上线）")
         # 完整 URL 直接嵌进标题 Markdown，不再用「链接:」字段（避免成文禁字段时丢链）
         if title:
             bits.append(_linked_title(title, urls))
@@ -486,7 +487,7 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         if len(lines) >= max_items:
             break
     if not lines:
-        return "未在过闸材料中找到与问题直接相关的记录。"
+        return "没有找到与问题直接相关的记录。"
     has_unpub = False
     for c in contexts or []:
         if not isinstance(c, dict) or _is_query_meta_ctx(c):
@@ -497,13 +498,11 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
         if str(c.get("issue_status") or "") not in ("", "published"):
             has_unpub = True
             break
+    # 成文材料头：禁止内部检索黑话（「根据过闸条目语料」等），否则模型常原样贴给用户
     if has_unpub:
-        head = (
-            f"根据过闸条目语料（与「{q[:40]}」相关；"
-            "含尚未上线周报的已过滤材料，引用时不得称为已上线周报结论）："
-        )
+        head = "相关材料如下（含尚未上线条目）："
     else:
-        head = f"根据过闸条目语料（与「{q[:40]}」相关）："
+        head = "相关材料如下："
     return head + "\n" + "\n".join(lines)
 
 

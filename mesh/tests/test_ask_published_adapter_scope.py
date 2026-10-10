@@ -275,6 +275,36 @@ def test_materials_from_contexts_includes_team_and_body():
     assert "播客数据合作" in out
     # 旧行为：只有 "- [期] 小宇宙" 这种标题词行
     assert "团队:" in out or "品牌创意" in out
+    # 不得再把内部检索黑话塞进材料头（易被成文原样贴出）
+    assert "根据过闸条目语料" not in out
+    assert "已过滤材料" not in out
+    assert "已上线周报结论" not in out
+    assert out.startswith("相关材料如下")
+
+
+def test_materials_unpublished_label_is_short():
+    """未上线条目只用短标签，勿写成长段内部术语。"""
+    from app.agent.adapters import _materials_from_contexts
+
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "2026.9.16",
+                "章节": "接触",
+                "标题": "Akshay Kothari",
+                "内容": "Notion 活动嘉宾，待补充",
+                "归属团队": "硅谷 BD",
+                "语料状态": "尚未上线",
+                "issue_status": "draft",
+            }
+        ],
+        "Akshay 最近有什么记录",
+    )
+    assert "（尚未上线）" in out
+    assert "已过滤材料·尚未上线周报" not in out
+    assert "根据过闸条目语料" not in out
+    assert "含尚未上线条目" in out
+    assert "成文勿" not in out
 
 
 def test_ask_published_allows_cross_team_arg_not_bypass():

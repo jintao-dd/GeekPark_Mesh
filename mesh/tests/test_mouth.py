@@ -254,6 +254,17 @@ def test_distill_keeps_markdown_article_links():
     assert mouth._looks_like_materials_dump(sample) is False
 
 
+def test_materials_dump_detects_guozha_scaffold():
+    """旧/新材料头被原样贴出时都算倾倒。"""
+    assert mouth._looks_like_materials_dump(
+        "根据过闸条目语料（与「Akshay」相关；含尚未上线周报的已过滤材料，引用时不得称为已上线周报结论）：\n- x"
+    )
+    assert mouth._looks_like_materials_dump(
+        "相关材料如下（含尚未上线条目）：\n- [2026.9.16] · Akshay · 团队:硅谷 BD"
+    )
+    assert mouth._looks_like_materials_dump("已过滤材料·尚未上线周报 · Akshay")
+
+
 def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
     """LLM 把材料原文贴进答复 → 纠偏；仍倒材料则短答兜底。"""
     calls: list[str] = []
