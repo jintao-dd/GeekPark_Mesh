@@ -355,6 +355,30 @@ def handle_turn(
     timings["plan_ms"] = int((time.monotonic() - t_plan) * 1000)
     out.llm_used = bool(pmeta.get("llm_used"))
     out.model = pmeta.get("model")
+    # Batch5：sticky 结构粘性 → 与 planner followup 对齐（不扩正则路由）
+    if sticky_meta.get("sticky"):
+        rs = str(getattr(graph, "retrieve_scope", "") or "").strip().lower()
+        if rs not in ("followup", "team", "self"):
+            graph.retrieve_scope = "followup"
+            try:
+                graph.steps = planmod.stamp_intent_on_steps(
+                    list(graph.steps or []),
+                    retrieve_scope="followup",
+                    need_urls=bool(getattr(graph, "need_urls", False)),
+                )
+            except Exception:
+                pass
+        if sticky_meta.get("reason") == "published_want_link":
+            graph.need_urls = True
+            try:
+                graph.steps = planmod.stamp_intent_on_steps(
+                    list(graph.steps or []),
+                    retrieve_scope=str(graph.retrieve_scope or "followup"),
+                    need_urls=True,
+                )
+            except Exception:
+                pass
+        out.trace["sticky_followup_aligned"] = True
     out.trace["retrieve_scope"] = getattr(graph, "retrieve_scope", "") or ""
     out.trace["need_urls"] = bool(getattr(graph, "need_urls", False))
     # Mouth：仅 retrieve_scope=team 时投影主队同事（不写死「我们=主队」）

@@ -436,7 +436,12 @@ def prompt_block_for(
         if pp.teammate_names:
             lines.append("同队同事：" + "、".join(pp.teammate_names[:12]))
         if pp.speak_hints:
-            lines.append("说话提示：" + pp.speak_hints)
+            # Batch5：弱提示，勿绑死成文视角
+            lines.append(
+                "说话提示（弱先验，勿绑死成文）："
+                + pp.speak_hints
+                + "。本轮以用户问句与分桶材料为准。"
+            )
 
     team_key = (acting_team or "").strip() or primary
     tp = get_team_profile(team_key) if team_key else None
@@ -450,7 +455,11 @@ def prompt_block_for(
         if tp.member_names and not (pp and pp.teammate_names):
             lines.append("队员：" + "、".join(tp.member_names[:12]))
         if tp.speak_hints:
-            lines.append("队视角提示：" + tp.speak_hints)
+            lines.append(
+                "队视角提示（弱）："
+                + tp.speak_hints
+                + "。若与本轮问句/材料冲突，以问句与材料为准。"
+            )
 
     if len(lines) <= 3:
         return ""

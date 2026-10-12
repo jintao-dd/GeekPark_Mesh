@@ -195,16 +195,19 @@ def is_published_sticky_session(state: SessionContextState | None) -> bool:
 def sticky_rewrite(
     user_text: str, state: SessionContextState | None
 ) -> tuple[str, dict[str, Any]]:
-    """短追问承接上轮主题，改写成可检索问句。
+    """短追问结构粘性：仅把「详细一点/还有吗/要链接」等残片扩成可检索问句。
 
-    仅做会话结构粘性，不按业务实体关键词分流。
+    职责划清（Batch5）：
+    - sticky = 会话结构粘性（短残片 → 补上轮 topic）
+    - planner retrieve_scope=followup = 语义续问意图
+    禁止在此继续加业务问法 / 实体名表路由。
     """
     q = normalize_query(user_text)
     meta: dict[str, Any] = {"sticky": False}
     if not state or not q:
         return (user_text or "").strip(), meta
 
-    # CRM 优先：Takes 详情粘性
+    # CRM 优先：Takes 详情粘性（DEBT：结构白名单，勿扩词）
     if is_crm_sticky_session(state) and _STICKY_CRM_DETAIL_RE.match(q):
         base = str(getattr(state, "last_query", "") or "").strip()
         if "详细沟通" in base or "Takes" in base:
@@ -220,7 +223,7 @@ def sticky_rewrite(
         }
         return rewritten, meta
 
-    # 周报短追问：扩写上轮问句 + 活跃实体
+    # 周报短追问（DEBT：结构白名单，勿扩词）
     if is_published_sticky_session(state) and _STICKY_PUBLISHED_RE.match(q):
         base = str(getattr(state, "last_query", "") or "").strip()
         ents = [
@@ -243,7 +246,7 @@ def sticky_rewrite(
         }
         return rewritten, meta
 
-    # 周报多轮：挑一条 / 要链接 → 拼上轮问句，强制保留 Markdown 链
+    # 周报多轮：挑一条 / 要链接（DEBT：已有结构形态，禁止继续加词）
     if (
         is_published_sticky_session(state)
         and len(q) <= 60
@@ -742,18 +745,22 @@ def update_state_after_turn(
         q_ents,
         [h.canonical for h in pr.resolve_people_in_text(user_text).hits if h.canonical],
     )
-    a_people = pr.filter_known_people(extract_entities_from_text(answer_text)) if answer_text else []
-    prior_people = pr.filter_known_people(state.active_entities)
+    # Batch5：成文/会话可保留公司·标题锚点，不限通讯录人名
+    a_ents = extract_entities_from_text(answer_text) if answer_text else []
+    a_people = pr.filter_known_people(a_ents)
+    a_anchors = pr.keep_session_anchors(a_ents)
+    prior_anchors = pr.keep_session_anchors(state.active_entities)
     if new_mode == "enterprise":
-        # 用户问句可留公司/项目指代；助手成文只并入通讯录里的人
-        state.active_entities = merge_entities(q_ents, merge_entities(a_people, prior_people))
+        state.active_entities = merge_entities(
+            q_ents, merge_entities(a_people, merge_entities(a_anchors, prior_anchors))
+        )
         state.last_query_refs = q_ents[:8]
         if q_ents:
             state.active_topic = "、".join(q_ents[:3])
         elif route.rewritten_query:
             state.active_topic = route.rewritten_query[:40]
     else:
-        state.active_entities = merge_entities(a_people, prior_people)
+        state.active_entities = merge_entities(a_people, merge_entities(a_anchors, prior_anchors))
     if evidence_refs is not None and new_mode == "enterprise":
         state.last_evidence_refs = list(evidence_refs)[:16]
     if issue and new_mode == "enterprise":

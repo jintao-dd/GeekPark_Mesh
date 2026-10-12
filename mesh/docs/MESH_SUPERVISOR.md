@@ -1,7 +1,8 @@
 # MeshSupervisor + Workers（Colleague 控制面）
 
 > 主路径：`MESH_SUPERVISOR=1`（默认）→ [`supervisor/`](../app/agent/supervisor/)  
-> 回滚：`MESH_SUPERVISOR=0` → 旧 `colleague_v3`；`MESH_COLLEAGUE_V3=0` → 更旧 Controller（仅紧急）。
+> **colleague_v3 已废弃**：仅 `MESH_SUPERVISOR=0` 紧急回退；评测 / dialogue suites **只跑 Supervisor**。  
+> 参见 [`COLLEAGUE_V3_DEPRECATED.md`](COLLEAGUE_V3_DEPRECATED.md)。
 
 ## 能力归层
 

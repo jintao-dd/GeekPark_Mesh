@@ -1,6 +1,12 @@
-"""Colleague v3 — 一张嘴；Ask / Feishu Hands 都是工具。
+"""Colleague v3 — **废弃回退路径**（Batch5）。
 
+主产品路径：MeshSupervisor（`MESH_SUPERVISOR=1`，默认）。
+仅当显式 `MESH_SUPERVISOR=0` 时回退本模块；评测 / dialogue suites 只跑 Supervisor。
+
+历史能力：一张嘴；Ask / Feishu Hands 都是工具。
 协议 JSON 不得泄漏。写操作：prepare → 用户确认 → confirm 才真正写入。
+
+参见 `docs/MESH_SUPERVISOR.md`、`docs/COLLEAGUE_V3_DEPRECATED.md`。
 """
 from __future__ import annotations
 

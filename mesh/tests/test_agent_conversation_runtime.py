@@ -172,8 +172,21 @@ def test_session_update_extracts_entities_not_fact_cache():
         evidence_refs=["ev:item:1"],
     )
     assert "小鹏" in st.active_entities
+    assert "高德" in st.active_entities  # Batch5：公司锚点可进会话指代
     assert "已上线周报" not in st.active_entities
     assert st.last_topic_frame == "contact"
     assert st.active_issue == "2026-09-08"
     # state must not store answer as truth blob
     assert not hasattr(st, "last_answer") or not getattr(st, "last_answer", None)
+
+
+def test_sanitize_keeps_company_and_title_anchors():
+    from app.agent import person_resolve as pr
+    from app.agent.session_state import SessionContextState
+
+    st = SessionContextState(session_key="x")
+    st.active_entities = ["小鹏", "Conversation with Eric", "已上线周报", "杜锦涛"]
+    pr.sanitize_session_people(st)
+    assert "小鹏" in st.active_entities
+    assert "Conversation with Eric" in st.active_entities
+    assert "已上线周报" not in st.active_entities

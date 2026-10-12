@@ -69,12 +69,13 @@ def _session_turn_lock(key: str) -> threading.Lock:
 
 
 def colleague_v3_enabled() -> bool:
+    """废弃双轨开关：仅紧急回退；产品与评测默认走 Supervisor。"""
     v = (os.environ.get("MESH_COLLEAGUE_V3") or "1").strip().lower()
     return v not in ("0", "false", "off", "no")
 
 
 def supervisor_enabled() -> bool:
-    """默认开启：MeshSupervisor 主路径。MESH_SUPERVISOR=0 回退 colleague_v3。"""
+    """默认开启：MeshSupervisor 主路径。MESH_SUPERVISOR=0 才回退废弃的 colleague_v3。"""
     v = (os.environ.get("MESH_SUPERVISOR") or "1").strip().lower()
     return v not in ("0", "false", "off", "no")
 

@@ -603,11 +603,83 @@ def filter_known_people(names: list[str] | None, *, people: list[dict[str, str]]
     return out
 
 
+# 会话脚手架词 / 成文状态碎片：绝不当指代锚点
+_ENTITY_SCAFFOLD = frozenset(
+    {
+        "已上线周报",
+        "相关材料",
+        "查询说明",
+        "飞书侧",
+        "人脉库",
+        "硅谷CRM",
+        "硅谷 CRM",
+        "Mesh",
+        "材料",
+        "周报",
+        "已接触",
+        "群访",
+        "沟通中",
+        "进行中",
+        "待确认",
+        "已完成",
+        "已签约",
+        "接触中",
+        "对接中",
+    }
+)
+
+
+def is_deixis_anchor(name: str) -> bool:
+    """公司 / 标题 / 专名锚点：可进会话指代，不限花名册（Batch5）。"""
+    s = (name or "").strip().strip("《》")
+    if not s or len(s) < 2 or len(s) > 40:
+        return False
+    if s in _ENTITY_SCAFFOLD:
+        return False
+    try:
+        from .conversation import _STOP
+
+        if s in _STOP:
+            return False
+    except Exception:
+        pass
+    # 短状态碎片「已X / 待X」
+    if len(s) <= 4 and re.match(r"^(已|待|在)", s):
+        return False
+    # 成文套话 / 指代残片（缺的那一块、这边、那边）
+    if re.search(r"(那一块|这一块|这边|那边|缺的|相关的|查到的)", s):
+        return False
+    # 允许英文标题空格（Conversation with Eric）
+    return bool(re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9·．.\-_+ ]{2,40}", s))
+
+
+def keep_session_anchors(names: list[str] | None) -> list[str]:
+    """通讯录人名 ∪ 公司/标题等指代锚点。"""
+    raw = [str(n or "").strip() for n in (names or []) if str(n or "").strip()]
+    if not raw:
+        return []
+    people = set(filter_known_people(raw))
+    out: list[str] = []
+    seen: set[str] = set()
+    for s in raw:
+        key = s.strip("《》")
+        if key in seen:
+            continue
+        if key in people or is_deixis_anchor(key):
+            seen.add(key)
+            out.append(key)
+        if len(out) >= 16:
+            break
+    return out
+
+
 def sanitize_session_people(session: Any) -> None:
+    """Batch5：保留人名 + 公司/标题锚点，不再只留花名册。"""
     if session is None:
         return
-    ents = filter_known_people(getattr(session, "active_entities", None) or [])
-    session.active_entities = ents[:16]
+    session.active_entities = keep_session_anchors(
+        getattr(session, "active_entities", None) or []
+    )
 
 
 def remember_hits(session: Any, hits: list[PersonHit]) -> None:

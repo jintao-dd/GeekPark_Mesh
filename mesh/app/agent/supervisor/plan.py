@@ -609,6 +609,18 @@ def work_memory_block(
         for n in pr.filter_known_people(getattr(session, "active_entities", None) or []):
             if n and n not in hits and not any(n in x for x in hits):
                 hits.append(n)
+        # Batch5：公司/标题锚点也进工作记忆（不限花名册）
+        anchors = [
+            a
+            for a in pr.keep_session_anchors(
+                getattr(session, "active_entities", None) or []
+            )
+            if a and a not in hits and not any(a in x for x in hits)
+        ][:8]
+        if anchors:
+            lines.append(
+                "会话指代锚点（公司/标题/专名，非事实）：" + "、".join(anchors)
+            )
     if hits:
         lines.append("已解析人名：" + "；".join(hits[:12]))
         lines.append("检索时用全名，不要只用称呼。")
