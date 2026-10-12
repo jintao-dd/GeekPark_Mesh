@@ -234,7 +234,7 @@ def sticky_rewrite(
         topic = base or ent_bit
         if ent_bit and ent_bit not in topic:
             topic = f"{topic}（关注：{ent_bit}）"
-        rewritten = f"{topic}：请继续补充相关已上线周报要点与可点链接"
+        rewritten = f"{topic}：请继续补充相关已上线周报要点"
         meta = {
             "sticky": True,
             "reason": "published_followup",

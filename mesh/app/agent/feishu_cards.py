@@ -114,10 +114,7 @@ def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str
         out.append("硅谷还有别的触点吗？")
     if re.search(r"谁|哪些人|沟通|接触", q):
         out.append("还有别人吗？")
-    for name in ("小鹏", "高德", "英伟达", "阿里"):
-        if name in q:
-            out.append(f"那{name}后来怎么样了？")
-            break
+    # 禁止硬编码公司实体名表做续问（换题会绑死）；续问只留通用结构形态
     # 去重保序
     seen: set[str] = set()
     uniq: list[str] = []

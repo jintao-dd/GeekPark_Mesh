@@ -264,8 +264,8 @@ def test_enrich_ask_dm_default_does_not_pin_asker():
     assert "杜锦涛" not in (args.get("person_names") or [])
 
 
-def test_enrich_article_list_skips_prior_names_and_adds_fagao():
-    """「我们最近发了什么文章」不灌 prior 人名，检索词补发稿。"""
+def test_enrich_no_article_list_fagao_injection():
+    """Batch0：已删发稿清单特判——不再硬补「发稿」，default 也不钉提问者。"""
     from app.agent.supervisor.types import PlanStep, TieredEnvelope
 
     class Ctx:
@@ -301,10 +301,9 @@ def test_enrich_article_list_skips_prior_names_and_adds_fagao():
         user_text="我们最近发了什么文章？有具体链接吗",
     )
     names = args.get("person_names") or []
-    assert "张三" not in names
-    assert "李四" not in names
+    # default 范围：不钉提问者；prior 人名仍可能灌入（Batch1 再按 scope 收紧）
     assert "杜锦涛" not in names
-    assert "发稿" in (args.get("query") or "")
+    assert "发稿" not in (args.get("query") or "")
 
 
 def test_enrich_user_without_open_id_rewrites_directory():

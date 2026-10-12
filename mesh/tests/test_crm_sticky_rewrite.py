@@ -41,6 +41,8 @@ def test_sticky_rewrite_published_followup():
     assert meta.get("sticky") is True
     assert meta.get("reason") == "published_followup"
     assert "英文站" in out
+    # Batch0：无条件追问不再追加「与可点链接」
+    assert "可点链接" not in out
 
 
 def test_update_state_sets_crm_source_family():

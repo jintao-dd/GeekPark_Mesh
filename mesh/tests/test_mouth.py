@@ -307,25 +307,31 @@ def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
     assert meta.get("source", "").startswith("rule_columns_materials_dump")
 
 
-def test_ensure_material_links_reinjects_on_false_deny():
+def test_ensure_material_links_reinjects_named_on_false_deny():
+    """假否认且成文点名了材料标题 → 只回填点名条，不盲填其它链。"""
     materials = (
         "- [《Conversation with Eric Pan》]"
         "(https://about.geekpark.net/eric-pan/)\n"
         "- [《Robot hardware notes》](https://about.geekpark.net/robot/)\n"
     )
-    deny = "我手上没有可转发的 URL——原文里没带链接，我也没法凭空生成。"
+    deny = (
+        "《Conversation with Eric Pan》我手上没有可转发的 URL——"
+        "原文里没带链接，我也没法凭空生成。"
+    )
     out = mouth.ensure_material_links(deny, materials, "把链接留下来，我要转发。")
     assert "about.geekpark.net/eric-pan" in out
     assert "](http" in out
     assert "没有可转发" not in out
+    assert "robot" not in out
 
 
-def test_ensure_material_links_appends_for_article_list():
+def test_ensure_material_links_appends_when_title_named():
+    """成文点名材料标题 → 补链；不依赖发稿/列表问法。"""
     materials = (
         "[《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/)"
     )
     ans = "英文站最近发了《Conversation with Eric Pan》专访。"
-    out = mouth.ensure_material_links(ans, materials, "英文站最近发稿有哪些？")
+    out = mouth.ensure_material_links(ans, materials, "随便问问")
     assert "about.geekpark.net/eric-pan" in out
     assert "Conversation with Eric Pan" in out
 
@@ -362,12 +368,23 @@ def test_ensure_material_links_does_not_wipe_push_digest():
     assert not out.startswith("材料里可转发")
 
 
-def test_ensure_material_links_list_q_needs_title_overlap():
-    """发稿列表问句但成文未点名标题时，不盲填材料链（推送友好）。"""
+def test_ensure_material_links_no_blind_fill_without_title():
+    """未点名标题时，即使问法像发稿列表也不盲填。"""
     materials = "[《Unrelated》](https://about.geekpark.net/u/)"
     ans = "英文站近期有沟通记录，尚未形成对外成稿。"
     out = mouth.ensure_material_links(ans, materials, "英文站最近发了什么文章")
     assert out == ans
+
+
+def test_ensure_material_links_false_deny_without_title_noop():
+    """假否认但未点名任何材料标题 → 不盲填（Batch0：只认标题对齐）。"""
+    materials = (
+        "- [《Conversation with Eric Pan》]"
+        "(https://about.geekpark.net/eric-pan/)\n"
+    )
+    deny = "我手上没有可转发的 URL——原文里没带链接，我也没法凭空生成。"
+    out = mouth.ensure_material_links(deny, materials, "把链接留下来，我要转发。")
+    assert out == deny
 
 
 def test_clip_text_safe_does_not_leave_half_url():

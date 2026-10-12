@@ -247,11 +247,6 @@ _LINK_DENY_RE = re.compile(
     r"没有[^\n]{0,12}(?:可点|可转发|文章)\s*(?:链接|URL))",
     re.I,
 )
-_ARTICLE_LIST_Q_RE = re.compile(
-    r"(?:发了什么|发稿|发文|文章|专访|报道).{0,12}|"
-    r"(?:什么文章|哪些文章|哪些稿)",
-    re.I,
-)
 
 
 def extract_material_md_links(blob: str, *, limit: int = 8) -> list[tuple[str, str]]:
@@ -298,9 +293,10 @@ def answer_has_complete_link(text: str) -> bool:
 
 
 def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
-    """用户要链 / 成文假否认 / 发稿列表缺链时，从材料回填完整 Markdown URL。
+    """材料驱动补链：仅当成文已点名材料里带完整 URL 的标题时回填。
 
-    只回填材料里已有的完整链，不编造；截断死链由 strip_broken_links 先清掉。
+    不按「发稿列表」等问法触发；不盲填无关链；不编造。
+    用户要链且成文假否认时，只替换为已点名标题对应的材料链。
     """
     ans = (answer or "").strip()
     links = extract_material_md_links(materials)
@@ -309,43 +305,22 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
     q = user_text or ""
     wants = bool(_LINK_ASK_RE.search(q))
     denies = bool(_LINK_DENY_RE.search(ans))
-    list_q = bool(_ARTICLE_LIST_Q_RE.search(q))
-    has = answer_has_complete_link(ans)
-    # 已有部分完整链时，仍可补「点名了标题但缺链」的条目
-    fill_named_only = bool(has and not denies)
 
-    if not (wants or denies or (list_q and not has) or fill_named_only):
-        return ans
-
-    # 优先：答复里已点名的标题 / 书名号
+    # 只取「答复里已点名」的材料链
     picked: list[tuple[str, str]] = []
     for title, url in links:
+        if url in ans:
+            continue
         key = title.replace("《", "").replace("》", "").strip()
         key20 = key[:20] if key else ""
         if key20 and key20 in ans:
-            # 该 URL 已在答复中则跳过
-            if url in ans:
-                continue
             picked.append((title, url))
             continue
-        # 英文长标题：取前几个词
         words = [w for w in re.split(r"\s+", key) if len(w) > 3][:3]
         if words and all(w in ans for w in words[:2]):
-            if url in ans:
-                continue
             picked.append((title, url))
-    if fill_named_only and not picked:
-        return ans
-    if not picked:
-        # 问句没点名标题时：仅在用户明确要链 / 假否认外链 时才兜底取材料链；
-        # 普通发稿列表（含推送）不对无关链做盲填，避免长文被硬贴 URL。
-        if wants or denies:
-            picked = links[:3]
-        else:
-            return ans
     if not picked:
         return ans
-
     def _md_line(title: str, url: str) -> str:
         t = (title or "").strip()
         if t.startswith("[") and "](" in t:
@@ -356,10 +331,8 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
         return f"- [{t}]({url})"
 
     block = "\n".join(_md_line(t, u) for t, u in picked)
-    # 整段替换仅限「用户要链 + 成文假否认」；推送长文绝不因旁路措辞被清空
     if wants and denies:
         return f"材料里可转发的文章链接：\n{block}"
-    # 缺链 / 点名补链：追加
     return (ans + "\n\n" + block).strip() if ans else block
 
 

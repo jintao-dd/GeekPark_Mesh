@@ -271,20 +271,6 @@ def _pointer_as_url(pointer: str) -> str:
     return ""
 
 
-# 发稿/文章清单问句（结构形态，不绑业务实体）
-_ARTICLE_LIST_Q_RE = re.compile(
-    r"(?:发了什么|发稿|发文).{0,24}(?:文章|稿|内容)?|"
-    r"(?:什么文章|哪些文章|文章链接|可点链接|具体链接)|"
-    r"(?:带可点链接|有链接的)",
-    re.I,
-)
-
-
-def looks_like_article_list_query(text: str) -> bool:
-    """「发了什么文章 / 要链接」类清单问——检索勿被本队会话粘性带偏。"""
-    return bool(_ARTICLE_LIST_Q_RE.search(text or ""))
-
-
 def _linked_title(title: str, urls: list[str]) -> str:
     """标题直接带可点 Markdown 链，避免 mouth 因禁「链接:」字段而丢 URL。"""
     t = (title or "").strip()
