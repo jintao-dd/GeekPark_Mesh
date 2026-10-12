@@ -92,8 +92,18 @@ def dominant_source_tier(envelopes: list[TieredEnvelope], tools_called: list[str
 
 
 def _remember_org_scope(session: Any, envelopes: list[TieredEnvelope]) -> None:
+    """Directory 检索粘滞：仅当尚无 Mesh 主队时写入，避免盖住「我们团队」。"""
     if session is None:
         return
+    cur = str(getattr(session, "active_team", "") or "").strip()
+    if cur:
+        try:
+            from ...db import normalize_team
+
+            if normalize_team(cur):
+                return
+        except Exception:
+            pass
     for e in envelopes or []:
         if str(e.tool) != "feishu.search":
             continue
@@ -251,7 +261,8 @@ def handle_turn(
         # 粘性改写后的问句进工作记忆，便于本轮 planner / 下轮承接
         session.last_query = q[:200]
         ident_team = str(getattr(identity, "primary_team", None) or "").strip()
-        if ident_team and not str(getattr(session, "active_team", "") or "").strip():
+        if ident_team:
+            # 每轮用当前发言者主队刷新，防止 directory 关键词或上一发言者粘滞盖住「我们团队」
             session.active_team = ident_team
 
     # Mouth：「我们团队」= Mesh 业务队；若用户「作为某队」则本轮用视角队，不串提问者主队

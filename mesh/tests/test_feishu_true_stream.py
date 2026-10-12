@@ -400,7 +400,7 @@ def test_card_action_channel_matches_session_key():
     assert p["channel"] == "feishu_group"
     assert p["inbound_message_id"] == "om_1"
     sk = sstore.session_key_of(channel=p["channel"], feishu_open_id=p["feishu_open_id"], chat_id=p["chat_id"])
-    assert sk == "grp:oc_chat1"
+    assert sk == "grp:oc_chat1:ou:ou_u1"
 
     ev_dm = {
         "action": {"value": {"q": "继续"}},
@@ -419,7 +419,7 @@ def test_session_key_legacy_feishu_channel_falls_back():
 
     assert (
         sstore.session_key_of(channel="feishu", feishu_open_id="ou_x", chat_id="oc_c")
-        == "grp:oc_c"
+        == "grp:oc_c:ou:ou_x"
     )
     assert (
         sstore.session_key_of(channel="feishu", feishu_open_id="ou_x", chat_id="ou_x")

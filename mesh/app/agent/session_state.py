@@ -158,17 +158,24 @@ def session_key_of(
     from .models import OPEN_ID_DM_CHANNELS
 
     ch = (channel or "web").strip()
+    oid = (feishu_open_id or "").strip()
     if ch == "feishu_group" and chat_id:
+        # 群聊按发言者隔离会话，避免「我们团队」/ active_team / 追问粘滞串到别人
+        # pending 写确认仍用 pending_key_of(grp:chat)，不受此影响
         base = f"grp:{chat_id}"
-    elif ch in OPEN_ID_DM_CHANNELS and feishu_open_id:
-        base = f"dm:{feishu_open_id}"
+        if oid:
+            base += f":ou:{oid}"
+    elif ch in OPEN_ID_DM_CHANNELS and oid:
+        base = f"dm:{oid}"
     elif ch == "feishu":
         # 兜底：历史卡片事件 channel="feishu"（无 chat_type）。按 chat_id 形态判群/私聊，
         # 避免落到 anon:* 另一个会话而丢失上下文。
         if str(chat_id or "").startswith("oc_"):
             base = f"grp:{chat_id}"
-        elif feishu_open_id:
-            base = f"dm:{feishu_open_id}"
+            if oid:
+                base += f":ou:{oid}"
+        elif oid:
+            base = f"dm:{oid}"
         else:
             base = f"anon:{session_id or chat_id or 'x'}"
         return base
@@ -176,7 +183,7 @@ def session_key_of(
         base = f"u:{mesh_user_id}"
     else:
         base = f"anon:{session_id or chat_id or 'x'}"
-    # 飞书群/私聊：一会话一键。不要用 reply root / thread 切分，否则确认写必丢 pending。
+    # 飞书群/私聊：不要用 reply root / thread 切分，否则确认写必丢 pending。
     # harness/push 仍可带 session_id，避免污染真实飞书私聊会话。
     if ch in ("feishu_group", "feishu_dm"):
         return base
