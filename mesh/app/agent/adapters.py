@@ -233,28 +233,10 @@ def _extract_urls(*blobs: str) -> list[str]:
 
 
 def _url_looks_complete(url: str) -> bool:
-    """与 mouth.url_looks_complete 同口径，避免半截链进材料。"""
-    u = (url or "").strip().rstrip(".,;:。、）)")
-    if len(u) < 12:
-        return False
-    low = u.lower()
-    if not low.startswith(("http://", "https://")):
-        return False
-    rest = u.split("://", 1)[-1]
-    host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
-    if not host or "." not in host or host.startswith(".") or host.endswith("."):
-        return False
-    labels = [x for x in host.split(".") if x]
-    if len(labels) < 2 or len(labels[-1]) < 2:
-        return False
-    if "/" in rest:
-        path = rest.split("/", 1)[1].split("?", 1)[0].split("#", 1)[0]
-        if path.endswith("-") or path.endswith("_"):
-            return False
-        last = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
-        if last and last.count("-") >= 2 and re.search(r"-[A-Za-z0-9]{1,2}$", last):
-            return False
-    return True
+    """与 mouth.url_looks_complete 共用同一套完整链口径（Batch3）。"""
+    from .supervisor.mouth import url_looks_complete
+
+    return url_looks_complete(url)
 
 
 def _pointer_as_url(pointer: str) -> str:

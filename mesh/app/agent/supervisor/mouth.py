@@ -77,7 +77,9 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 12) **禁止谎称已查询某源**。若材料分桶里没有「硅谷 CRM（思琪侧）」，你绝不可写「CRM 没查出」；只说你实际查到的源即可。
 13) 用户问「最新 / 最近」时按时间倒序答；材料里有带时间戳的相关事实就要答出来。
 14) 引用周报期次时，**必须用材料里的「期号」字段原样**，写成 `[2026.8.31 期]`；禁止改写成库内 slug。
-15) **文章链接必带**：材料标题若已是 `[《标题》](URL)` 或旁有完整 URL，成文必须保留可点 Markdown 链；禁止只留《标题》丢掉 URL。无完整 URL 才只用书名号。禁止编造或截断链接。
+15) **URL 纪律（硬）**：成文里的 URL 必须来自本轮材料（完整可点 Markdown）；禁止编造、placeholder、截断链。
+    材料标题若已是 `[《标题》](URL)` 或旁有完整 URL → 必须保留可点链，禁止只留书名号丢 URL。
+    材料有事实但无完整 URL → 允许诚实说「没链/材料没带链接」，禁止硬编或逼自己凑链。
 16) **禁止照抄材料脚手架**与内部检索说明；用自然语言写给人看。
 17) **禁止倒材料脚手架**：不要整段粘贴【已上线周报】检索框、`团队:/角色/动作:` 字段行；但 **Markdown 链接与可读要点必须保留**。
 18) 语义筛选题（如某赛道/某类人）：在材料里做判断后给「约略范围 + 样例 + 不确定点」，不要只说「没有标签所以没有答案」。
@@ -294,23 +296,129 @@ def answer_has_complete_link(text: str) -> bool:
     return False
 
 
-def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
+_PLACEHOLDER_URL_RE = re.compile(
+    r"(?:^https?://)?(?:www\.)?(?:example\.(?:com|org|net)|localhost|127\.0\.0\.1)\b|"
+    r"placeholder|your[-_]?link|\bxxx\.com\b|"
+    r"about\.geekpark\.net/(?:xxx|test|example|placeholder)\b",
+    re.I,
+)
+
+
+def url_is_placeholder(url: str) -> bool:
+    return bool(_PLACEHOLDER_URL_RE.search((url or "").strip()))
+
+
+def _norm_url_key(url: str) -> str:
+    u = (url or "").strip().rstrip(".,;:。、）)")
+    if u.endswith("/") and u.count("/") > 3:
+        u = u[:-1]
+    return u.lower()
+
+
+def material_allowed_urls(materials: str, *, limit: int = 48) -> set[str]:
+    """材料里允许出站的完整 URL 集合（含裸链）。"""
+    allowed: set[str] = set()
+    for _t, u in extract_material_md_links(materials, limit=limit):
+        if u and not url_is_placeholder(u):
+            allowed.add(_norm_url_key(u))
+    for m in _BARE_URL_RE.finditer(materials or ""):
+        u = m.group(0).rstrip(".,;:。、")
+        if url_looks_complete(u) and not url_is_placeholder(u):
+            allowed.add(_norm_url_key(u))
+    return allowed
+
+
+def _url_allowed(url: str, allowed: set[str]) -> bool:
+    key = _norm_url_key(url)
+    if key in allowed:
+        return True
+    # 材料链是前缀（少 query）时也认
+    for a in allowed:
+        if key.startswith(a) or a.startswith(key):
+            if min(len(key), len(a)) >= 24:
+                return True
+    return False
+
+
+def gate_answer_urls(answer: str, materials: str) -> str:
+    """硬闸：成文 URL ⊆ 材料；禁 placeholder / 不完整链 / 材料外瞎编链。
+
+    材料无任何完整 URL 时，成文里的链一律降级为标题文字（允许诚实无链）。
+    """
+    ans = answer or ""
+    if not ans.strip():
+        return ans
+    allowed = material_allowed_urls(materials)
+
+    def _md(m: re.Match[str]) -> str:
+        title, url = m.group(1), m.group(2)
+        if not url_looks_complete(url) or url_is_placeholder(url):
+            return (title or "").strip() or ""
+        if not allowed or not _url_allowed(url, allowed):
+            return (title or "").strip() or ""
+        return m.group(0)
+
+    t = _MD_LINK_RE.sub(_md, ans)
+
+    def _bare(m: re.Match[str]) -> str:
+        raw = m.group(0)
+        u = raw.rstrip(".,;:。、")
+        if not url_looks_complete(u) or url_is_placeholder(u):
+            return ""
+        if not allowed or not _url_allowed(u, allowed):
+            return ""
+        return raw
+
+    t = _BARE_URL_RE.sub(_bare, t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def honest_no_url_ok(answer: str, materials: str) -> bool:
+    """材料有事实但无完整 URL，成文诚实说没链 → 不算假空，勿逼重抽。"""
+    if material_allowed_urls(materials):
+        return False
+    t = answer or ""
+    if _LINK_DENY_RE.search(t):
+        return True
+    return bool(
+        re.search(
+            r"没有.{0,16}(?:可点|可转发|文章)?\s*(?:链接|URL)|"
+            r"材料(?:里)?没.?带.{0,8}(?:可点)?链接|"
+            r"原文(?:里)?没有?.{0,8}(?:可点)?链接|"
+            r"没法凭空(?:生成)?",
+            t,
+            re.I,
+        )
+    )
+
+
+def ensure_material_links(
+    answer: str,
+    materials: str,
+    user_text: str,
+    *,
+    need_urls: bool = False,
+) -> str:
     """材料驱动补链：仅当成文已点名材料里带完整 URL 的标题时回填。
 
-    不按「发稿列表」等问法触发；不盲填无关链；不编造。
-    用户要链且成文假否认时，只替换为已点名标题对应的材料链。
+    不按问法盲填；不编造。need_urls 或问句要链 + 假否认时，只替换点名标题对应材料链。
+    材料无链时原样返回（允许诚实无链）。
     """
     ans = (answer or "").strip()
     links = extract_material_md_links(materials)
     if not links:
         return ans
     q = user_text or ""
-    wants = bool(_LINK_ASK_RE.search(q))
+    wants = bool(need_urls) or bool(_LINK_ASK_RE.search(q))
     denies = bool(_LINK_DENY_RE.search(ans))
 
     # 只取「答复里已点名」的材料链
     picked: list[tuple[str, str]] = []
     for title, url in links:
+        if url_is_placeholder(url):
+            continue
         if url in ans:
             continue
         key = title.replace("《", "").replace("》", "").strip()
@@ -323,6 +431,7 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
             picked.append((title, url))
     if not picked:
         return ans
+
     def _md_line(title: str, url: str) -> str:
         t = (title or "").strip()
         if t.startswith("[") and "](" in t:
@@ -684,7 +793,8 @@ def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
         return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
     lead = _fallback_lead(user_text)
     out = sanitize(lead + "\n" + "\n".join(f"- {b}" for b in bullets))
-    return ensure_material_links(out, fact, user_text)
+    out = ensure_material_links(out, fact, user_text)
+    return gate_answer_urls(out, fact)
 
 
 def _history_block(session: Any, *, limit: int = 6) -> str:
@@ -831,6 +941,7 @@ def synthesize_work(
 
         # Guard：材料非空却报「没有/0 条」→ 纠偏重抽。
         # 筛选题下「没有精确命中 + 说明了最接近样例/缺口」不算假空（避免逼模型凑热闹）。
+        # 材料有事实但无 URL、成文诚实说没链 → 不算假空（Batch3）。
         _qualified_neg = False
         try:
             from ..relevance_gate import looks_filterish
@@ -856,6 +967,9 @@ def synthesize_work(
                     meta["qualified_negative"] = True
         except Exception:
             pass
+        if honest_no_url_ok(text or "", material):
+            _qualified_neg = True
+            meta["honest_no_url"] = True
         if (
             (not _qualified_neg)
             and _looks_like_negative_answer(text)
@@ -913,18 +1027,27 @@ def synthesize_work(
             log.warning("supervisor mouth final materials-dump block")
             text = _brief_fallback(source="rule_columns_materials_dump_final")
 
-        # 英文站/发稿：材料有完整链而成文丢链或假否认 → 回填
+        # 材料驱动补链（标题对齐）→ URL⊆材料硬闸（禁编造/placeholder）
+        need_urls = bool(getattr(graph, "need_urls", False))
         before_links = text or ""
-        text = ensure_material_links(before_links, material, user_text)
+        text = ensure_material_links(
+            before_links, material, user_text, need_urls=need_urls
+        )
         if text != before_links and answer_has_complete_link(text):
             meta["links_ensured"] = True
+        gated = gate_answer_urls(text or "", material)
+        if gated != (text or ""):
+            meta["urls_gated"] = True
+            text = gated
 
         return text, meta, columns
     except Exception as e:
         log.warning("supervisor mouth synthesize failed: %s", e)
         meta["error"] = str(e)[:160]
         fb = render_work_answer(columns, user_text=user_text)
-        return ensure_material_links(fb, material, user_text), meta, columns
+        need_urls = bool(getattr(graph, "need_urls", False))
+        fb2 = ensure_material_links(fb, material, user_text, need_urls=need_urls)
+        return gate_answer_urls(fb2, material), meta, columns
 
 
 def speak(

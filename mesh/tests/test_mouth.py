@@ -387,6 +387,37 @@ def test_ensure_material_links_false_deny_without_title_noop():
     assert out == deny
 
 
+def test_gate_answer_urls_drops_fabricated_and_placeholder():
+    materials = "[《Eric》](https://about.geekpark.net/eric-pan/)"
+    ans = (
+        "有两篇：\n"
+        "- [《Eric》](https://about.geekpark.net/eric-pan/)\n"
+        "- [《Fake》](https://example.com/fake)\n"
+        "- [《Made》](https://about.geekpark.net/not-in-materials/)\n"
+    )
+    out = mouth.gate_answer_urls(ans, materials)
+    assert "about.geekpark.net/eric-pan" in out
+    assert "example.com" not in out
+    assert "not-in-materials" not in out
+    assert "Fake" in out or "《Fake》" in out
+
+
+def test_gate_answer_urls_strips_all_when_materials_have_no_url():
+    materials = "编辑部聊了《Eric Pan》，本期周报尚未上线，无外链。"
+    ans = "有一篇：[《Eric Pan》](https://about.geekpark.net/eric-pan/)"
+    out = mouth.gate_answer_urls(ans, materials)
+    assert "http" not in out
+    assert "Eric Pan" in out
+
+
+def test_honest_no_url_ok_when_materials_lack_links():
+    materials = "面壁智能：已接触，詹杨帆聊了座舱；材料无外链。"
+    ans = "有接触记录，但材料里没带可点链接，没法凭空生成 URL。"
+    assert mouth.honest_no_url_ok(ans, materials) is True
+    materials2 = "[《A》](https://about.geekpark.net/a/)"
+    assert mouth.honest_no_url_ok(ans, materials2) is False
+
+
 def test_clip_text_safe_does_not_leave_half_url():
     full = (
         "前文。机器鸭 [《Conversation with Eric Pan》]"
