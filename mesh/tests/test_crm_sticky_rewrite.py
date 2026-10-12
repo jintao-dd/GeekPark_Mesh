@@ -71,3 +71,46 @@ def test_followup_route_crm_detail():
     assert d.intent == "crm_search"
     assert d.route == "followup"
     assert "Takes" in (d.rewritten_query or "")
+
+
+def test_sticky_rewrite_published_want_link():
+    st = SessionContextState(
+        last_query="英文站最近发稿有哪些",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["英文站"],
+    )
+    out, meta = conv.sticky_rewrite("把链接留下来，我要转发。", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "published_want_link"
+    assert "英文站" in out
+    assert "链接" in out or "Markdown" in out
+
+
+def test_sticky_rewrite_published_pick_one():
+    st = SessionContextState(
+        last_query="英文站最近发稿有哪些",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["英文站"],
+    )
+    out, meta = conv.sticky_rewrite("挑一条和硬件或机器人相关的。", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "published_pick_one"
+    assert "英文站" in out
+    assert "挑一条" in out
+
+
+def test_followup_want_link_and_pick():
+    st = SessionContextState(
+        last_query="英文站最近发稿有哪些",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["英文站"],
+    )
+    d1 = conv._try_followup("把链接留下来，我要转发。", st)
+    assert d1 is not None and d1.route == "followup"
+    assert "链接" in (d1.rewritten_query or "") or "Markdown" in (d1.rewritten_query or "")
+    d2 = conv._try_followup("挑一条和硬件或机器人相关的。", st)
+    assert d2 is not None and d2.route == "followup"
+    assert "英文站" in (d2.rewritten_query or "")

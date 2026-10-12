@@ -226,6 +226,119 @@ def strip_broken_links(text: str) -> str:
     return t.strip()
 
 
+_LINK_ASK_RE = re.compile(
+    r"(?:把)?链接|可点|转发|带上链接|留下链接|完整.{0,6}链接|\bURL\b|\burl\b",
+    re.I,
+)
+_LINK_DENY_RE = re.compile(
+    r"(?:没有可转发|没有可点|没带链接|原文里没带链接|没法凭空|"
+    r"没有可提供的文章链接|没有.*(?:URL|url|链接)|手上没有)",
+    re.I,
+)
+_ARTICLE_LIST_Q_RE = re.compile(
+    r"(?:发了什么|发稿|发文|文章|专访|报道).{0,12}|"
+    r"(?:什么文章|哪些文章|哪些稿)",
+    re.I,
+)
+
+
+def extract_material_md_links(blob: str, *, limit: int = 8) -> list[tuple[str, str]]:
+    """从分桶材料抽完整 Markdown 链 ``(title, url)``。"""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for m in _MD_LINK_RE.finditer(blob or ""):
+        title = (m.group(1) or "").strip()
+        url = (m.group(2) or "").strip()
+        if not url_looks_complete(url) or url in seen:
+            continue
+        seen.add(url)
+        if not title:
+            title = url
+        out.append((title, url))
+        if len(out) >= limit:
+            break
+    if len(out) >= limit:
+        return out
+    # 「《标题》…链接:https://…」形态
+    for raw in (blob or "").splitlines():
+        title_m = re.search(r"《([^》]{2,120})》", raw)
+        url_m = re.search(r"(?:链接\s*[:：]\s*)?(https?://[^\s·）)]+)", raw)
+        if not title_m or not url_m:
+            continue
+        url = url_m.group(1).rstrip(".,;:。、")
+        if not url_looks_complete(url) or url in seen:
+            continue
+        seen.add(url)
+        out.append((f"《{title_m.group(1)}》", url))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def answer_has_complete_link(text: str) -> bool:
+    for m in _MD_LINK_RE.finditer(text or ""):
+        if url_looks_complete(m.group(2)):
+            return True
+    for m in _BARE_URL_RE.finditer(text or ""):
+        if url_looks_complete(m.group(0).rstrip(".,;:。、")):
+            return True
+    return False
+
+
+def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
+    """用户要链 / 成文假否认 / 发稿列表缺链时，从材料回填完整 Markdown URL。
+
+    只回填材料里已有的完整链，不编造；截断死链由 strip_broken_links 先清掉。
+    """
+    ans = (answer or "").strip()
+    links = extract_material_md_links(materials)
+    if not links:
+        return ans
+    q = user_text or ""
+    wants = bool(_LINK_ASK_RE.search(q))
+    denies = bool(_LINK_DENY_RE.search(ans))
+    list_q = bool(_ARTICLE_LIST_Q_RE.search(q))
+    has = answer_has_complete_link(ans)
+    if has and not denies:
+        return ans
+    if not (wants or denies or (list_q and not has)):
+        return ans
+
+    # 优先：答复里已点名的标题 / 书名号
+    picked: list[tuple[str, str]] = []
+    for title, url in links:
+        key = title.replace("《", "").replace("》", "").strip()
+        key20 = key[:20] if key else ""
+        if key20 and key20 in ans:
+            picked.append((title, url))
+            continue
+        # 英文长标题：取前几个词
+        words = [w for w in re.split(r"\s+", key) if len(w) > 3][:3]
+        if words and all(w in ans for w in words[:2]):
+            picked.append((title, url))
+    if not picked:
+        picked = links[:3] if (wants or denies) else links[:2]
+    if not picked:
+        return ans
+
+    def _md_line(title: str, url: str) -> str:
+        t = (title or "").strip()
+        if t.startswith("[") and "](" in t:
+            return f"- {t}"
+        if not (t.startswith("《") and t.endswith("》")) and not t.startswith("http"):
+            if "《" not in t:
+                t = f"《{t}》"
+        return f"- [{t}]({url})"
+
+    block = "\n".join(_md_line(t, u) for t, u in picked)
+    if denies or (wants and _LINK_DENY_RE.search(ans)):
+        return f"材料里可转发的文章链接：\n{block}"
+    if has:
+        return ans
+    # 缺链：追加，避免重复整段倒材料
+    return (ans + "\n\n" + block).strip() if ans else block
+
+
 # 成文/兜底里偶发泄漏的内部脚手架（检索说明、分栏套话）
 _LEAK_LINE_RE = re.compile(
     r"(?:"
@@ -571,7 +684,8 @@ def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
     if not bullets:
         return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
     lead = _fallback_lead(user_text)
-    return sanitize(lead + "\n" + "\n".join(f"- {b}" for b in bullets))
+    out = sanitize(lead + "\n" + "\n".join(f"- {b}" for b in bullets))
+    return ensure_material_links(out, fact, user_text)
 
 
 def _history_block(session: Any, *, limit: int = 6) -> str:
@@ -800,11 +914,18 @@ def synthesize_work(
             log.warning("supervisor mouth final materials-dump block")
             text = _brief_fallback(source="rule_columns_materials_dump_final")
 
+        # 英文站/发稿：材料有完整链而成文丢链或假否认 → 回填
+        before_links = text or ""
+        text = ensure_material_links(before_links, material, user_text)
+        if text != before_links and answer_has_complete_link(text):
+            meta["links_ensured"] = True
+
         return text, meta, columns
     except Exception as e:
         log.warning("supervisor mouth synthesize failed: %s", e)
         meta["error"] = str(e)[:160]
-        return render_work_answer(columns, user_text=user_text), meta, columns
+        fb = render_work_answer(columns, user_text=user_text)
+        return ensure_material_links(fb, material, user_text), meta, columns
 
 
 def speak(

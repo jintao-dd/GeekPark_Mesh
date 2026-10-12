@@ -300,6 +300,36 @@ def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
     assert meta.get("source", "").startswith("rule_columns_materials_dump")
 
 
+def test_ensure_material_links_reinjects_on_false_deny():
+    materials = (
+        "- [《Conversation with Eric Pan》]"
+        "(https://about.geekpark.net/eric-pan/)\n"
+        "- [《Robot hardware notes》](https://about.geekpark.net/robot/)\n"
+    )
+    deny = "我手上没有可转发的 URL——原文里没带链接，我也没法凭空生成。"
+    out = mouth.ensure_material_links(deny, materials, "把链接留下来，我要转发。")
+    assert "about.geekpark.net/eric-pan" in out
+    assert "](http" in out
+    assert "没有可转发" not in out
+
+
+def test_ensure_material_links_appends_for_article_list():
+    materials = (
+        "[《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/)"
+    )
+    ans = "英文站最近发了《Conversation with Eric Pan》专访。"
+    out = mouth.ensure_material_links(ans, materials, "英文站最近发稿有哪些？")
+    assert "about.geekpark.net/eric-pan" in out
+    assert "Conversation with Eric Pan" in out
+
+
+def test_ensure_material_links_noop_when_already_linked():
+    materials = "[《A》](https://about.geekpark.net/a/)"
+    ans = "有一篇：[《A》](https://about.geekpark.net/a/)"
+    out = mouth.ensure_material_links(ans, materials, "给几条带可点链接的")
+    assert out == ans
+
+
 def test_clip_text_safe_does_not_leave_half_url():
     full = (
         "前文。机器鸭 [《Conversation with Eric Pan》]"

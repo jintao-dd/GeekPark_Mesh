@@ -112,6 +112,15 @@ _FU_LATER = re.compile(r"^(后来呢|后来怎么样|之后呢|然后呢)[?？!�
 _FU_MORE = re.compile(r"^(还有吗|还有没有|还有别的吗|还有其他吗)[?？!！。.\s]*$", re.I)
 _FU_THIS_PROJECT = re.compile(r"^(这个项目|那个项目)\s*(?:呢|怎么样|如何)?[?？!！。.\s]*$", re.I)
 _FU_WHICH_ISSUE = re.compile(r"^(那个|这个)?是哪一期|依据呢|依据在哪|哪一期", re.I)
+# 多轮结构指代：挑一条 / 要链接（不绑业务实体词表）
+_FU_PICK = re.compile(
+    r"(?:挑|选)(?:一|两|几)?条|(?:其中|里面).{0,20}(?:相关|一条|一条)",
+    re.I,
+)
+_FU_WANT_LINK = re.compile(
+    r"(?:把)?链接|可点|我要转发|带上链接|留下链接|完整.{0,6}链接",
+    re.I,
+)
 # CRM 话题短追问（结构跟进，不绑业务实体词表）
 _STICKY_CRM_DETAIL_RE = re.compile(
     r"^(?:那|再|还有)?"
@@ -234,6 +243,38 @@ def sticky_rewrite(
         }
         return rewritten, meta
 
+    # 周报多轮：挑一条 / 要链接 → 拼上轮问句，强制保留 Markdown 链
+    if (
+        is_published_sticky_session(state)
+        and len(q) <= 60
+        and (_FU_WANT_LINK.search(q) or _FU_PICK.search(q))
+    ):
+        base = str(getattr(state, "last_query", "") or "").strip()
+        ents = [
+            str(x).strip()
+            for x in (getattr(state, "active_entities", None) or [])
+            if str(x).strip()
+        ][:4]
+        ent_bit = "、".join(ents)
+        if not base and not ent_bit:
+            return q, meta
+        topic = base or ent_bit
+        if ent_bit and ent_bit not in topic:
+            topic = f"{topic}（关注：{ent_bit}）"
+        if _FU_WANT_LINK.search(q):
+            rewritten = f"{topic}：请给出完整可点 Markdown 文章链接便于转发"
+            reason = "published_want_link"
+        else:
+            rewritten = f"{topic}：{q}（请保留完整文章链接）"
+            reason = "published_pick_one"
+        meta = {
+            "sticky": True,
+            "reason": reason,
+            "rewritten_query": rewritten,
+            "original": q,
+        }
+        return rewritten, meta
+
     return q, meta
 
 
@@ -281,6 +322,9 @@ def extract_entities_from_text(text: str, *, limit: int = 12) -> list[str]:
 
     for m in _BOLD_ENT.findall(text or ""):
         add(m)
+    # 书名号标题（短中文）供「那条/其中」指代
+    for m in re.finditer(r"《([^》]{2,20})》", text or ""):
+        add(m.group(1))
     # 「小鹏：」「· 高德」行首
     for m in re.finditer(r"(?:^|\n)\s*[-•·]?\s*\*?\*?([\u4e00-\u9fffA-Za-z0-9]{2,12})\*?\*?[：:]", text or ""):
         add(m.group(1))
@@ -556,6 +600,34 @@ def _try_followup(q: str, st: SessionContextState) -> RouteDecision | None:
             clarify_text="你想确认哪一条结论的期次？可以先点名人或公司，我按已上线周报标出期次。",
             notes="followup_issue_no_ctx",
         )
+
+    if (_FU_WANT_LINK.search(q) or _FU_PICK.search(q)) and len(q) <= 60:
+        if st.last_query or st.active_entities or primary:
+            rw, meta = sticky_rewrite(q, st)
+            if meta.get("sticky") and rw:
+                return RouteDecision(
+                    route="followup",
+                    intent="ask_published",
+                    rewritten_query=rw,
+                    topic_frame=frame or "about",
+                    resolved_entity=primary,
+                    notes=str(meta.get("reason") or "followup_pick_or_link"),
+                )
+            base = st.last_query or primary or "、".join(st.active_entities[:3])
+            if _FU_WANT_LINK.search(q):
+                rw = f"{base} 完整文章链接 Markdown 可点 转发"
+                note = "followup_want_link"
+            else:
+                rw = f"{base} {q} 请保留文章链接"
+                note = "followup_pick_one"
+            return RouteDecision(
+                route="followup",
+                intent="ask_published",
+                rewritten_query=rw,
+                topic_frame=frame or "about",
+                resolved_entity=primary,
+                notes=note,
+            )
 
     return None
 
