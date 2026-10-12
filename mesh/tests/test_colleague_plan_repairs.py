@@ -79,3 +79,30 @@ def test_verify_empty_with_unused_crm_wants_replan():
     assert v["want_replan"] is True
     assert "crm.search" in v["unused_sources"]
     assert v["replan_reason"] == "empty_with_unused_sources"
+
+
+def test_verify_goal_uncovered_company_needs_published():
+    """Batch4：company scope 无周报贡献且未用 ask.published → 目标未覆盖。"""
+    graph = TaskGraph(
+        goal="英文站发了什么",
+        mode="work",
+        band="ordinary",
+        retrieve_scope="company",
+        need_urls=True,
+        steps=[],
+    )
+    envs = [
+        TieredEnvelope(
+            step_id="s1",
+            worker="org",
+            tool="feishu.search",
+            ok=True,
+            tier="feishu_live",
+            text="- 群里聊了发稿节奏",
+            payload={"n_hits": 1},
+        )
+    ]
+    v = verify(envs, graph=graph)
+    assert v["want_replan"] is True
+    assert v["replan_reason"] == "goal_uncovered_company_need_published"
+    assert "ask.published" in v["unused_sources"]

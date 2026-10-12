@@ -540,6 +540,23 @@ def test_mouth_history_block_renders_recent_turns():
     assert mouth._history_block(None) == ""
 
 
+def test_mouth_history_block_drops_assistant_on_company_scope():
+    """Batch4：company 换题不把上轮 Mesh 答法强绑进本轮。"""
+    from app.agent.supervisor import mouth
+    from app.agent.session_state import SessionContextState
+
+    st = SessionContextState(session_key="dm:ou_x")
+    st.recent_turns = [
+        {"role": "user", "text": "我们团队最近做什么"},
+        {"role": "assistant", "text": "品牌创意在推三个片子。"},
+        {"role": "user", "text": "英文站发了什么"},
+    ]
+    block = mouth._history_block(st, retrieve_scope="company")
+    assert "英文站发了什么" in block or "我们团队最近做什么" in block
+    assert "品牌创意在推三个片子" not in block
+    assert "话题可能已切换" in block
+
+
 def test_enrich_about_me_skips_teammate_dump(monkeypatch):
     from app.agent.supervisor import workers
     from app.agent.supervisor.types import PlanStep

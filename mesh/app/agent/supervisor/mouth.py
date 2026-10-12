@@ -797,23 +797,44 @@ def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
     return gate_answer_urls(out, fact)
 
 
-def _history_block(session: Any, *, limit: int = 6) -> str:
-    """此前对话（供指代消解与话题延续）。只作上下文，不作事实。"""
+def _history_block(
+    session: Any,
+    *,
+    limit: int = 6,
+    retrieve_scope: str = "",
+) -> str:
+    """此前对话（供指代消解与话题延续）。只作上下文，不作事实。
+
+    Batch4：company/entity 换题时不把上轮 Mesh 答法框架强绑进本轮
+    （只留用户原话作指代）；followup/team/self 仍保留双边短史。
+    """
     if session is None:
         return ""
+    rs = (retrieve_scope or "").strip().lower()
     turns = list(getattr(session, "recent_turns", None) or [])[-limit:]
     lines: list[str] = []
+    # 换题 / 对外成稿：丢掉 assistant 框架，避免错答粘滞
+    drop_assistant = rs in ("company", "entity")
     for t in turns:
         if not isinstance(t, dict):
             continue
-        role = "用户" if t.get("role") == "user" else "Mesh"
+        role_raw = str(t.get("role") or "")
+        if drop_assistant and role_raw not in ("user",):
+            continue
+        role = "用户" if role_raw == "user" else "Mesh"
         text = str(t.get("text") or "").strip()
         if text:
             lines.append(f"{role}：{text[:220]}")
     if not lines:
         return ""
+    caveat = (
+        "本轮话题可能已切换：勿沿用此前 Mesh 答法框架；"
+        if drop_assistant
+        else ""
+    )
     return (
         "此前对话（仅用于理解指代和延续话题，不是事实来源；"
+        f"{caveat}"
         "公司事实仍以本轮分桶材料为准）：\n" + "\n".join(lines)
     )
 
@@ -837,11 +858,14 @@ def synthesize_work(
     )
     meta: dict[str, Any] = {"llm_used": False, "model": None, "source": "rule_columns"}
     material = materials_block(envelopes, planned_tools=planned_tools)
-    # 语义筛选题：检索后相关性闸（不按业务实体分流问句）
+    retrieve_scope = str(getattr(graph, "retrieve_scope", "") or "").strip()
+    # 语义筛选题：检索后相关性闸；与 retrieve_scope 对齐（company 不误裁成稿）
     try:
         from .. import relevance_gate as rgate
 
-        material, gmeta = rgate.distill_materials(user_text, material)
+        material, gmeta = rgate.distill_materials(
+            user_text, material, retrieve_scope=retrieve_scope
+        )
         meta["relevance_gate"] = gmeta  # 含未触发原因，便于评测对账
     except Exception as e:
         meta["relevance_gate_error"] = str(e)[:80]
@@ -861,7 +885,7 @@ def synthesize_work(
         system += _DUAL_SOURCE_SYNTH_EXTRA
     if company_block:
         system += "\n\n" + company_block
-    hist = _history_block(session)
+    hist = _history_block(session, retrieve_scope=retrieve_scope)
     user = (
         (hist + "\n\n" if hist else "")
         + f"用户完整原话（不得弱化；答复必须直接回答这句话）：\n{(user_text or '').strip()}\n\n"

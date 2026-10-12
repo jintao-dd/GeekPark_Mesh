@@ -182,8 +182,12 @@ def distill_materials(
     materials: str,
     *,
     max_keep: int = 14,
+    retrieve_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
-    """返回 (可能精简后的材料, meta)。失败则原样返回。"""
+    """返回 (可能精简后的材料, meta)。失败则原样返回。
+
+    retrieve_scope=company/followup：对外成稿 / 短追问勿误裁带链命中（Batch4）。
+    """
     meta: dict[str, Any] = {"applied": False, "reason": ""}
     if not gate_enabled():
         meta["reason"] = "disabled"
@@ -192,6 +196,12 @@ def distill_materials(
     q = (user_text or "").strip()
     if not body or not q:
         meta["reason"] = "empty"
+        return materials, meta
+    rs = (retrieve_scope or "").strip().lower()
+    # 对外成稿 / 结构追问：跳过语义硬裁，避免英文站成稿被 filterish 误删
+    if rs in ("company", "followup"):
+        meta["reason"] = f"scope_{rs}_passthrough"
+        meta["retrieve_scope"] = rs
         return materials, meta
     if not looks_filterish(q):
         meta["reason"] = "not_filterish"
@@ -208,6 +218,7 @@ def distill_materials(
         "只输出 JSON：{\"keep\":[索引整数…],\"uncertain\":[索引…]}。"
         "keep=明确相关；uncertain=可能相关但不确定。不要编造条目。"
         "宁可多放 uncertain，也不要输出空 keep（除非全部明显跑题）。"
+        "若条目带完整文章 URL / 对外成稿标题，优先保留。"
         f"最多 keep {max_keep} 条。"
     )
     user = f"用户问句：{q[:400]}\n\n材料条目：\n{numbered}\n"
@@ -224,6 +235,15 @@ def distill_materials(
 
     keep_idx = _as_indices(data.get("keep"), len(items))[:max_keep]
     unc_idx = [i for i in _as_indices(data.get("uncertain"), len(items)) if i not in keep_idx][:8]
+
+    # team/entity 等仍可能筛：强制保留带完整 Markdown 链的条目，防误裁成稿
+    for i, it in enumerate(items):
+        if "](http" in it or "](https" in it:
+            if i not in keep_idx:
+                keep_idx.append(i)
+            if i in unc_idx:
+                unc_idx = [x for x in unc_idx if x != i]
+    keep_idx = keep_idx[: max_keep + 8]
 
     if not keep_idx and unc_idx:
         keep_idx = unc_idx[:max_keep]
