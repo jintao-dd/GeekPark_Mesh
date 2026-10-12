@@ -196,14 +196,13 @@ def enrich_args(
         for n in resolved:
             if n not in names:
                 names.append(n)
-        # prior 人名：self 范围不加（避免「和我相关」被上一轮组织列表污染）
-        # 指定了其他队视角时也不灌 prior（常是硅谷人名残留）
-        # 是否对 default 主题问停灌 prior：留给第 1 批结构化 scope，此处不按问法豁免
-        if scope != "self" and not acting_team:
+        # prior 人名扩召回：仅 named / team（self 只钉本人，避免组织列表污染；
+        # default 主题问不灌 prior，避免上一轮人名 FTS 挤掉换题召回）。
+        if scope in ("named", "team") and not acting_team:
             for n in _names_from_prior(prior):
                 if n not in names:
                     names.append(n)
-        # 点名同事（named）只扩被点名的人；话题问（default）也不钉提问者——
+        # 点名同事（named）只扩被点名的人；话题问（default）不钉提问者——
         # 否则主题召回会被本人名 FTS 挤空（见 _probe_empty_ask_path）。
         # 仅 self / team 钉本人，保证「和我相关 / 我们团队」能召回。
         # 角色扮演其他队 / 推送频道：不钉提问者（self 除外）。
@@ -213,6 +212,7 @@ def enrich_args(
             pin_asker = False
         if pin_asker and name not in names:
             names = [name] + names
+        # 仅 scope=team（显式我们团队/部门）才扩队友；default 主题问不灌整队
         if scope == "team" and scope_team:
             try:
                 from ..feishu_hands import org_directory as od

@@ -265,14 +265,19 @@ def handle_turn(
             # 每轮用当前发言者主队刷新，防止 directory 关键词或上一发言者粘滞盖住「我们团队」
             session.active_team = ident_team
 
-    # Mouth：「我们团队」= Mesh 业务队；若用户「作为某队」则本轮用视角队，不串提问者主队
+    # Mouth：「我们」按本轮 scope 投影，不写死=主队。
+    # acting → 视角队；scope=team → 主队同事；default/named/self → 不灌整队名单。
     acting = ""
     try:
         from .plan import parse_acting_team
+        from .workers import _ask_person_scope
 
         acting = parse_acting_team(q)
+        person_scope = _ask_person_scope(
+            q, has_resolved=bool(resolved_names)
+        )
         team = acting or str(getattr(identity, "primary_team", None) or "").strip()
-        if team:
+        if team and (acting or person_scope == "team"):
             from ..feishu_hands import org_directory as od
 
             teammates, label = od.our_team_members(team, limit=16)
@@ -289,7 +294,7 @@ def handle_turn(
                     )
             elif teammates:
                 company_block += (
-                    "\n\n## 提问者业务队同事（「我们团队」= Mesh 业务队："
+                    "\n\n## 提问者业务队同事（本轮 scope=team，「我们团队」= Mesh 业务队："
                     + (label or team)
                     + "）\n"
                     + "、".join(teammates)
@@ -462,12 +467,18 @@ def handle_turn(
             bare = _ACTING_TEAM_RE.sub("", q).strip(" ，,。.?？") or q
             search_user_text = f"{acting} {bare}"[:400]
         else:
-            # 会话线索仍可拼进检索；是否灌主队由后续「结构化 scope」批次收紧，
-            # 此处不再按问法白名单豁免（禁止发文章类特判）。
+            from .workers import _ask_person_scope
+
+            # 默认不灌 active_team：仅 scope=team（显式「我们团队/部门」）才把主队拼进检索。
+            # 实体 / 上轮问句仍可作指代线索（换题去粘由 Batch4/5 收）。
+            person_scope = _ask_person_scope(
+                q, has_resolved=bool(resolved_names)
+            )
             parts: list[str] = []
-            team_ctx = str(getattr(session, "active_team", "") or "").strip()
-            if team_ctx:
-                parts.append(team_ctx)
+            if person_scope == "team":
+                team_ctx = str(getattr(session, "active_team", "") or "").strip()
+                if team_ctx:
+                    parts.append(team_ctx)
             ents = list(getattr(session, "active_entities", None) or [])[:6]
             if ents:
                 parts.append("、".join(str(x) for x in ents if str(x).strip()))

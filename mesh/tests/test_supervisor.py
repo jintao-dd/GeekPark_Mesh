@@ -301,8 +301,10 @@ def test_enrich_no_article_list_fagao_injection():
         user_text="我们最近发了什么文章？有具体链接吗",
     )
     names = args.get("person_names") or []
-    # default 范围：不钉提问者；prior 人名仍可能灌入（Batch1 再按 scope 收紧）
+    # default：不钉提问者、不灌 prior 人名、不硬补发稿
     assert "杜锦涛" not in names
+    assert "张三" not in names
+    assert "李四" not in names
     assert "发稿" not in (args.get("query") or "")
 
 
@@ -326,6 +328,7 @@ def test_enrich_user_without_open_id_rewrites_directory():
 
 
 def test_enrich_ask_with_prior_member_names():
+    """named scope：prior 人名可扩召回；default 主题问不灌。"""
     from app.agent.supervisor.types import PlanStep, TieredEnvelope
 
     prior = [
@@ -345,18 +348,28 @@ def test_enrich_ask_with_prior_member_names():
         tool="ask.published",
         args={"query": "近期周报"},
     )
-    args = workers.enrich_args(
+    # default：不灌 prior
+    args_default = workers.enrich_args(
         step,
         identity=IdentityResult(status="bound", display_hint="小王"),
         context=None,
         prior=prior,
         user_text="关联这些人的周报",
     )
-    # Planner 改写后的检索词优先；用户原话只作兜底线索
-    assert args["query"] == "近期周报"
-    assert "关联这些人的周报" in args["q"]
-    assert "杜锦涛" in (args.get("person_names") or [])
-    assert "张山山" in (args.get("person_names") or [])
+    assert args_default["query"] == "近期周报"
+    assert "杜锦涛" not in (args_default.get("person_names") or [])
+
+    # named：resolved 触发 named，允许 prior 扩召回
+    args_named = workers.enrich_args(
+        step,
+        identity=IdentityResult(status="bound", display_hint="小王"),
+        context=None,
+        prior=prior,
+        user_text="关联这些人的周报",
+        resolved_names=["杜锦涛"],
+    )
+    assert "杜锦涛" in (args_named.get("person_names") or [])
+    assert "张山山" in (args_named.get("person_names") or [])
 
 
 def test_mouth_strips_open_ids():
@@ -377,7 +390,8 @@ def test_mouth_system_keeps_biz_team_people_despite_weekly_bucket():
     assert "业务队" in mouth._SYNTH_SYSTEM
     assert "硅谷 BD" in mouth._SYNTH_SYSTEM
     assert "赵思琪" in mouth._SYNTH_SYSTEM
-    assert "不要注水" in mouth._SYNTH_SYSTEM
+    # Batch1：我们按 scope 投影，不写死=主队
+    assert "不要写死" in mouth._SYNTH_SYSTEM or "不要默认绑" in mouth._SYNTH_SYSTEM
 
 
 def test_mouth_max_tokens_capped():

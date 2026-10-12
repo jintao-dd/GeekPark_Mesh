@@ -137,19 +137,26 @@ def assemble(
             return ent[1]
 
     snap = dict(org_snapshot or {})
-    # 深化 prior：「我们团队」= Mesh 业务队同事（仍标 wiki_prior，非 FACT）
+    # 仅当本轮显式「我们团队」/角色扮演视角时灌队友名单；default 主题问不绑主队
     if not snap.get("teammates"):
         try:
-            team = str(getattr(identity, "primary_team", None) or "").strip()
-            if not team and session is not None:
-                team = str(getattr(session, "active_team", "") or "").strip()
-            if team:
-                from .feishu_hands import org_directory as od
+            from .supervisor.plan import parse_acting_team
+            from .supervisor.workers import _ask_person_scope
 
-                names, label = od.our_team_members(team, limit=20)
-                if names:
-                    snap["teammates"] = names
-                    snap["team"] = label or team
+            q = user_text or ""
+            acting = parse_acting_team(q)
+            scope = _ask_person_scope(q, has_resolved=False)
+            if acting or scope == "team":
+                team = acting or str(getattr(identity, "primary_team", None) or "").strip()
+                if not team and session is not None:
+                    team = str(getattr(session, "active_team", "") or "").strip()
+                if team:
+                    from .feishu_hands import org_directory as od
+
+                    names, label = od.our_team_members(team, limit=20)
+                    if names:
+                        snap["teammates"] = names
+                        snap["team"] = label or team
         except Exception:
             pass
     ont = build_ontology(
