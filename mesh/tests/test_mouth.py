@@ -330,6 +330,23 @@ def test_ensure_material_links_noop_when_already_linked():
     assert out == ans
 
 
+def test_ensure_material_links_does_not_wipe_push_digest():
+    """推送长文若只是『手上没有更多细节』，不得整段替换成链接列表。"""
+    materials = "[《X》](https://about.geekpark.net/x/)"
+    ans = "手上没有更多细节，只有会议纪要要点。\n- 客户 A\n- 客户 B"
+    out = mouth.ensure_material_links(ans, materials, "商业化最近跟进了哪些客户")
+    assert out == ans
+    assert not out.startswith("材料里可转发")
+
+
+def test_ensure_material_links_list_q_needs_title_overlap():
+    """发稿列表问句但成文未点名标题时，不盲填材料链（推送友好）。"""
+    materials = "[《Unrelated》](https://about.geekpark.net/u/)"
+    ans = "英文站近期有沟通记录，尚未形成对外成稿。"
+    out = mouth.ensure_material_links(ans, materials, "英文站最近发了什么文章")
+    assert out == ans
+
+
 def test_clip_text_safe_does_not_leave_half_url():
     full = (
         "前文。机器鸭 [《Conversation with Eric Pan》]"

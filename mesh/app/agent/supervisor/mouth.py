@@ -230,9 +230,12 @@ _LINK_ASK_RE = re.compile(
     r"(?:把)?链接|可点|转发|带上链接|留下链接|完整.{0,6}链接|\bURL\b|\burl\b",
     re.I,
 )
+# 仅匹配「否认文章/外链」口径；禁裸「手上没有」等，避免推送长文被整段替换
 _LINK_DENY_RE = re.compile(
-    r"(?:没有可转发|没有可点|没带链接|原文里没带链接|没法凭空|"
-    r"没有可提供的文章链接|没有.*(?:URL|url|链接)|手上没有)",
+    r"(?:没有可转发的?(?:\s*URL|链接)|没有可点的?(?:文章|外部)?链接|"
+    r"没带链接|原文里没带链接|没法凭空(?:生成)?|"
+    r"没有可提供的文章链接|手上没有可转发|"
+    r"没有[^\n]{0,12}(?:可点|可转发|文章)\s*(?:链接|URL))",
     re.I,
 )
 _ARTICLE_LIST_Q_RE = re.compile(
@@ -317,7 +320,12 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
         if words and all(w in ans for w in words[:2]):
             picked.append((title, url))
     if not picked:
-        picked = links[:3] if (wants or denies) else links[:2]
+        # 问句没点名标题时：仅在用户明确要链 / 假否认外链 时才兜底取材料链；
+        # 普通发稿列表（含推送）不对无关链做盲填，避免长文被硬贴 URL。
+        if wants or denies:
+            picked = links[:3]
+        else:
+            return ans
     if not picked:
         return ans
 
@@ -331,11 +339,12 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
         return f"- [{t}]({url})"
 
     block = "\n".join(_md_line(t, u) for t, u in picked)
-    if denies or (wants and _LINK_DENY_RE.search(ans)):
+    # 整段替换仅限「用户要链 + 成文假否认」；推送长文绝不因旁路措辞被清空
+    if wants and denies:
         return f"材料里可转发的文章链接：\n{block}"
     if has:
         return ans
-    # 缺链：追加，避免重复整段倒材料
+    # 缺链：追加（标题已对上，或用户明确要链）
     return (ans + "\n\n" + block).strip() if ans else block
 
 
