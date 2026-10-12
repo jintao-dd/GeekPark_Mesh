@@ -226,12 +226,7 @@ def sticky_rewrite(
     # 周报短追问（DEBT：结构白名单，勿扩词）
     if is_published_sticky_session(state) and _STICKY_PUBLISHED_RE.match(q):
         base = str(getattr(state, "last_query", "") or "").strip()
-        ents = [
-            str(x).strip()
-            for x in (getattr(state, "active_entities", None) or [])
-            if str(x).strip()
-        ][:4]
-        ent_bit = "、".join(ents)
+        ent_bit = _sticky_entity_bit(state)
         if not base and not ent_bit:
             return q, meta
         topic = base or ent_bit
@@ -253,12 +248,7 @@ def sticky_rewrite(
         and (_FU_WANT_LINK.search(q) or _FU_PICK.search(q))
     ):
         base = str(getattr(state, "last_query", "") or "").strip()
-        ents = [
-            str(x).strip()
-            for x in (getattr(state, "active_entities", None) or [])
-            if str(x).strip()
-        ][:4]
-        ent_bit = "、".join(ents)
+        ent_bit = _sticky_entity_bit(state)
         if not base and not ent_bit:
             return q, meta
         topic = base or ent_bit
@@ -279,6 +269,23 @@ def sticky_rewrite(
         return rewritten, meta
 
     return q, meta
+
+
+def _sticky_entity_bit(state: SessionContextState | None) -> str:
+    """续问改写只用干净指代锚点，禁止成文残片进检索问句。"""
+    if state is None:
+        return ""
+    try:
+        from . import person_resolve as pr
+
+        ents = pr.keep_session_anchors(getattr(state, "active_entities", None) or [])
+    except Exception:
+        ents = [
+            str(x).strip()
+            for x in (getattr(state, "active_entities", None) or [])
+            if str(x).strip()
+        ]
+    return "、".join(ents[:4])
 
 
 def _topic_frame_from_query(q: str, intent_hint: str = "") -> str:

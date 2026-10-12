@@ -45,6 +45,28 @@ def test_sticky_rewrite_published_followup():
     assert "可点链接" not in out
 
 
+def test_sticky_rewrite_filters_chrome_entities():
+    """续问改写不得把成文残片拼进「关注：」检索锚点（P0 数据门禁）。"""
+    st = SessionContextState(
+        last_query="小鹏最近有什么跟进",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["小鹏", "缺的那一块", "已上线周报", "群访", "相关的材料"],
+    )
+    out, meta = conv.sticky_rewrite("还有吗", st)
+    assert meta.get("sticky") is True
+    assert "小鹏" in out
+    # 模板里可有「已上线周报要点」；禁止 chrome 进关注锚点
+    focus = ""
+    if "（关注：" in out:
+        focus = out.split("（关注：", 1)[1].split("）", 1)[0]
+    assert "缺的那一块" not in out
+    assert "群访" not in out
+    assert "相关的材料" not in out
+    assert "已上线周报" not in focus
+    assert "缺的那一块" not in focus
+
+
 def test_update_state_sets_crm_source_family():
     st = SessionContextState()
     route = conv.RouteDecision(route="list", intent="crm_search")

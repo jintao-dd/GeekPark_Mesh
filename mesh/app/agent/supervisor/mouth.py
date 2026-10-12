@@ -742,7 +742,18 @@ def _distill_bullets_from_text(blob: str, *, limit: int = 3) -> list[str]:
             continue
         if any(
             x in line
-            for x in ("查询说明", "请只根据", "不要编造", "根据已上线语料", "检索范围")
+            for x in (
+                "查询说明",
+                "请只根据",
+                "不要编造",
+                "根据已上线语料",
+                "检索范围",
+                "相关材料如下",
+                "含尚未上线",
+                "过闸条目",
+                "已过滤材料",
+                "已上线周报结论",
+            )
         ):
             continue
         md = _MD_LINK_RE.search(line)
@@ -1046,10 +1057,17 @@ def synthesize_work(
             log.warning("supervisor mouth contradicted non-empty materials")
             text = _brief_fallback(source="rule_columns_contradiction")
 
-        # 最终保险：任何路径都不允许材料倒出
+        # 最终保险：任何路径都不允许材料倒出（兜底若仍像 dump，改硬短答）
         if text and _looks_like_materials_dump(text):
             log.warning("supervisor mouth final materials-dump block")
             text = _brief_fallback(source="rule_columns_materials_dump_final")
+        if text and _looks_like_materials_dump(text):
+            log.warning("supervisor mouth hard materials-dump abort")
+            meta["source"] = "rule_columns_materials_dump_hard"
+            text = sanitize(
+                "这轮材料里有相关条目，但我没法整理成可读答复。"
+                "你可以换个更具体的问法（公司名/人名/期次）再试。"
+            )
 
         # 材料驱动补链（标题对齐）→ URL⊆材料硬闸（禁编造/placeholder）
         need_urls = bool(getattr(graph, "need_urls", False))

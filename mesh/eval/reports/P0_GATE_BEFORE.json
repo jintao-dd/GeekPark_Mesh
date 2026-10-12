@@ -1,0 +1,143 @@
+{
+  "source": "DIALOGUE_SUITES_DS_LUNA_batch5_post.json",
+  "model": "deepseek/deepseek-v4.1-flash",
+  "gate": "multi15 + S1-Q02 + S2-Q03",
+  "n": 17,
+  "n_multi": 15,
+  "dump_hits": 1,
+  "contradict_hits": 1,
+  "problem_hits": 2,
+  "problem_rate": 0.118,
+  "wiki_avg_gate": 6.56,
+  "wiki_avg_multi": 6.64,
+  "success_criteria": {
+    "dump_hits": 0,
+    "contradict_hits": 0,
+    "note": "必须两项同时清零才算 P0 通过；wiki 只作旁证不单独宣称提升"
+  },
+  "rows": [
+    {
+      "id": "S1-Q02",
+      "mode": "single",
+      "wiki_score": 5.1,
+      "answer_status": "grounded",
+      "problems": [
+        "materials_scaffold_dump"
+      ]
+    },
+    {
+      "id": "S1-M01",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S1-M02",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S1-M03",
+      "mode": "multi",
+      "wiki_score": 7.3,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S2-Q03",
+      "mode": "single",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": [
+        "contradict_publish_label"
+      ]
+    },
+    {
+      "id": "S2-M01",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S2-M02",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S2-M03",
+      "mode": "multi",
+      "wiki_score": 7.3,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S3-M01",
+      "mode": "multi",
+      "wiki_score": 6.3,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S3-M02",
+      "mode": "multi",
+      "wiki_score": 6.8,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S3-M03",
+      "mode": "multi",
+      "wiki_score": 5.8,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S4-M01",
+      "mode": "multi",
+      "wiki_score": 6.4,
+      "answer_status": "unknown",
+      "problems": []
+    },
+    {
+      "id": "S4-M02",
+      "mode": "multi",
+      "wiki_score": 6.4,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S4-M03",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S5-M01",
+      "mode": "multi",
+      "wiki_score": 6.9,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S5-M02",
+      "mode": "multi",
+      "wiki_score": 5.8,
+      "answer_status": "grounded",
+      "problems": []
+    },
+    {
+      "id": "S5-M03",
+      "mode": "multi",
+      "wiki_score": 6.1,
+      "answer_status": "grounded",
+      "problems": []
+    }
+  ]
+}

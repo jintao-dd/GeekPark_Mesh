@@ -272,6 +272,27 @@ def test_materials_dump_detects_guozha_scaffold():
     assert mouth._looks_like_materials_dump("已过滤材料·尚未上线周报 · Akshay")
 
 
+def test_distill_skips_materials_head_scaffold():
+    """兜底抽要点时不得把「相关材料如下」头写进答复（S1-Q02 回归）。"""
+    fact = (
+        "相关材料如下（含尚未上线条目）：\n"
+        "- [2026-09-16 期] · 石上阳 · 创业者\n"
+        "- [2026-09-16 期] · 面壁智能 · 接触中\n"
+    )
+    bullets = mouth._distill_bullets_from_text(fact, limit=4)
+    assert bullets
+    assert all("相关材料如下" not in b for b in bullets)
+    cols = {
+        "FACT": fact,
+        "ANALYSIS": "",
+        "OPINION": "",
+        "SUGGESTION": "",
+    }
+    fb = mouth.render_work_answer(cols, user_text="编辑部近两期新接触了哪些公司或人？")
+    assert "相关材料如下" not in fb
+    assert not mouth._looks_like_materials_dump(fb)
+
+
 def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
     """LLM 把材料原文贴进答复 → 纠偏；仍倒材料则短答兜底。"""
     calls: list[str] = []
