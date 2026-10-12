@@ -187,6 +187,9 @@ def enrich_args(
             else:
                 q_full = bare
         scope = _ask_person_scope(q_user or q_full, has_resolved=bool(resolved))
+        from ..adapters import looks_like_article_list_query
+
+        article_list = looks_like_article_list_query(q_user or q_full)
         names: list[str] = []
         # 计划里已带的人名保留
         for n in args.get("person_names") or []:
@@ -198,7 +201,8 @@ def enrich_args(
                 names.append(n)
         # prior 人名：self 范围不加（避免「和我相关」被上一轮组织列表污染）
         # 指定了其他队视角时也不灌 prior（常是硅谷人名残留）
-        if scope != "self" and not acting_team:
+        # 发稿/文章清单（default）：不灌 prior，避免本队人名 FTS 挤掉对外成稿
+        if scope != "self" and not acting_team and not (article_list and scope == "default"):
             for n in _names_from_prior(prior):
                 if n not in names:
                     names.append(n)
@@ -210,8 +214,11 @@ def enrich_args(
         pin_asker = scope in ("self", "team") and bool(name) and not acting_team
         if ch == "push" and scope != "self":
             pin_asker = False
+        if article_list and scope == "default":
+            pin_asker = False
         if pin_asker and name not in names:
             names = [name] + names
+        # 显式「我们团队」才扩队友；裸「我们发文章」是 default，不走这里
         if scope == "team" and scope_team:
             try:
                 from ..feishu_hands import org_directory as od
@@ -222,7 +229,10 @@ def enrich_args(
             for t in teammates:
                 if t and t not in names:
                     names.append(t)
-        # self / default / named：不灌整棵子树；default 仍可带 prior 人名
+        # 发稿清单：检索词补「发稿」，抬对外成稿召回（不点名具体业务队）
+        if article_list and "发稿" not in q_full:
+            q_full = f"{q_full} 发稿".strip()
+        # self / default / named：不灌整棵子树
         args["query"] = q_full
         # 用户原话额外带上，供成文/时间语义使用；检索侧 adapters 会切掉这段
         if q_user and q_user != q_full:

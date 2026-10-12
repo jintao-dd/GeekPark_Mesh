@@ -179,9 +179,10 @@ _TRAILING_BARE_URL_RE = re.compile(r"https?://\S*$", re.I)
 
 
 def url_looks_complete(url: str) -> bool:
-    """可点击外链是否完整：协议 + 带点的主机 + TLD 至少 2 字符。
+    """可点击外链是否完整：协议 + 带点的主机 + TLD；拒绝半截 path。
 
-    典型死链：硬截断留下的 ``https://ab``（本应是 about.geekpark.net…）。
+    典型死链：``https://ab``；或 path 截断如
+    ``…/conversation-with-the-m``（本应是 …-man-behind-…）。
     """
     u = (url or "").strip().rstrip(".,;:。、）)")
     if len(u) < 12:
@@ -199,6 +200,14 @@ def url_looks_complete(url: str) -> bool:
         return False
     if len(labels[-1]) < 2:
         return False
+    # path 截断：连字符收尾，或末段只剩 1–2 字符（长 slug 被砍断）
+    if "/" in rest:
+        path = rest.split("/", 1)[1].split("?", 1)[0].split("#", 1)[0]
+        if path.endswith("-") or path.endswith("_"):
+            return False
+        last = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
+        if last and last.count("-") >= 2 and re.search(r"-[A-Za-z0-9]{1,2}$", last):
+            return False
     return True
 
 
@@ -302,9 +311,10 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
     denies = bool(_LINK_DENY_RE.search(ans))
     list_q = bool(_ARTICLE_LIST_Q_RE.search(q))
     has = answer_has_complete_link(ans)
-    if has and not denies:
-        return ans
-    if not (wants or denies or (list_q and not has)):
+    # 已有部分完整链时，仍可补「点名了标题但缺链」的条目
+    fill_named_only = bool(has and not denies)
+
+    if not (wants or denies or (list_q and not has) or fill_named_only):
         return ans
 
     # 优先：答复里已点名的标题 / 书名号
@@ -313,12 +323,19 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
         key = title.replace("《", "").replace("》", "").strip()
         key20 = key[:20] if key else ""
         if key20 and key20 in ans:
+            # 该 URL 已在答复中则跳过
+            if url in ans:
+                continue
             picked.append((title, url))
             continue
         # 英文长标题：取前几个词
         words = [w for w in re.split(r"\s+", key) if len(w) > 3][:3]
         if words and all(w in ans for w in words[:2]):
+            if url in ans:
+                continue
             picked.append((title, url))
+    if fill_named_only and not picked:
+        return ans
     if not picked:
         # 问句没点名标题时：仅在用户明确要链 / 假否认外链 时才兜底取材料链；
         # 普通发稿列表（含推送）不对无关链做盲填，避免长文被硬贴 URL。
@@ -342,9 +359,7 @@ def ensure_material_links(answer: str, materials: str, user_text: str) -> str:
     # 整段替换仅限「用户要链 + 成文假否认」；推送长文绝不因旁路措辞被清空
     if wants and denies:
         return f"材料里可转发的文章链接：\n{block}"
-    if has:
-        return ans
-    # 缺链：追加（标题已对上，或用户明确要链）
+    # 缺链 / 点名补链：追加
     return (ans + "\n\n" + block).strip() if ans else block
 
 

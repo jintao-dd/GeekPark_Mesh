@@ -195,6 +195,13 @@ def test_sanitize_strips_truncated_markdown_urls():
     assert mouth.url_looks_complete(
         "https://about.geekpark.net/conversation-with-eric/"
     ) is True
+    # path 截断（末段只剩 1 字符）应拒绝
+    assert mouth.url_looks_complete(
+        "https://about.geekpark.net/conversation-with-the-m"
+    ) is False
+    assert mouth.url_looks_complete(
+        "https://about.geekpark.net/conversation-with-the-man-behind-hugging-face-s-microduck-eric-pan-from-seeed-studio/"
+    ) is True
 
 
 def test_sanitize_strips_query_meta_leak():
@@ -328,6 +335,22 @@ def test_ensure_material_links_noop_when_already_linked():
     ans = "有一篇：[《A》](https://about.geekpark.net/a/)"
     out = mouth.ensure_material_links(ans, materials, "给几条带可点链接的")
     assert out == ans
+
+
+def test_ensure_material_links_fills_named_title_when_partial_links():
+    """答复已有一条完整链时，仍补点名标题缺的那条。"""
+    materials = (
+        "- [《Wang》](https://about.geekpark.net/wang/)\n"
+        "- [《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/)\n"
+    )
+    ans = (
+        "有链接的：\n"
+        "- [《Wang》](https://about.geekpark.net/wang/)\n"
+        "- 《Conversation with Eric Pan》 —— URL 被截断\n"
+    )
+    out = mouth.ensure_material_links(ans, materials, "英文站就一条吗")
+    assert "about.geekpark.net/eric-pan" in out
+    assert "about.geekpark.net/wang" in out
 
 
 def test_ensure_material_links_does_not_wipe_push_digest():

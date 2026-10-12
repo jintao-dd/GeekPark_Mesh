@@ -247,7 +247,42 @@ def _url_looks_complete(url: str) -> bool:
     labels = [x for x in host.split(".") if x]
     if len(labels) < 2 or len(labels[-1]) < 2:
         return False
+    if "/" in rest:
+        path = rest.split("/", 1)[1].split("?", 1)[0].split("#", 1)[0]
+        if path.endswith("-") or path.endswith("_"):
+            return False
+        last = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
+        if last and last.count("-") >= 2 and re.search(r"-[A-Za-z0-9]{1,2}$", last):
+            return False
     return True
+
+
+def _pointer_as_url(pointer: str) -> str:
+    """items.pointer 若是 host/path，补成 https:// 完整链。"""
+    p = (pointer or "").strip().strip("<>")
+    if not p or any(ch.isspace() for ch in p):
+        return ""
+    if p.startswith(("http://", "https://")):
+        return p if _url_looks_complete(p) else ""
+    # about.geekpark.net/slug 或 www.geekpark.net/news/123
+    if re.match(r"^(?:www\.)?[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[A-Za-z0-9_./%-]+$", p):
+        cand = "https://" + p.lstrip("/")
+        return cand if _url_looks_complete(cand) else ""
+    return ""
+
+
+# 发稿/文章清单问句（结构形态，不绑业务实体）
+_ARTICLE_LIST_Q_RE = re.compile(
+    r"(?:发了什么|发稿|发文).{0,24}(?:文章|稿|内容)?|"
+    r"(?:什么文章|哪些文章|文章链接|可点链接|具体链接)|"
+    r"(?:带可点链接|有链接的)",
+    re.I,
+)
+
+
+def looks_like_article_list_query(text: str) -> bool:
+    """「发了什么文章 / 要链接」类清单问——检索勿被本队会话粘性带偏。"""
+    return bool(_ARTICLE_LIST_Q_RE.search(text or ""))
 
 
 def _linked_title(title: str, urls: list[str]) -> str:
@@ -328,7 +363,14 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
         body = str(row.get("内容") or row.get("body") or "").strip()
         team = str(row.get("归属团队") or row.get("团队") or "").strip()
         title = str(row.get("标题") or row.get("title") or "").strip()
-        urls = _extract_urls(body, str(row.get("链接") or ""))
+        urls = [
+            u
+            for u in _extract_urls(body, str(row.get("链接") or ""))
+            if _url_looks_complete(u)
+        ]
+        ptr_url = _pointer_as_url(str(row.get("pointer") or row.get("指针") or ""))
+        if ptr_url and ptr_url not in urls:
+            urls.insert(0, ptr_url)
         need = (
             (not body)
             or (len(body) < 40)
@@ -340,7 +382,8 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
             try:
                 r = con.execute(
                     """
-                    SELECT text, raw_snippet, owner_team, team, entities, roles, signals, source_label
+                    SELECT text, raw_snippet, owner_team, team, entities, roles, signals,
+                           source_label, pointer
                     FROM items WHERE id=?
                     """,
                     (int(iid),),
@@ -364,7 +407,14 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                         # 内部系统：真实正文尽量完整进材料（仅防极端超长条）
                         row["内容"] = rich[:2500]
                         body = row["内容"]
-                    urls = _extract_urls(body, text, snip, *urls)
+                    urls = [
+                        u
+                        for u in _extract_urls(body, text, snip, *urls)
+                        if _url_looks_complete(u)
+                    ]
+                    pu = _pointer_as_url(str(rd.get("pointer") or ""))
+                    if pu and pu not in urls:
+                        urls.insert(0, pu)
                     ot = (rd.get("owner_team") or rd.get("team") or "").strip()
                     if ot and not team:
                         row["归属团队"] = ot
@@ -383,6 +433,40 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                             row[key] = "、".join(str(x) for x in vals[:8] if str(x).strip())
                     if rd.get("source_label") and not row.get("来源提示"):
                         row["来源提示"] = str(rd.get("source_label") or "")[:120]
+        # 无 item_id 时：按书名号标题回查 items，补完整外链（chunk 常砍断 URL）
+        if (not urls) and title and con is not None:
+            title_key = ""
+            tm = re.search(r"《([^》]{8,120})》", title)
+            if tm:
+                title_key = tm.group(1).strip()
+            if title_key:
+                try:
+                    hit = con.execute(
+                        """
+                        SELECT text, raw_snippet, pointer
+                        FROM items
+                        WHERE text LIKE ? OR raw_snippet LIKE ?
+                        ORDER BY id DESC LIMIT 3
+                        """,
+                        (f"%《{title_key[:40]}》%", f"%《{title_key[:40]}》%"),
+                    ).fetchall()
+                except Exception:
+                    hit = []
+                for hr in hit or []:
+                    try:
+                        hd = dict(hr)
+                    except Exception:
+                        continue
+                    for cand in _extract_urls(
+                        str(hd.get("text") or ""), str(hd.get("raw_snippet") or "")
+                    ):
+                        if _url_looks_complete(cand) and cand not in urls:
+                            urls.append(cand)
+                    pu = _pointer_as_url(str(hd.get("pointer") or ""))
+                    if pu and pu not in urls:
+                        urls.insert(0, pu)
+                    if urls:
+                        break
         if urls:
             row["链接"] = urls[0]
             if len(urls) > 1:

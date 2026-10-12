@@ -33,6 +33,8 @@ def test_search_user_text_carries_session_context():
     # 会话线索三件套都要参与拼接
     for key in ("active_team", "active_entities", "last_query"):
         assert key in src, f"检索问句丢了会话线索 {key}"
+    # 发稿清单问句必须显式跳过 active_team，避免本队粘性挤掉对外成稿
+    assert "article_list" in src or "looks_like_article_list_query" in src
 
 
 def test_enrich_ask_clue_does_not_pollute_query():

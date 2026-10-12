@@ -462,15 +462,19 @@ def handle_turn(
             bare = _ACTING_TEAM_RE.sub("", q).strip(" ，,。.?？") or q
             search_user_text = f"{acting} {bare}"[:400]
         else:
+            from ..adapters import looks_like_article_list_query
+
+            # 「我们发了什么文章」勿灌 active_team，否则本队社群挤掉对外成稿
+            article_list = looks_like_article_list_query(q)
             parts: list[str] = []
             team_ctx = str(getattr(session, "active_team", "") or "").strip()
-            if team_ctx:
+            if team_ctx and not article_list:
                 parts.append(team_ctx)
             ents = list(getattr(session, "active_entities", None) or [])[:6]
-            if ents:
+            if ents and not article_list:
                 parts.append("、".join(str(x) for x in ents if str(x).strip()))
             prev = str(getattr(session, "last_query", "") or "").strip()
-            if prev and prev != q:
+            if prev and prev != q and not article_list:
                 parts.append(prev[:120])
             extra = " ".join(p for p in parts if p).strip()
             if extra:

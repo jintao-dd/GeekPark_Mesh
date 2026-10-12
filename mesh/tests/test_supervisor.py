@@ -264,6 +264,49 @@ def test_enrich_ask_dm_default_does_not_pin_asker():
     assert "杜锦涛" not in (args.get("person_names") or [])
 
 
+def test_enrich_article_list_skips_prior_names_and_adds_fagao():
+    """「我们最近发了什么文章」不灌 prior 人名，检索词补发稿。"""
+    from app.agent.supervisor.types import PlanStep, TieredEnvelope
+
+    class Ctx:
+        channel = "feishu_dm"
+
+    prior = [
+        TieredEnvelope(
+            step_id="p0",
+            worker="org",
+            ok=True,
+            tool="feishu.search",
+            tier="feishu_live",
+            text="x",
+            payload={"person_names": ["张三", "李四"]},
+        )
+    ]
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={"query": "我们最近发了什么文章？有具体链接吗"},
+    )
+    args = workers.enrich_args(
+        step,
+        identity=IdentityResult(
+            status="bound",
+            display_hint="杜锦涛",
+            primary_team="品牌创意团队",
+            channel="feishu_dm",
+        ),
+        context=Ctx(),
+        prior=prior,
+        user_text="我们最近发了什么文章？有具体链接吗",
+    )
+    names = args.get("person_names") or []
+    assert "张三" not in names
+    assert "李四" not in names
+    assert "杜锦涛" not in names
+    assert "发稿" in (args.get("query") or "")
+
+
 def test_enrich_user_without_open_id_rewrites_directory():
     from app.agent.supervisor.types import PlanStep
 

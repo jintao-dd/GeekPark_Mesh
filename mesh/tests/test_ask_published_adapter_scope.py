@@ -380,7 +380,11 @@ def test_hydrate_contexts_fills_body_from_items():
                         "roles": '["合作推进"]',
                         "signals": "[]",
                         "source_label": "",
+                        "pointer": "",
                     }
+
+                def fetchall(self_inner):
+                    return []
 
             return R()
 
@@ -391,6 +395,45 @@ def test_hydrate_contexts_fills_body_from_items():
     assert out[0]["归属团队"] == "品牌创意团队"
     assert "播客数据" in (out[0].get("内容") or "")
     assert "合作推进" in (out[0].get("角色") or "")
+
+
+def test_pointer_as_url_and_hydrate_link():
+    from app.agent.adapters import _hydrate_contexts, _pointer_as_url, _url_looks_complete
+
+    assert _pointer_as_url("about.geekpark.net/eric-jing-the-all-in-one") == (
+        "https://about.geekpark.net/eric-jing-the-all-in-one"
+    )
+    assert _pointer_as_url("GeekPark English 2026/09/13") == ""
+    assert _url_looks_complete(
+        "https://about.geekpark.net/conversation-with-the-m"
+    ) is False
+
+    class _Con:
+        def execute(self, sql, params=()):
+            class R:
+                def fetchone(self_inner):
+                    return {
+                        "text": "《Eric Jing》短",
+                        "raw_snippet": "《Eric Jing》短",
+                        "owner_team": "外部媒体",
+                        "team": "外部媒体",
+                        "entities": "[]",
+                        "roles": "[]",
+                        "signals": "[]",
+                        "source_label": "",
+                        "pointer": "about.geekpark.net/eric-jing-the-all-in-one",
+                    }
+
+                def fetchall(self_inner):
+                    return []
+
+            return R()
+
+    out = _hydrate_contexts(
+        _Con(),
+        [{"期号": "2026-08-17", "标题": "《Eric Jing》", "内容": "短", "条目ID": 800}],
+    )
+    assert "about.geekpark.net/eric-jing" in (out[0].get("链接") or "")
 
 
 def test_ask_published_payload_carries_materials():
