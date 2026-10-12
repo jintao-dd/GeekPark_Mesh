@@ -37,6 +37,9 @@ class TaskGraph:
     write_args: dict[str, Any] = field(default_factory=dict)
     refuse_text: str = ""
     speak_hint: str = ""
+    # 结构化意图：下游检索/成文只认字段，不靠问句正则改策略
+    retrieve_scope: str = ""  # team|company|entity|followup|self
+    need_urls: bool = False
     budget: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_BUDGET))
     progress: list[str] = field(default_factory=list)
 
@@ -50,6 +53,8 @@ class TaskGraph:
             "write_args": dict(self.write_args),
             "refuse_text": self.refuse_text,
             "speak_hint": self.speak_hint,
+            "retrieve_scope": self.retrieve_scope,
+            "need_urls": self.need_urls,
             "budget": dict(self.budget),
             "progress": list(self.progress),
         }

@@ -308,6 +308,47 @@ def test_enrich_no_article_list_fagao_injection():
     assert "发稿" not in (args.get("query") or "")
 
 
+def test_retrieve_scope_field_overrides_question_shape():
+    """Batch2：ask 步骤只认 retrieve_scope 字段；company 即使问句像团队也不灌队。"""
+    from app.agent.supervisor import plan as planmod
+    from app.agent.supervisor.types import PlanStep
+
+    class Ctx:
+        channel = "feishu_dm"
+
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={
+            "query": "我们团队最近发了什么文章",
+            "retrieve_scope": "company",
+            "need_urls": True,
+        },
+    )
+    args = workers.enrich_args(
+        step,
+        identity=IdentityResult(
+            status="bound",
+            display_hint="杜锦涛",
+            primary_team="品牌创意团队",
+            channel="feishu_dm",
+        ),
+        context=Ctx(),
+        user_text="我们团队最近发了什么文章",
+    )
+    # company → default person_scope：不钉提问者、不扩队友
+    assert "杜锦涛" not in (args.get("person_names") or [])
+    assert args.get("need_urls") is True
+    assert planmod.normalize_retrieve_scope("followup") == "followup"
+    stamped = planmod.stamp_intent_on_steps(
+        [PlanStep(id="a", worker="published", tool="ask.published", args={"query": "x"})],
+        retrieve_scope="entity",
+        need_urls=False,
+    )
+    assert stamped[0].args["retrieve_scope"] == "entity"
+
+
 def test_enrich_user_without_open_id_rewrites_directory():
     from app.agent.supervisor.types import PlanStep
 

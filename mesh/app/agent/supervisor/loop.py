@@ -265,42 +265,24 @@ def handle_turn(
             # 每轮用当前发言者主队刷新，防止 directory 关键词或上一发言者粘滞盖住「我们团队」
             session.active_team = ident_team
 
-    # Mouth：「我们」按本轮 scope 投影，不写死=主队。
-    # acting → 视角队；scope=team → 主队同事；default/named/self → 不灌整队名单。
+    # Plan 前只注入「作为某队」视角（给 planner）；主队同事名单等 plan 后按 retrieve_scope 投影。
     acting = ""
     try:
         from .plan import parse_acting_team
-        from .workers import _ask_person_scope
 
         acting = parse_acting_team(q)
-        person_scope = _ask_person_scope(
-            q, has_resolved=bool(resolved_names)
-        )
-        team = acting or str(getattr(identity, "primary_team", None) or "").strip()
-        if team and (acting or person_scope == "team"):
+        if acting:
             from ..feishu_hands import org_directory as od
 
-            teammates, label = od.our_team_members(team, limit=16)
-            if acting:
-                company_block += (
-                    "\n\n## 本轮用户指定视角（角色扮演，≠提问者主队）\n"
-                    f"按「{acting}」视角回答「该关注 / 我们」；"
-                    "不要用提问者主队同事名单，也不要把硅谷 CRM 当默认关注名单"
-                    "（除非用户明确问硅谷/人脉/BD）。\n"
-                )
-                if teammates:
-                    company_block += (
-                        f"{acting}同事参考：" + "、".join(teammates) + "\n"
-                    )
-            elif teammates:
-                company_block += (
-                    "\n\n## 提问者业务队同事（本轮 scope=team，「我们团队」= Mesh 业务队："
-                    + (label or team)
-                    + "）\n"
-                    + "、".join(teammates)
-                    + "\n规则：这些人算提问者的团队；同业务队下各飞书叶子部门都算。"
-                    + "被问到的人若材料里有「部门:」就直接用，不要说缺部门。"
-                )
+            teammates, _label = od.our_team_members(acting, limit=16)
+            company_block += (
+                "\n\n## 本轮用户指定视角（角色扮演，≠提问者主队）\n"
+                f"按「{acting}」视角回答「该关注 / 我们」；"
+                "不要用提问者主队同事名单，也不要把硅谷 CRM 当默认关注名单"
+                "（除非用户明确问硅谷/人脉/BD）。\n"
+            )
+            if teammates:
+                company_block += f"{acting}同事参考：" + "、".join(teammates) + "\n"
     except Exception:
         pass
 
@@ -373,6 +355,30 @@ def handle_turn(
     timings["plan_ms"] = int((time.monotonic() - t_plan) * 1000)
     out.llm_used = bool(pmeta.get("llm_used"))
     out.model = pmeta.get("model")
+    out.trace["retrieve_scope"] = getattr(graph, "retrieve_scope", "") or ""
+    out.trace["need_urls"] = bool(getattr(graph, "need_urls", False))
+    # Mouth：仅 retrieve_scope=team 时投影主队同事（不写死「我们=主队」）
+    try:
+        if (
+            not acting
+            and str(getattr(graph, "retrieve_scope", "") or "") == "team"
+        ):
+            team = str(getattr(identity, "primary_team", None) or "").strip()
+            if team:
+                from ..feishu_hands import org_directory as od
+
+                teammates, label = od.our_team_members(team, limit=16)
+                if teammates:
+                    company_block += (
+                        "\n\n## 提问者业务队同事（retrieve_scope=team，「我们团队」= Mesh 业务队："
+                        + (label or team)
+                        + "）\n"
+                        + "、".join(teammates)
+                        + "\n规则：这些人算提问者的团队；同业务队下各飞书叶子部门都算。"
+                        + "被问到的人若材料里有「部门:」就直接用，不要说缺部门。"
+                    )
+    except Exception:
+        pass
     # CRM 短追问粘性：保证走 Takes 详情，不落成周报/空 stats
     if sticky_meta.get("sticky"):
         steps = list(graph.steps or [])
@@ -467,15 +473,10 @@ def handle_turn(
             bare = _ACTING_TEAM_RE.sub("", q).strip(" ，,。.?？") or q
             search_user_text = f"{acting} {bare}"[:400]
         else:
-            from .workers import _ask_person_scope
-
-            # 默认不灌 active_team：仅 scope=team（显式「我们团队/部门」）才把主队拼进检索。
+            # 默认不灌 active_team：只认 graph.retrieve_scope=team（planner 字段）。
             # 实体 / 上轮问句仍可作指代线索（换题去粘由 Batch4/5 收）。
-            person_scope = _ask_person_scope(
-                q, has_resolved=bool(resolved_names)
-            )
             parts: list[str] = []
-            if person_scope == "team":
+            if str(getattr(graph, "retrieve_scope", "") or "") == "team":
                 team_ctx = str(getattr(session, "active_team", "") or "").strip()
                 if team_ctx:
                     parts.append(team_ctx)

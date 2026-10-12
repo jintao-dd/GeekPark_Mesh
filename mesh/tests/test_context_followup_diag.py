@@ -30,10 +30,9 @@ def test_search_user_text_carries_session_context():
 
     src = inspect.getsource(loop.handle_turn)
     assert "search_user_text" in src
-    # 实体 / 上轮问句仍参与指代；active_team 仅 scope=team 才灌
-    for key in ("active_entities", "last_query", "active_team", "_ask_person_scope"):
+    # 实体 / 上轮问句仍参与指代；active_team 仅 retrieve_scope=team 才灌
+    for key in ("active_entities", "last_query", "active_team", "retrieve_scope"):
         assert key in src, f"检索问句丢了会话线索 {key}"
-    assert "person_scope == \"team\"" in src or "person_scope == 'team'" in src
     # 禁止发稿/文章清单问法特判（looks_like_article_list_query 已删）
     assert "looks_like_article_list_query" not in src
     assert "article_list" not in src

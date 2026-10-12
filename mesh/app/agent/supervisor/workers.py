@@ -128,6 +128,7 @@ _SELF_SCOPE_RE = re.compile(
 
 
 def _ask_person_scope(q: str, *, has_resolved: bool) -> str:
+    """DEBT：问句回退；优先用 step.args.retrieve_scope（planner 字段）。"""
     text = q or ""
     if _TEAM_SCOPE_RE.search(text) and not _EXCLUDE_OUR_TEAM_RE.search(text):
         return "team"
@@ -136,6 +137,31 @@ def _ask_person_scope(q: str, *, has_resolved: bool) -> str:
     if has_resolved:
         return "named"
     return "default"
+
+
+def _scope_from_retrieve_field(retrieve_scope: str, *, has_resolved: bool) -> str:
+    """retrieve_scope → 内部 person_scope（team/self/named/default）。"""
+    rs = (retrieve_scope or "").strip().lower()
+    if rs == "team":
+        return "team"
+    if rs == "self":
+        return "self"
+    if rs in ("entity", "named"):
+        return "named"
+    # company / followup / unknown → 主题问，不灌主队/prior
+    return "default"
+
+
+def resolve_ask_person_scope(
+    q: str,
+    *,
+    has_resolved: bool,
+    retrieve_scope: str = "",
+) -> str:
+    """下游只认 retrieve_scope；缺字段才回退问句 DEBT。"""
+    if (retrieve_scope or "").strip():
+        return _scope_from_retrieve_field(retrieve_scope, has_resolved=has_resolved)
+    return _ask_person_scope(q, has_resolved=has_resolved)
 
 
 def enrich_args(
@@ -186,7 +212,11 @@ def enrich_args(
                 q_full = f"{acting_team} {bare}"
             else:
                 q_full = bare
-        scope = _ask_person_scope(q_user or q_full, has_resolved=bool(resolved))
+        scope = resolve_ask_person_scope(
+            q_user or q_full,
+            has_resolved=bool(resolved),
+            retrieve_scope=str(args.get("retrieve_scope") or ""),
+        )
         names: list[str] = []
         # 计划里已带的人名保留
         for n in args.get("person_names") or []:

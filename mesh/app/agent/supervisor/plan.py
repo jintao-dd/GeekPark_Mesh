@@ -137,6 +137,64 @@ def parse_acting_team(user_text: str) -> str:
     return ""
 
 
+_VALID_RETRIEVE_SCOPES = frozenset(
+    {"team", "company", "entity", "followup", "self"}
+)
+
+
+def normalize_retrieve_scope(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if s in _VALID_RETRIEVE_SCOPES:
+        return s
+    return ""
+
+
+def normalize_need_urls(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    s = str(raw or "").strip().lower()
+    return s in ("1", "true", "yes", "y")
+
+
+def _fallback_retrieve_scope(
+    user_text: str, *, has_resolved: bool
+) -> str:
+    """DEBT：planner 未给 retrieve_scope 时的最小回退（沿用既有 person_scope）。"""
+    from .workers import _ask_person_scope
+
+    ps = _ask_person_scope(user_text or "", has_resolved=has_resolved)
+    if ps == "team":
+        return "team"
+    if ps == "self":
+        return "self"
+    if ps == "named":
+        return "entity"
+    return "company"
+
+
+def stamp_intent_on_steps(
+    steps: list[PlanStep],
+    *,
+    retrieve_scope: str,
+    need_urls: bool,
+) -> list[PlanStep]:
+    """把图级意图写进 ask.* / crm 步骤 args，供 workers 只认字段。"""
+    out: list[PlanStep] = []
+    for s in steps or []:
+        tool = (s.tool or "").strip()
+        if tool.startswith("ask.") or tool == "crm.search":
+            args = dict(s.args or {})
+            if retrieve_scope:
+                args["retrieve_scope"] = retrieve_scope
+            args["need_urls"] = bool(need_urls)
+            s.args = args
+        out.append(s)
+    return out
+
+
+
 def _is_calendar_step(step: PlanStep) -> bool:
     tool = (step.tool or "").strip()
     if tool.startswith("feishu.calendar"):
@@ -148,7 +206,10 @@ def _is_calendar_step(step: PlanStep) -> bool:
 
 
 def strip_calendar_unless_asked(steps: list[PlanStep], user_text: str) -> list[PlanStep]:
-    """进展/周报类计划里丢掉日历步骤；用户明确问日程则保留。"""
+    """DEBT(安全约束)：进展/周报类计划里丢掉日历步骤；用户明确问日程则保留。
+
+    意图应以 planner 字段为准；此处仅防日历工具误扩，禁止加新问法分支。
+    """
     if not steps or user_asks_calendar(user_text):
         return list(steps or [])
     kept = [s for s in steps if not _is_calendar_step(s)]
@@ -180,9 +241,10 @@ def _infer_crm_ensure_mode(user_text: str) -> str:
 def ensure_crm_evidence_steps(
     steps: list[PlanStep], user_text: str
 ) -> tuple[list[PlanStep], dict[str, Any]]:
-    """证据补全：crm_evidence_hint 为真但计划缺 crm.search 时强制补一条。
+    """DEBT(证据安全网)：crm_evidence_hint 为真但计划缺 crm.search 时强制补一条。
 
     覆盖 planner 漏选人脉库的情况（推送/私聊同路径）。
+    长期应由 retrieve_scope + planner 选源取代问句 hint；此处禁止继续加词。
     - 不碰 hint=False 的内部周报题（如跨队提「设计」）。
     - 带队/周报视角时，若缺 ask.published 也补一条作分栏（stats 除外）。
     """
@@ -259,6 +321,7 @@ def ensure_crm_evidence_steps(
 def normalize_crm_steps(steps: list[PlanStep]) -> list[PlanStep]:
     """信任 planner 给的 crm.search 决策，只做安全约束，不做正则意图判定。
 
+    DEBT：stats 剥周报 / cross 子字段兜底仍留作安全网，禁止加新问法分支。
     - stats 步骤旁边的 ask.published/relations_summary 去掉，防脚注把计数混成周报；
     - cross 保留 ask.published（周报分栏），供成文写跨线重叠；脚注仍按 tier 分栏；
     - 缺 mode 时保底为 auto；stats/cross 缺子字段时兜底（safety，不是意图识别）。
@@ -315,7 +378,10 @@ def _is_directory_step(step: PlanStep) -> bool:
 def strip_directory_unless_roster_asked(
     steps: list[PlanStep], user_text: str
 ) -> list[PlanStep]:
-    """「关注的人或事」不要变成通讯录点名；显式问有谁/花名册才保留 directory。"""
+    """DEBT(安全约束)：「关注的人或事」不要变成通讯录点名；显式花名册才保留 directory。
+
+    禁止继续加问法表；roster 意图应逐步收到 retrieve_scope=team + planner 选 directory。
+    """
     if not steps or user_asks_org_roster(user_text):
         return list(steps or [])
     # 角色扮演「该关注什么」时尤其要剥 directory
@@ -353,7 +419,7 @@ def _is_feishu_research_step(step: PlanStep) -> bool:
 def strip_feishu_unless_live_asked(
     steps: list[PlanStep], user_text: str
 ) -> list[PlanStep]:
-    """已有周报主步骤时，非显式问飞书现场则丢掉 doc/wiki/message 等扩检。"""
+    """DEBT(安全约束)：已有周报主步骤时，非显式问飞书现场则丢掉 doc/wiki/message 扩检。"""
     if not steps or user_asks_feishu_live(user_text):
         return list(steps or [])
     has_ask = any(
@@ -384,6 +450,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   "mode": "speak|work|prepare_write|confirm_write|cancel_write|refuse",
   "band": "simple|ordinary|medium|complex",
   "goal": "一句话目标",
+  "retrieve_scope": "team|company|entity|followup|self",
+  "need_urls": false,
   "speak_hint": "仅 mode=speak 时可选提示",
   "refuse_text": "仅 mode=refuse",
   "write_tool": "仅 prepare_write：feishu.doc.create|feishu.calendar.create|feishu.im.send",
@@ -399,6 +467,20 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     }
   ]
 }
+
+结构化意图（必须填，下游只认字段）：
+- retrieve_scope：
+  · team — 显式「我们团队/部门/组/花名册」或组织指代；可灌主队、扩队友
+  · company — 公司对外成稿/主题问（发了什么文章、英文站、全员选题等）；不灌主队
+  · entity — 点名公司/产品/人名追问（含「那X呢」有明确对象）
+  · followup — 短追问承接上轮结构（详细一点/还有吗），对象靠会话不靠主队
+  · self — 「和我相关/我这边」；只钉提问者本人
+- need_urls：用户要可点链接/转发/完整 URL 时为 true，否则 false
+- 「我们」歧义（务必分清）：
+  · 组织指代（我们团队有谁/我们组进展）→ retrieve_scope=team
+  · 公司对外成稿（我们发了什么文章/英文站发稿）→ company，不是 team
+  · 本队进展（我们最近在推进什么选题且指向本队）→ team
+  · 不要把「我们」一律绑提问者主队
 
 可用源（按意图选用，不要混成一个假事实源）：
 - crm.search：硅谷对外人脉/BD 底库。
@@ -730,6 +812,12 @@ def plan_turn(
         log.warning("supervisor plan failed: %s", e)
         meta["error"] = str(e)[:160]
         meta["source"] = "llm_error"
+        fb_scope = _fallback_retrieve_scope(
+            q, has_resolved=bool(resolved_people)
+        )
+        meta["retrieve_scope"] = fb_scope
+        meta["retrieve_scope_fallback"] = True
+        meta["need_urls"] = False
         fb_steps = _normalize_steps(
             [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
             goal=q,
@@ -738,11 +826,16 @@ def plan_turn(
         fb_steps = normalize_crm_steps(fb_steps)
         if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
             meta["crm_evidence_ensure"] = ensure_info
+        fb_steps = stamp_intent_on_steps(
+            fb_steps, retrieve_scope=fb_scope, need_urls=False
+        )
         graph = TaskGraph(
             goal=q[:200],
             mode="work",
             band="ordinary",
             steps=fb_steps,
+            retrieve_scope=fb_scope,
+            need_urls=False,
         )
         meta["step_ids"] = [s.id for s in graph.steps]
         meta["mode"] = graph.mode
@@ -764,6 +857,14 @@ def plan_turn(
     if band not in ("simple", "ordinary", "medium", "complex"):
         band = "ordinary"
     goal = str(data.get("goal") or q)[:200]
+    has_resolved = bool(resolved_people)
+    retrieve_scope = normalize_retrieve_scope(data.get("retrieve_scope"))
+    need_urls = normalize_need_urls(data.get("need_urls"))
+    if not retrieve_scope:
+        retrieve_scope = _fallback_retrieve_scope(q, has_resolved=has_resolved)
+        meta["retrieve_scope_fallback"] = True
+    meta["retrieve_scope"] = retrieve_scope
+    meta["need_urls"] = need_urls
     steps = _normalize_steps(data.get("steps"), goal=goal or q)
     if not steps and mode == "work":
         steps = _steps_from_decide_shape(data, goal=goal or q)
@@ -784,6 +885,9 @@ def plan_turn(
             steps = normalize_crm_steps(steps)
             if mode == "speak":
                 mode = "work"
+    steps = stamp_intent_on_steps(
+        steps, retrieve_scope=retrieve_scope, need_urls=need_urls
+    )
     write_tool = str(data.get("write_tool") or data.get("tool") or "").strip()
     write_args = data.get("write_args") if isinstance(data.get("write_args"), dict) else {}
     write_args = dict(write_args or {})
@@ -794,6 +898,9 @@ def plan_turn(
                 steps = _steps_from_decide_shape(
                     {"tool": write_tool, "query": data.get("query") or q, "args": write_args},
                     goal=goal or q,
+                )
+                steps = stamp_intent_on_steps(
+                    steps, retrieve_scope=retrieve_scope, need_urls=need_urls
                 )
             write_tool = ""
         else:
@@ -807,6 +914,8 @@ def plan_turn(
         write_args=write_args if mode == "prepare_write" else {},
         refuse_text=str(data.get("refuse_text") or data.get("text") or "")[:400],
         speak_hint=str(data.get("speak_hint") or "")[:200],
+        retrieve_scope=retrieve_scope,
+        need_urls=need_urls,
         budget=dict(DEFAULT_BUDGET),
     )
     meta["step_ids"] = [s.id for s in graph.steps]
