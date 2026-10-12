@@ -146,7 +146,11 @@ def restyle_push_bullets(text: str) -> str:
 
 
 def wrap_push_body(display: str, body: str, *, con=None) -> str:
-    """小纸条成文：招呼 + 导语 + 分隔×3 + 正文 + What's New 链 + 免责 + 署名。"""
+    """小纸条成文：招呼 + 导语 + 分隔×3 + 正文 + What's New 链 + 免责 + 署名。
+
+    产品契约：无材料时正文可以空/诚实说没有（与 Ask 同线）；禁止没据瞎编。
+    空答照常包装发出，不做「空纸条拒发」。
+    """
     text = (body or "").strip()
     # 已是完整模板则不重复包
     if PUSH_SIGN in text and "塞你张小纸条" in text:
@@ -163,6 +167,7 @@ def wrap_push_body(display: str, body: str, *, con=None) -> str:
         text = re.sub(r"^Hi，[^\n]+\n*", "", text, count=1).strip()
     # mouth 常在文末甩「——」，避免和分隔线叠在一起
     text = _RE_TRAILING_EMDASH.sub("", text).rstrip()
+    # 空正文允许：给一句诚实占位，不编造业务事实
     core = restyle_push_bullets(
         text or "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
     )

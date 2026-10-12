@@ -171,6 +171,28 @@ def test_false_empty_guard_retries_when_materials_rich(monkeypatch):
     assert meta.get("source") == "llm_mouth_retry_false_empty"
 
 
+def test_honest_empty_ok_when_materials_truly_empty(monkeypatch):
+    """真没材料时允许诚实空答（小纸条/Ask 同契约：空可以，瞎说不行）。"""
+    calls: list[str] = []
+
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        calls.append(system)
+        return "已上线周报里没有可用的对应记录，这题答不了。"
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    text, meta, _ = mouth.synthesize_work(
+        user_text="列出跨部门协作项目",
+        envelopes=[_env("published", "", ok=True, payload={"empty": True})],
+        graph=TaskGraph(goal="列出跨部门协作项目", mode="work"),
+    )
+    assert len(calls) == 1  # 不得假空重抽逼编
+    assert "没有可用" in text or "答不了" in text
+    assert "IF 大会" not in text
+    assert meta.get("source") != "llm_mouth_retry_false_empty"
+
+
 def test_sanitize_marks_bare_issue_brackets_as_period():
     out = mouth.sanitize("- [2026-08-17] 3D 打印项目\n- [2026-09-15 期] Agent")
     assert "[2026-08-17 期]" in out

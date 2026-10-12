@@ -743,6 +743,53 @@ def test_push_identity_line_omits_name():
     assert "ou_x" not in line
 
 
+def test_wrap_push_allows_honest_empty_core(push_db):
+    """无材料时小纸条可以空：仍包装发出，不编造业务事实。"""
+    con = push_db
+    # 诚实空答（与 Ask 同线）
+    honest = "已上线周报里没有可用的对应记录，这题答不了。"
+    out = push_service.wrap_push_body("杜锦涛", honest, con=con)
+    assert "塞你张小纸条" in out
+    assert "没有可用的对应记录" in out
+    assert "CES" not in out and "面壁智能" not in out
+    # 完全空正文 → 占位一句，仍发出
+    empty = push_service.wrap_push_body("杜锦涛", "", con=con)
+    assert "塞你张小纸条" in empty
+    assert "暂无和你强相关" in empty
+    assert "CES" not in empty
+
+
+def test_build_body_keeps_honest_empty_not_fabricated(push_db, monkeypatch):
+    """推送拼卡保留诚实空答；不得在空材料时塞进虚构进展。"""
+    con = push_db
+    uid = _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="品牌创意团队",
+        open_id=presets.PUSH_TEST_OPEN_ID,
+    )
+    pid = presets.create_preset(
+        con,
+        title="空题",
+        question_template="跨部门协作有哪些",
+        scope="user",
+        user_id=uid,
+        created_by=uid,
+    )
+    con.commit()
+    pd = dict(con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone())
+    user = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    monkeypatch.setattr(
+        "app.presets.answer_preset",
+        lambda *a, **k: ("跨部门协作有哪些", "材料里没有可用记录，无法列出。"),
+    )
+    body, ids, err = push_service._build_body_from_presets(con, user, [pd])
+    assert err == ""
+    assert ids == [pid]
+    assert "没有可用记录" in body
+    assert "IF 大会" not in body
+
+
 def test_group_push_batches_by_time_gap(push_db):
     con = push_db
     presets.insert_push_log(
