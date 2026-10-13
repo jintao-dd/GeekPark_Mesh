@@ -286,7 +286,24 @@ def enrich_args(
         kw = str(args.get("keyword") or args.get("query") or "").strip()
         if not kw:
             kw = team or (resolved[0] if resolved else "")
+        # 花名 → 全名，便于飞书通讯录按正式名命中
+        if kw and resolved:
+            # resolved 已是全名列表时优先
+            for name in resolved:
+                if name and (kw == name or kw in name or name.endswith(kw)):
+                    kw = name
+                    break
         if kw:
+            try:
+                from ..person_resolve import alias_map
+
+                am = alias_map()
+                mapped = am.get(kw) or am.get(kw.lower())
+                if mapped:
+                    args["_alias_query"] = kw
+                    kw = mapped
+            except Exception:
+                pass
             args["keyword"] = kw
         args.setdefault("include_subdepartments", True)
         args.setdefault("max_results", 50)

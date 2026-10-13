@@ -771,6 +771,28 @@ def search_directory(
             max_results=team_limit,
         )
 
+    # 花名/别名 → 正式名（花名册）；通讯录按姓名搜时也要命中花名
+    alias_canon = ""
+    roster_aliases: dict[str, list[str]] = {}
+    try:
+        from ..person_resolve import alias_map, load_roster
+
+        am = alias_map()
+        alias_canon = str(am.get(q) or am.get(ql) or "").strip()
+        for row in load_roster(force=False).get("people") or []:
+            if not isinstance(row, dict):
+                continue
+            nm = str(row.get("name") or "").strip()
+            als = [
+                str(a).strip()
+                for a in (row.get("aliases") or [])
+                if str(a).strip()
+            ]
+            if nm and als:
+                roster_aliases[nm] = als
+    except Exception:
+        pass
+
     items = []
     for u in people:
         name = str(u.get("name") or "")
@@ -778,18 +800,32 @@ def search_directory(
         email = str(u.get("enterprise_email") or "")
         oid = str(u.get("open_id") or "")
         job = str(u.get("job_title") or "")
+        als = roster_aliases.get(name) or []
+        als_l = [a.lower() for a in als]
         if ql and not (
             ql in name.lower()
             or ql in emp.lower()
             or ql in email.lower()
             or ql in oid.lower()
             or ql in job.lower()
+            or (alias_canon and name == alias_canon)
+            or ql in als_l
+            or any(ql == a for a in als_l)
         ):
             continue
+        # 成文友好：花名优先写进 title，正式名留在 snippet
+        nick = ""
+        if als:
+            nick = als[0]
+        elif alias_canon and name == alias_canon and q and q != name:
+            nick = q
+        title = nick or name or oid or "同事"
         parts = [p for p in (_place_label(u, departments), job, emp, email) if p]
+        if nick and name and nick != name:
+            parts.insert(0, f"正式名:{name}")
         items.append(
             {
-                "title": name or oid or "同事",
+                "title": title,
                 "snippet": " · ".join(parts),
                 "docs_type": "user",
                 "id": oid,

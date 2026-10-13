@@ -897,11 +897,19 @@ def _whoami_text(identity) -> str:
     )
     team = str(getattr(identity, "primary_team", None) or "").strip()
     if display:
-        bit = f"你是 {display}"
+        try:
+            from ..push_service import friendly_name
+
+            nick = friendly_name(display) or display
+        except Exception:
+            nick = display
+        bit = f"你是 {nick}"
+        if nick != display:
+            bit += f"（{display}）"
         if team:
-            bit += f"（{team}）"
-        return bit + "。想查周报直接说人名或公司就行。"
-    return "我这边还没认出你的名字。想查周报的话，直接说人名或公司就行。"
+            bit += f" · {team}"
+        return bit + "。想查周报直接说人名、花名或公司就行。"
+    return "我这边还没认出你的名字。想查周报的话，直接说人名、花名或公司就行。"
 
 
 def _refuse_text(status: str, text: str, deny_reason: str) -> str:

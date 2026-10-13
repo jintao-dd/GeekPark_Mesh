@@ -42,6 +42,15 @@ def test_resolve_emp_no_49():
     assert hit.source in ("seed", "org_emp", "roster_alias")
 
 
+def test_resolve_nick_49_in_existence_question():
+    """「有个叫49的吗」必须抽出数字花名并解析到人。"""
+    r = pr.resolve_people_in_text(
+        "我们公司是不是有个叫49的", people=PEOPLE, use_org=False
+    )
+    assert "彭康林" in r.canonical_names()
+    assert any(h.alias == "49" for h in r.hits)
+
+
 def test_resolve_honorific_wan_laoshi():
     r = pr.resolve_people_in_text("万老师", people=PEOPLE, use_org=False)
     assert "万东峰" in r.canonical_names()

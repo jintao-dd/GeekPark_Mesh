@@ -89,6 +89,11 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 21) **公司内部总览**（整个公司 / 公司里谁在跟 / 公司最近重要事）：
     若材料分桶里已有各队周报要点，必须汇总成可读清单，**禁止**说「没有公司级记录/答不上来」；
     优先内部各队进展与跨队事项，不要用外部行业新闻顶替（除非材料里确实没有内部要点）。
+22) **花名认人 + 花名称呼（硬）**：
+    - 用户用花名/别名问人（如「有个叫49的吗」），且上下文有「花名对照」或已解析到正式名 →
+      **必须答有此人**，禁止说「没有查到叫 XX 的同事」。
+    - 成文提到同事时**优先用花名**（见花名对照）；需要消歧时写「49（彭康林）」一次即可。
+    - 对提问者本人也优先用其花名称呼。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -863,6 +868,63 @@ def _history_block(
     )
 
 
+def _colleague_nick_block(
+    session: Any, user_text: str, *, identity: Any = None
+) -> str:
+    """给成文一张花名对照表：提问认花名、答里优先叫花名。"""
+    try:
+        from .. import person_resolve as pr
+        from ...push_service import friendly_name
+    except Exception:
+        return ""
+    names: list[str] = []
+    try:
+        for n in pr.filter_known_people(
+            getattr(session, "active_entities", None) or []
+        ):
+            if n and n not in names:
+                names.append(n)
+    except Exception:
+        pass
+    try:
+        res = pr.resolve_people_in_text(
+            user_text or "", session=session, use_org=True
+        )
+        for h in res.hits or []:
+            c = str(getattr(h, "canonical", "") or "").strip()
+            if c and c not in names:
+                names.append(c)
+    except Exception:
+        pass
+    asker = ""
+    try:
+        asker = (
+            str(getattr(identity, "display_hint", None) or "").strip()
+            or str((getattr(identity, "person", None) or {}).get("display") or "").strip()
+        )
+        if asker and asker not in names:
+            names.insert(0, asker)
+    except Exception:
+        pass
+    if not names:
+        return ""
+    bits: list[str] = []
+    for name in names[:16]:
+        try:
+            nick = friendly_name(name) or name
+        except Exception:
+            nick = name
+        if nick and nick != name:
+            bits.append(f"- {name}：称呼用「{nick}」")
+        else:
+            bits.append(f"- {name}")
+    return (
+        "花名对照（成文提及时优先花名；消歧才补全名；"
+        "用户问的花名若在此表 → 必须答有此人，禁止说查无）：\n"
+        + "\n".join(bits)
+    )
+
+
 def synthesize_work(
     user_text: str,
     envelopes: list[TieredEnvelope],
@@ -910,11 +972,14 @@ def synthesize_work(
     if company_block:
         system += "\n\n" + company_block
     hist = _history_block(session, retrieve_scope=retrieve_scope)
+    nick_block = _colleague_nick_block(session, user_text, identity=identity)
     user = (
         (hist + "\n\n" if hist else "")
         + f"用户完整原话（不得弱化；答复必须直接回答这句话）：\n{(user_text or '').strip()}\n\n"
         f"分桶材料（仅供依据，禁止原文粘贴进答复）：\n{material}\n"
     )
+    if nick_block:
+        user += "\n" + nick_block + "\n"
     if notes:
         user += "\n" + "\n".join(notes) + "\n"
     rich = _wants_richer_mouth(user_text)

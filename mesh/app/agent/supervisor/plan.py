@@ -673,7 +673,11 @@ def work_memory_block(
             )
     if hits:
         lines.append("已解析人名：" + "；".join(hits[:12]))
-        lines.append("检索时用全名，不要只用称呼。")
+        lines.append("检索时用全名；成文提及时优先花名/别名（亲切）。")
+        lines.append(
+            "若已出现「花名→全名」解析，视为通讯录已命中该同事；"
+            "禁止答「没有叫该花名的人」。directory 的 keyword 可用全名。"
+        )
 
     # 周报团队花名册：让 planner 能区分「问句里的队名」与「要查 CRM 底库」。
     # 队名是数据（ingest.TEAMS），不是句式表；出现队名 ≠ 要查硅谷 CRM。

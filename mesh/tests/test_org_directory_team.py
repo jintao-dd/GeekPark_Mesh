@@ -195,3 +195,37 @@ def test_person_search_includes_department():
     assert hits
     assert "部门:媒体业务" in str(hits[0].get("snippet") or "")
     assert "记者" in str(hits[0].get("snippet") or "")
+
+
+def test_search_directory_recognizes_alias_49():
+    """花名 49 → 彭康林；title 优先花名。"""
+    people = [
+        {
+            "name": "彭康林",
+            "open_id": "ou_peng",
+            "employee_no": "",
+            "job_title": "设计",
+            "department_ids": ["od-design"],
+            "enterprise_email": "",
+        }
+    ]
+    depts = [
+        {
+            "name": "品牌设计",
+            "open_department_id": "od-design",
+            "parent_department_id": "0",
+            "member_count": 1,
+        }
+    ]
+
+    def fake_load(*, force=False):
+        return depts, people
+
+    with mock.patch.object(od, "load_directory", fake_load):
+        env = od.search_directory("49", max_results=5)
+    assert env.ok
+    assert env.items
+    titles = [str(it.get("title") or "") for it in env.items]
+    assert "49" in titles
+    snips = " ".join(str(it.get("snippet") or "") for it in env.items)
+    assert "彭康林" in snips
