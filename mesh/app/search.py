@@ -230,6 +230,14 @@ def ask_contexts_from_hits(hits: list[dict], limit: int = 40, *, display_map: di
             ctx["chunk_id"] = h["chunk_id"]
         if h.get("item_id") is not None and "条目ID" not in ctx:
             ctx["条目ID"] = h["item_id"]
+        # 成文准入用：保留排序分与通道，不参与对用户展示
+        if h.get("score") is not None:
+            try:
+                ctx["score"] = float(h["score"])
+            except (TypeError, ValueError):
+                pass
+        if h.get("source"):
+            ctx["source"] = h.get("source")
         ctxs.append(ctx)
     return ctxs
 

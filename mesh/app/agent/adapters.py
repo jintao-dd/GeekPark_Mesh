@@ -473,13 +473,26 @@ def _humanize_query_preamble(body: str) -> str:
     return t
 
 
-def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 100) -> str:
+def _materials_from_contexts(
+    contexts: list[dict],
+    q: str,
+    *,
+    max_items: int = 100,
+    admit_meta_out: dict | None = None,
+) -> str:
     """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
 
-    内部系统：真实命中尽量全量进材料，不为「省 token」裁掉后半清单。
+    先做质量+覆盖准入（materials_admission），再拼装；不强塞满 max_items。
     """
+    from . import materials_admission as madmit
+
+    admitted, ameta = madmit.admit_contexts(contexts, q, max_items=max_items)
+    if isinstance(admit_meta_out, dict):
+        admit_meta_out.clear()
+        admit_meta_out.update(ameta)
+
     lines: list[str] = []
-    for ctx in (contexts or []):
+    for ctx in admitted:
         if not isinstance(ctx, dict):
             continue
         if _is_query_meta_ctx(ctx):
@@ -536,12 +549,10 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 1
             # 真的只有标题时也标明缺口，避免成文假装材料够用
             bits.append("（条目缺正文摘要）")
         lines.append("- " + " · ".join(bits))
-        if len(lines) >= max_items:
-            break
     if not lines:
         return "没有找到与问题直接相关的记录。"
     has_unpub = False
-    for c in contexts or []:
+    for c in admitted:
         if not isinstance(c, dict) or _is_query_meta_ctx(c):
             continue
         if str(c.get("语料状态") or "").strip():
@@ -813,9 +824,10 @@ def ask_published(
         answer = "未在过闸材料中找到与问题直接相关的记录。"
 
     answer = temporal_mod.apply_hard_rules(answer, sem)
-    # mouth 成文用的完整材料（含团队/正文），与 answer 摘要分离
+    # mouth 成文用的完整材料（含团队/正文），与 answer 摘要分离；准入后写入
+    admit_meta: dict = {}
     materials = (
-        _materials_from_contexts(contexts, q)
+        _materials_from_contexts(contexts, q, admit_meta_out=admit_meta)
         if contexts
         else ""
     )
@@ -870,6 +882,7 @@ def ask_published(
             "date_to": scope.date_to,
             "claim_support": support_assess,
             "empty": is_empty_miss,
+            "materials_admission": admit_meta or {},
         },
         evidence_refs=evidence,
         claim_bindings=[binding] if status != "unsupported" else [

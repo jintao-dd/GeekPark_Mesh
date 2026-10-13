@@ -621,7 +621,9 @@ def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str]
         parts.append("### 这轮没查全的地方\n" + "\n".join(f"- {b}" for b in uniq[:8]))
     body = "\n\n".join(parts).strip()
     if len(body) > _MATERIAL_CAP:
-        body = body[:_MATERIAL_CAP]
+        from ..materials_admission import shrink_material_sections
+
+        body = shrink_material_sections(body, char_cap=_MATERIAL_CAP)
     return body or "（本轮没有可用材料）"
 
 
