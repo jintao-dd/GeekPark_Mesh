@@ -110,6 +110,7 @@ def _relevance(
     *,
     prefer_person: str = "",
     prefer_team: str = "",
+    prefer_teams: list[str] | None = None,
 ) -> float:
     raw = ctx.get("score")
     try:
@@ -123,8 +124,12 @@ def _relevance(
     person = (prefer_person or "").strip()
     if person and person in blob:
         base += 0.45
-    team_pref = (prefer_team or "").strip()
-    if team_pref and _team_of(ctx) == team_pref:
+    teams = [str(t).strip() for t in (prefer_teams or []) if str(t).strip()]
+    one = (prefer_team or "").strip()
+    if one and one not in teams:
+        teams = [one] + teams
+    ctx_team = _team_of(ctx)
+    if teams and ctx_team in teams:
         base += 0.20
     return base
 
@@ -147,10 +152,11 @@ def admit_contexts(
     min_per_team: int | None = None,
     prefer_person: str = "",
     prefer_team: str = "",
+    prefer_teams: list[str] | None = None,
 ) -> tuple[list[dict], dict[str, Any]]:
     """从已排序候选里挑成文材料：弱相关可丢、按队保底、按预算打包。
 
-    prefer_person / prefer_team：意图相关度线索（问「和我相关」时本人/其队更贴），不按来源类型砍源。
+    prefer_person / prefer_team(s)：意图相关度线索；宽召回后排序，不按来源类型砍源。
     """
     meta: dict[str, Any] = {
         "applied": False,
@@ -162,6 +168,9 @@ def admit_contexts(
     }
     prefer_person = (prefer_person or "").strip()
     prefer_team = (prefer_team or "").strip()
+    prefer_teams_l = [str(t).strip() for t in (prefer_teams or []) if str(t).strip()]
+    if prefer_team and prefer_team not in prefer_teams_l:
+        prefer_teams_l = [prefer_team] + prefer_teams_l
     rows = [c for c in (contexts or []) if isinstance(c, dict) and not _is_meta(c)]
     meta["n_in"] = len(rows)
     if not rows:
@@ -189,7 +198,11 @@ def admit_contexts(
 
     def _rel(c: dict) -> float:
         return _relevance(
-            c, q, prefer_person=prefer_person, prefer_team=prefer_team
+            c,
+            q,
+            prefer_person=prefer_person,
+            prefer_team=prefer_team,
+            prefer_teams=prefer_teams_l,
         )
 
     scored: list[tuple[float, float, dict]] = []
@@ -301,6 +314,7 @@ def admit_contexts(
             "top1_score": round(top1, 5),
             "prefer_person": prefer_person or "",
             "prefer_team": prefer_team or "",
+            "prefer_teams": list(prefer_teams_l),
         }
     )
     return selected, meta

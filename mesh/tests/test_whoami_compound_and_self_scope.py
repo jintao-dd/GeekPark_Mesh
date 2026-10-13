@@ -129,3 +129,50 @@ def test_materials_block_drops_unrelated_crm_when_focus_people():
     assert "Thomas Shou" not in body
     assert "未点名本问关注的同事" in body
 
+
+def test_named_scope_broadens_person_team_company(monkeypatch):
+    """点名同事：扩其队队友 + broaden_company，不收窄到单队桶。"""
+    from app.agent.models import IdentityResult
+    from app.agent.supervisor import workers
+    from app.agent.supervisor.types import PlanStep
+
+    monkeypatch.setattr(
+        "app.agent.person_resolve.teams_for_people",
+        lambda names: ["商业化", "人力行政组"],
+    )
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.our_team_members",
+        lambda team, *, limit=24: (
+            (["郭冀昂", "史蒙苏"][:limit], team)
+            if "商业化" in team
+            else (["李名扬"][:limit], team)
+        ),
+    )
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={
+            "query": "公司最近有郭老师或者名扬可能需要关注的事情吗",
+            "retrieve_scope": "entity",
+            "person_names": ["郭冀昂", "李名扬"],
+        },
+    )
+    args = workers.enrich_args(
+        step,
+        identity=IdentityResult(
+            status="bound",
+            primary_team="品牌创意团队",
+            display_hint="杜锦涛",
+        ),
+        context=None,
+        user_text="公司最近有郭老师或者名扬可能需要关注的事情吗",
+        resolved_names=["郭冀昂", "李名扬"],
+    )
+    assert args.get("broaden_company") is True
+    assert args.get("apply_team_focus") is False
+    teams = args.get("expand_teams") or []
+    assert "商业化" in teams
+    names = args.get("person_names") or []
+    assert "郭冀昂" in names and "李名扬" in names
+

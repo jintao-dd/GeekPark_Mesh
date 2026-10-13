@@ -151,6 +151,27 @@ def _merge_contexts(*groups: list[dict], limit: int = 100) -> list[dict]:
     return out
 
 
+def _prepare_search_contexts(
+    con,
+    scope: AskScope,
+    q: str,
+    search_q: str,
+) -> list[dict]:
+    sq = (search_q or "").strip()
+    if not sq:
+        return []
+    try:
+        prep = ask_engine.prepare(con, q, scope, search_q=sq, use_vector=False)
+    except TypeError:
+        try:
+            prep = ask_engine.prepare(con, q, scope, search_q=sq)
+        except Exception:
+            return []
+    except Exception:
+        return []
+    return list(prep.get("contexts") or [])
+
+
 def _expand_person_contexts(
     con,
     scope: AskScope,
@@ -165,19 +186,33 @@ def _expand_person_contexts(
     # 每批 ≤3 个名；最多 4 批，控制成本
     batches = [names[i : i + 3] for i in range(0, min(len(names), 12), 3)]
     for batch in batches[:4]:
-        sq = " ".join(batch)
-        try:
-            prep = ask_engine.prepare(con, q, scope, search_q=sq, use_vector=False)
-        except TypeError:
-            # 兼容旧签名
-            try:
-                prep = ask_engine.prepare(con, q, scope, search_q=sq)
-            except Exception:
-                continue
-        except Exception:
-            continue
-        merged.extend(list(prep.get("contexts") or []))
+        merged.extend(_prepare_search_contexts(con, scope, q, " ".join(batch)))
     return merged
+
+
+def _expand_team_contexts(
+    con,
+    scope: AskScope,
+    q: str,
+    teams: list[str],
+) -> list[dict]:
+    """团队层扩召回：用队名做检索词，不按桶硬过滤。"""
+    merged: list[dict] = []
+    for t in teams[:6]:
+        label = str(t or "").strip()
+        if not label:
+            continue
+        merged.extend(
+            _prepare_search_contexts(con, scope, q, f"{label} 近期进展 重点 关注")
+        )
+    return merged
+
+
+def _expand_company_contexts(con, scope: AskScope, q: str) -> list[dict]:
+    """公司层保底：各队近期重点，避免「只查人名没命中就空」。"""
+    return _prepare_search_contexts(
+        con, scope, q, "各队近期重点 重要事项 需要关注 进展"
+    )
 
 
 def _evidence_from_contexts(contexts: list[dict], slug: str) -> list[str]:
@@ -481,6 +516,7 @@ def _materials_from_contexts(
     admit_meta_out: dict | None = None,
     prefer_person: str = "",
     prefer_team: str = "",
+    prefer_teams: list[str] | None = None,
 ) -> str:
     """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
 
@@ -494,6 +530,7 @@ def _materials_from_contexts(
         max_items=max_items,
         prefer_person=prefer_person,
         prefer_team=prefer_team,
+        prefer_teams=prefer_teams,
     )
     if isinstance(admit_meta_out, dict):
         admit_meta_out.clear()
@@ -584,6 +621,7 @@ def _summary_from_contexts(
     max_items: int = 100,
     prefer_person: str = "",
     prefer_team: str = "",
+    prefer_teams: list[str] | None = None,
 ) -> str:
     """兼容旧调用：与 materials 同口径（含团队/正文）。"""
     return _materials_from_contexts(
@@ -592,6 +630,7 @@ def _summary_from_contexts(
         max_items=max_items,
         prefer_person=prefer_person,
         prefer_team=prefer_team,
+        prefer_teams=prefer_teams,
     )
 
 
@@ -784,7 +823,23 @@ def ask_published(
     prepared = ask_engine.prepare(con, q, scope, search_q=search_q)
     primary_ctxs = list(prepared.get("contexts") or [])
     expand_ctxs = _expand_person_contexts(con, scope, q, person_names)
-    contexts = _merge_contexts(primary_ctxs, expand_ctxs)
+    expand_teams = [
+        str(t).strip()
+        for t in (args.get("expand_teams") or args.get("prefer_teams") or [])
+        if str(t or "").strip()
+    ]
+    prefer_team_one = str(args.get("prefer_team") or "").strip()
+    if prefer_team_one and prefer_team_one not in expand_teams:
+        expand_teams = [prefer_team_one] + expand_teams
+    team_ctxs = _expand_team_contexts(con, scope, q, expand_teams)
+    broaden = bool(args.get("broaden_company")) or bool(person_names) or bool(
+        expand_teams
+    )
+    company_ctxs = _expand_company_contexts(con, scope, q) if broaden else []
+    # 个人 → 团队 → 公司：宽合并，准入侧再按相关度排
+    contexts = _merge_contexts(
+        primary_ctxs, expand_ctxs, team_ctxs, company_ctxs, limit=160
+    )
     from . import claim_support as claim_support_mod
 
     contexts = claim_support_mod.enrich_contexts_for_denial_counter_evidence(
@@ -831,13 +886,22 @@ def ask_published(
     answer = (prepared.get("direct_answer") or "").strip()
     prefer_person = str(args.get("prefer_person") or "").strip()
     prefer_team = str(args.get("prefer_team") or "").strip()
-    # 仅 self/team 视角用本人/本队做排序加分；公司总览等主题问不偏向提问者队
+    prefer_teams = [
+        str(t).strip()
+        for t in (args.get("prefer_teams") or args.get("expand_teams") or [])
+        if str(t or "").strip()
+    ]
+    # self/team：补提问者本人/主队；named 点名：用其队做排序线索
     rs = str(args.get("retrieve_scope") or "").strip().lower()
     if rs in ("self", "team"):
         if not prefer_person:
             prefer_person = str(getattr(identity, "display_hint", "") or "").strip()
         if not prefer_team:
             prefer_team = str(getattr(identity, "primary_team", "") or "").strip()
+            if prefer_team and prefer_team not in prefer_teams:
+                prefer_teams = [prefer_team] + prefer_teams
+    if prefer_team and prefer_team not in prefer_teams:
+        prefer_teams = [prefer_team] + prefer_teams
     if not answer and contexts:
         # 结构化结果的总数由 SQL 确定性算出，是唯一可靠结论：
         # 若交给 LLM 从标题里二次归纳，会把「共 N 个」丢掉甚至答「材料不足」。
@@ -854,6 +918,7 @@ def ask_published(
                     q,
                     prefer_person=prefer_person,
                     prefer_team=prefer_team,
+                    prefer_teams=prefer_teams,
                 )
     if not answer:
         answer = "未在过闸材料中找到与问题直接相关的记录。"
@@ -868,6 +933,7 @@ def ask_published(
             admit_meta_out=admit_meta,
             prefer_person=prefer_person,
             prefer_team=prefer_team,
+            prefer_teams=prefer_teams,
         )
         if contexts
         else ""

@@ -603,6 +603,30 @@ def filter_known_people(names: list[str] | None, *, people: list[dict[str, str]]
     return out
 
 
+def teams_for_people(names: list[str] | None) -> list[str]:
+    """人名 → 花名册/通讯录 teams（用于个人→团队扩召回）。"""
+    want = {str(n).strip() for n in (names or []) if str(n).strip()}
+    if not want:
+        return []
+    amap = alias_map()
+    canon = set()
+    for n in want:
+        canon.add(amap.get(n) or amap.get(n.lower()) or n)
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in _org_people():
+        name = str(p.get("name") or "").strip()
+        if name not in canon and name not in want:
+            continue
+        raw = str(p.get("teams") or "").strip()
+        for part in re.split(r"[,，/;|]", raw):
+            t = part.strip()
+            if t and t not in seen:
+                seen.add(t)
+                out.append(t)
+    return out[:8]
+
+
 # 会话脚手架词 / 成文状态碎片：绝不当指代锚点
 _ENTITY_SCAFFOLD = frozenset(
     {

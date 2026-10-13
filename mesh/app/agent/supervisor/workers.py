@@ -242,24 +242,43 @@ def enrich_args(
             pin_asker = False
         if pin_asker and name not in names:
             names = [name] + names
-        # team / self：扩队友进召回池（意图「和我/我们相关」时队内材料常相关）。
-        # default / named：不灌整队。相关度排序在准入侧，不在这里按源类型卡死。
-        if scope in ("team", "self") and scope_team:
+        # 个人 → 团队 → 公司：点名/本人/本队都扩队友；不按队桶过滤（除非角色扮演）。
+        expand_teams: list[str] = []
+        if scope_team and scope_team not in expand_teams:
+            expand_teams.append(scope_team)
+        if names:
+            try:
+                from .. import person_resolve as pr
+
+                for t in pr.teams_for_people(names):
+                    if t and t not in expand_teams:
+                        expand_teams.append(t)
+            except Exception:
+                pass
+        if scope in ("team", "self", "named") or names:
             try:
                 from ..feishu_hands import org_directory as od
 
-                teammates, _label = od.our_team_members(scope_team, limit=12)
+                for tlabel in expand_teams[:4]:
+                    teammates, _label = od.our_team_members(tlabel, limit=10)
+                    for t in teammates:
+                        if t and t not in names:
+                            names.append(t)
             except Exception:
-                teammates = []
-            for t in teammates:
-                if t and t not in names:
-                    names.append(t)
+                pass
         args["query"] = q_full
         # 意图线索 → 准入相关度加分（不是「周报必须压过 CRM」）
         if scope == "self" and name:
             args["prefer_person"] = name
-        if scope in ("self", "team") and scope_team:
-            args["prefer_team"] = scope_team
+        elif names:
+            args["prefer_person"] = names[0]
+        if expand_teams:
+            args["prefer_team"] = expand_teams[0]
+            args["prefer_teams"] = expand_teams[:6]
+            args["expand_teams"] = expand_teams[:6]
+        # 只要点了人或本队/本人视角，就公司层保底扩召回（准入再按相关度排）
+        if scope in ("self", "team", "named", "entity") or names or expand_teams:
+            args["broaden_company"] = True
         # 用户原话额外带上，供成文/时间语义使用；检索侧 adapters 会切掉这段
         if q_user and q_user != q_full:
             args["q"] = f"{q_full}\n\n{_CLUE_MARK}】{q_user}"[:500]
@@ -267,12 +286,14 @@ def enrich_args(
             args["q"] = q_full
         if names:
             args["person_names"] = names[:16]
-        # 显式桶过滤：用户指定视角队 → 按该队周报桶检索
+        # 显式桶过滤：用户指定视角队 → 按该队周报桶检索；其余禁止收窄到单队
         if acting_team:
             args["team"] = acting_team
             args["apply_team_focus"] = True
-        elif str(args.get("team") or args.get("team_filter") or "").strip():
-            args.setdefault("apply_team_focus", False)
+        else:
+            args["apply_team_focus"] = False
+            args.pop("team", None)
+            args.pop("team_filter", None)
         log.info(
             "ask enrich scope=%s team=%s acting=%s person_names=%s q_len=%s",
             scope,
