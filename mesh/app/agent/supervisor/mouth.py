@@ -95,7 +95,9 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 18c) **内部同事 / 需要谁关注**：
     材料已按个人→其队→公司扩召回。成文时：先写与其人/其队直接相关的，再写公司层对其岗位有用的；
     禁止因「周报没出现全名」就报零——队内与公司相关进展要据材料说。
+    若材料前有「点名同事与所属队」：必须用其业务队周报答「需要关注什么」，**禁止**反问用户「他挂哪个队」。
     周报/飞书真空才说空；**禁止**改口罗列思琪侧近期无关沟通名单凑字数。
+18d) **点名业务队**（社群 / 商业化 / 编辑部…）：优先用该队归属材料成文，禁止拿硅谷 BD 建联名单或无关公司条目顶替。
 19) 材料若标「尚未上线」：可以据实引用，但**禁止**写成「已上线周报」；用一句人话即可（如「材料里已有，周报尚未上线」）。禁止复读「过闸条目语料 / 已上线周报结论」等内部说明。
 20) 详情/列表题允许多写几条要点（仍禁开场白）；数字题仍要短而准。
 21) **公司内部总览**（整个公司 / 公司里谁在跟 / 公司最近重要事）：
@@ -946,6 +948,51 @@ def _colleague_nick_block(
     )
 
 
+def _colleague_team_hint_block(focus_people: list[str] | None) -> str:
+    """点名同事 → 业务队提示：周报未写全名时仍用其队材料成文。"""
+    names = [str(n).strip() for n in (focus_people or []) if str(n).strip()]
+    if not names:
+        return ""
+    try:
+        from .. import person_resolve as pr
+        from ... import db as mesh_db
+        from ...push_service import friendly_name
+    except Exception:
+        return ""
+    lines: list[str] = []
+    for name in names[:8]:
+        try:
+            nick = friendly_name(name) or name
+        except Exception:
+            nick = name
+        raw_teams = []
+        try:
+            raw_teams = list(pr.teams_for_people([name]) or [])
+        except Exception:
+            raw_teams = []
+        mesh_teams: list[str] = []
+        for t in raw_teams:
+            label = str(t or "").strip()
+            if not label:
+                continue
+            try:
+                nt = mesh_db.normalize_team(label) or label
+            except Exception:
+                nt = label
+            if nt and nt not in mesh_teams:
+                mesh_teams.append(nt)
+        if mesh_teams:
+            who = f"{nick}（{name}）" if nick != name else name
+            lines.append(f"- {who}所属业务队：{'、'.join(mesh_teams)}")
+    if not lines:
+        return ""
+    return (
+        "点名同事与所属队（成文优先用这些队的周报/材料；"
+        "周报未写全名也要据队内进展答；禁止因无全名报空；"
+        "禁止反问用户他挂哪个队）：\n" + "\n".join(lines)
+    )
+
+
 def synthesize_work(
     user_text: str,
     envelopes: list[TieredEnvelope],
@@ -1023,11 +1070,14 @@ def synthesize_work(
         system += "\n\n" + company_block
     hist = _history_block(session, retrieve_scope=retrieve_scope)
     nick_block = _colleague_nick_block(session, user_text, identity=identity)
+    team_hint = _colleague_team_hint_block(focus_people)
     user = (
         (hist + "\n\n" if hist else "")
         + f"用户完整原话（不得弱化；答复必须直接回答这句话）：\n{(user_text or '').strip()}\n\n"
         f"分桶材料（仅供依据，禁止原文粘贴进答复）：\n{material}\n"
     )
+    if team_hint:
+        user += "\n" + team_hint + "\n"
     if nick_block:
         user += "\n" + nick_block + "\n"
     if notes:

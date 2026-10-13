@@ -244,17 +244,52 @@ def enrich_args(
             names = [name] + names
         # 个人 → 团队 → 公司：点名/本人/本队都扩队友；不按队桶过滤（除非角色扮演）。
         expand_teams: list[str] = []
-        if scope_team and scope_team not in expand_teams:
-            expand_teams.append(scope_team)
+
+        def _push_team(label: str) -> None:
+            s = str(label or "").strip()
+            if not s:
+                return
+            if s not in expand_teams:
+                expand_teams.append(s)
+            try:
+                from ... import db as mesh_db
+
+                nt = mesh_db.normalize_team(s)
+                if nt and nt not in expand_teams:
+                    expand_teams.append(nt)
+            except Exception:
+                pass
+
+        # 角色扮演队 / 本人·本队视角才钉提问者主队；点名同事勿灌提问者队（否则答万老师却先讲品牌创意）
+        if acting_team:
+            _push_team(acting_team)
+        elif scope in ("self", "team") and team:
+            _push_team(team)
         if names:
             try:
                 from .. import person_resolve as pr
 
                 for t in pr.teams_for_people(names):
-                    if t and t not in expand_teams:
-                        expand_teams.append(t)
+                    _push_team(t)
             except Exception:
                 pass
+        # 问句直接点队名（「那你说社群吧」）→ 扩该队，避免公司噪音顶成文
+        try:
+            from ... import db as mesh_db
+            from ... import ingest as ingest_mod
+
+            q_scan = str(q_full or q_user or "").strip()
+            if q_scan:
+                for alias, canon in (mesh_db.team_alias_map() or {}).items():
+                    a = str(alias or "").strip()
+                    if len(a) >= 2 and a in q_scan:
+                        _push_team(str(canon or ""))
+                for t in getattr(ingest_mod, "TEAMS", []) or []:
+                    label = str(t or "").strip()
+                    if len(label) >= 2 and label in q_scan:
+                        _push_team(label)
+        except Exception:
+            pass
         if scope in ("team", "self", "named") or names:
             try:
                 from ..feishu_hands import org_directory as od

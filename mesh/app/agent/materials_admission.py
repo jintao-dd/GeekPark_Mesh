@@ -79,6 +79,20 @@ def _team_of(ctx: dict) -> str:
     return t or "未分队"
 
 
+def _norm_team_label(team: str) -> str:
+    """花名册「社区内容」与周报「社群」等写法归一，便于 prefer_teams 对上。"""
+    t = (team or "").strip()
+    if not t or t == "未分队":
+        return t
+    try:
+        from .. import db as mesh_db
+
+        n = mesh_db.normalize_team(t)
+        return (n or t).strip()
+    except Exception:
+        return t
+
+
 def _is_meta(ctx: dict) -> bool:
     sec = str(ctx.get("章节") or ctx.get("section") or "").strip()
     return sec in _META_SECTIONS
@@ -122,15 +136,24 @@ def _relevance(
     # 意图线索加分（如「和我相关」→ 本人/其队更贴意图），不是「某类源必须靠前」
     blob = _blob(ctx)
     person = (prefer_person or "").strip()
-    if person and person in blob:
+    person_hit = bool(person and person in blob)
+    if person_hit:
         base += 0.45
     teams = [str(t).strip() for t in (prefer_teams or []) if str(t).strip()]
     one = (prefer_team or "").strip()
     if one and one not in teams:
         teams = [one] + teams
     ctx_team = _team_of(ctx)
-    if teams and ctx_team in teams:
-        base += 0.20
+    prefer_norm = {_norm_team_label(t) for t in teams if t}
+    prefer_norm.discard("")
+    ctx_norm = _norm_team_label(ctx_team)
+    team_hit = bool(
+        prefer_norm
+        and (ctx_team in teams or ctx_norm in prefer_norm)
+    )
+    if team_hit:
+        # 人名未进周报正文时，靠其队材料成文；队匹配要够强才能压过公司噪音
+        base += 0.55 if (person and not person_hit) else 0.35
     return base
 
 

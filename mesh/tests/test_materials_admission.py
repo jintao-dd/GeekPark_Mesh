@@ -128,6 +128,28 @@ def test_prefer_person_boosts_intent_relevance(monkeypatch):
     assert titles[0] == "Agent 项目周报"
 
 
+def test_prefer_team_alias_beats_company_noise_when_person_absent(monkeypatch):
+    """花名册「社区内容」应对上周报「社群」；人名未入正文时队材料仍应压过公司噪音。"""
+    monkeypatch.setenv("MESH_MATERIALS_ADMIT", "1")
+    monkeypatch.setenv("MESH_ADMIT_MAX_ITEMS", "5")
+    monkeypatch.setenv("MESH_ADMIT_MIN_PER_TEAM", "1")
+    rows = [
+        _ctx("硅谷 BD 团队", "Mentiforce 建联", "Kein Tung 硅谷 BD 对接早期项目", 0.06),
+        _ctx("社群", "Founder Park 下半年", "社群从泛流量转向创业者社区基础设施", 0.01),
+        _ctx("编辑部", "选题池", "无关选题一条", 0.02),
+    ]
+    kept, meta = madmit.admit_contexts(
+        rows,
+        "公司有万老师需要关注的事情吗",
+        max_items=5,
+        prefer_person="万东峰",
+        prefer_teams=["社区内容"],
+    )
+    titles = [str(c.get("标题") or "") for c in kept]
+    assert titles[0] == "Founder Park 下半年"
+    assert "社群" in (meta.get("teams_covered") or [])
+
+
 def test_shrink_sections_whole():
     body = "### A\n" + ("x" * 100) + "\n### B\n" + ("y" * 100) + "\n### C\nzzz"
     out = madmit.shrink_material_sections(body, char_cap=180)

@@ -831,6 +831,20 @@ def ask_published(
     prefer_team_one = str(args.get("prefer_team") or "").strip()
     if prefer_team_one and prefer_team_one not in expand_teams:
         expand_teams = [prefer_team_one] + expand_teams
+    # 花名册队名 → 周报队名（社区内容→社群），扩召回与排序用同一套
+    try:
+        from .. import db as mesh_db
+
+        normed: list[str] = []
+        for t in expand_teams:
+            if t and t not in normed:
+                normed.append(t)
+            nt = mesh_db.normalize_team(t)
+            if nt and nt not in normed:
+                normed.append(nt)
+        expand_teams = normed
+    except Exception:
+        pass
     team_ctxs = _expand_team_contexts(con, scope, q, expand_teams)
     # 默认宽召回：个人/队/公司都并进候选池（可用 args.broaden_company=0 关闭公司保底）
     broaden = str(args.get("broaden_company", "1")).strip().lower() not in (
