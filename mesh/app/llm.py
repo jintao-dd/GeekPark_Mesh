@@ -538,7 +538,9 @@ def extract_items(
         f"数据类型：{stype}\n团队：{team}\n采集通道：{ch_hint}\n文档标题：{title}\n{period_line}\n\n"
         f"【原文开始】\n{text[:lim]}\n【原文结束】\n\n"
         "请按输出格式返回 JSON。每条 text 不得含全局禁用词，原文有也必须换说法。"
-        "涉及「只抽本期」的类型（T10/T11/T12 等）须严格按本期区间过滤。"
+        "已挂本期的素材整份可用：不要因标题/段落日期与本期区间不完全重合而整份放弃。"
+        "T10 等多周累积文档：取文档中最新一周（或与本期最近的一周）抽取；禁止仅因区间不重叠输出「无本期区间」空说明。"
+        "T11 等行级时间表：优先选落在本期区间内的行；整份仍不得因无重叠行而空抽。"
     )
     data = call_json_compliant(system, user, max_tokens=8000)
     items = data.get("items", []) if isinstance(data, dict) else data
