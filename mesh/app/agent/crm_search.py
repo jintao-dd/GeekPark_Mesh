@@ -876,8 +876,8 @@ def search_crm(
     takes: list[dict] = []
     analysis = _wants_takes_analysis_pack(q, m)
     # 默认偏宽：多塞 Takes/人档，留给 mouth 判断
-    take_limit = max(int(limit), 20) if analysis else max(int(limit), 16)
-    people_limit = max(int(limit), 16)
+    take_limit = max(int(limit), 28) if analysis else max(int(limit), 24)
+    people_limit = max(int(limit), 24)
     timeline_n = 10 if analysis else 8
     broad_note = ""
 
@@ -1023,7 +1023,7 @@ def tool_crm_search(
     args = args or {}
     q = str(args.get("query") or args.get("q") or args.get("keyword") or "").strip()
     mode = str(args.get("mode") or "auto").strip()
-    limit = int(args.get("limit") or args.get("max_results") or 16)
+    limit = int(args.get("limit") or args.get("max_results") or 24)
     metric = str(args.get("metric") or "").strip()
     date_from = str(args.get("date_from") or "").strip() or None
     date_to = str(args.get("date_to") or "").strip() or None

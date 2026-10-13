@@ -509,7 +509,7 @@ def retrieve(
 
     *,
 
-    limit: int = 40,
+    limit: int = 56,
 
     intent: dict | None = None,
 
@@ -577,7 +577,7 @@ def retrieve(
 
 
 
-def hits_to_contexts(hits: list[dict], q: str, *, limit: int = 40) -> list[dict]:
+def hits_to_contexts(hits: list[dict], q: str, *, limit: int = 56) -> list[dict]:
 
     ctxs = search.ask_contexts_from_hits(hits, limit=limit)
 

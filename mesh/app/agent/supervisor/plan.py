@@ -438,11 +438,11 @@ def normalize_crm_steps(steps: list[PlanStep]) -> list[PlanStep]:
             if mode == "cross":
                 args.setdefault("cross_op", "both")
                 args.setdefault("entity_kind", "person")
-            # 召回偏宽：CRM 步骤至少 16 条候选，留给成文判断
+            # 召回偏宽：CRM 步骤至少 24 条候选，留给成文判断
             try:
-                args["limit"] = max(int(args.get("limit") or 0), 16)
+                args["limit"] = max(int(args.get("limit") or 0), 24)
             except (TypeError, ValueError):
-                args["limit"] = 16
+                args["limit"] = 24
             s.args = args
         kept.append(s)
 

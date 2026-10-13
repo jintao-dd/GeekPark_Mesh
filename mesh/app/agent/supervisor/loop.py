@@ -414,7 +414,7 @@ def handle_turn(
                     id="crm_sticky",
                     worker=workers.resolve_worker("crm.search", {"mode": "take"}),
                     tool="crm.search",
-                    args={"query": q[:160], "mode": "take", "limit": 16},
+                    args={"query": q[:160], "mode": "take", "limit": 24},
                     parallel_group="evidence",
                 ),
             )
@@ -427,7 +427,7 @@ def handle_turn(
                 if mode_s in ("", "auto", "stats", "recent"):
                     args["mode"] = "take"
                 args["query"] = str(args.get("query") or q)[:160]
-                args["limit"] = max(int(args.get("limit") or 0), 16)
+                args["limit"] = max(int(args.get("limit") or 0), 24)
                 s.args = args
             out.trace["crm_sticky_forced_take"] = True
     out.trace["planner"] = pmeta
