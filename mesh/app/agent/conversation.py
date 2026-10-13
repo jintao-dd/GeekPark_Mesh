@@ -25,21 +25,21 @@ _META = re.compile(
 )
 _META_SHORT = re.compile(r"^你是[?？!\s]*$", re.I)
 _WHOAMI = re.compile(r"(我是谁|我是什么身份|我的身份|我叫什么|who\s+am\s+i)", re.I)
-# 复合问里的情绪/填充：去掉后若仍有实质查事内容，则不做 whoami 短路
-_WHOAMI_FILLER_RE = re.compile(
-    r"(你是不是傻子|是不是傻子|傻子|啊+|呢|吧|呀|嘛|哈+|呵呵+)+",
-    re.I,
-)
+# 仅剥句末语气助词，便于量「去掉身份问之后还剩多少字」；绝不改写用户原话
+_WHOAMI_PARTICLE_RE = re.compile(r"[啊呢吧呀嘛哦喔诶]+")
 
 
 def is_whoami_only(q: str) -> bool:
-    """仅当问句主体就是身份确认时短路；「我是谁 + 查事」走 Ask。"""
+    """仅当问句主体就是身份确认时短路；「我是谁 + 其它内容」走 Ask。
+
+    注意：这里只在临时副本上做长度判断，不修改、不过滤送进 Ask/成文的用户原文。
+    """
     text = (q or "").strip()
     if not text or not _WHOAMI.search(text):
         return False
     rest = _WHOAMI.sub(" ", text)
-    rest = _WHOAMI_FILLER_RE.sub(" ", rest)
     rest = re.sub(r"[？?！!。.\s,，、；;：:\-—…·]+", "", rest)
+    rest = _WHOAMI_PARTICLE_RE.sub("", rest)
     return len(rest) <= 2
 
 _CASUAL = re.compile(

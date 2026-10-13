@@ -15,7 +15,8 @@ def test_whoami_only_pure():
     assert conv.is_whoami_only("我是谁")
     assert conv.is_whoami_only("我是谁？")
     assert conv.is_whoami_only("who am i")
-    assert conv.is_whoami_only("我是谁？你是不是傻子？")
+    # 身份问之外还有其它内容 → 不短路（原话完整进 Ask，不做内容审查）
+    assert not conv.is_whoami_only("我是谁？你是不是傻子？")
 
 
 def test_whoami_compound_with_ask_not_only():
