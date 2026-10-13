@@ -273,8 +273,8 @@ def test_feishu_reply_cross_footer_tiered():
     display = format_display_text(
         ans, payload={"source_tier": "crm_prior", "cross_op": "both"}
     )
-    assert "硅谷 CRM × 已上线周报" in display
-    assert "分栏对照" in display
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in display
+    assert "来源：" not in display
 
 
 def test_feishu_reply_hides_internal_item_ids():
@@ -296,7 +296,8 @@ def test_feishu_reply_hides_internal_item_ids():
             "claim_support": {"support": "supported", "reason": "direct"},
         },
     )
-    assert "来源：2026-09-15" in display
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in display
+    assert "来源：" not in display
     assert "1991" not in display
     assert "1899" not in display
     assert "ev:ctx" not in display
@@ -320,5 +321,6 @@ def test_feishu_reply_crm_footer_not_weekly():
         trace={"source_tier": "crm_prior"},
     )
     display = format_display_text(ans, payload={"source_tier": "crm_prior"})
-    assert "硅谷 CRM" in display
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in display
+    assert "来源：" not in display
     assert "已上线周报" not in display

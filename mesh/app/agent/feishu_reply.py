@@ -26,6 +26,8 @@ _CONTRADICTED_UX = "周报里有和这个说法不太一致的记录，我先不
 _SYSTEM_UX = "刚才没查顺，你再发一次我就好。"
 _TIMEOUT_UX = "这次有点慢，我这边超时了。你再发一次，或把问题缩短一点。"
 _PERMISSION_UX = "这部分信息不在你当前可查看的范围内。"
+# 飞书回答底部固定免责（不再挂动态「来源：期次/CRM」）
+_FOOTER_DISCLAIMER = "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。"
 
 
 def _issue_slug(answer: AgentAnswer, payload: dict[str, Any] | None = None) -> str:
@@ -309,8 +311,8 @@ def format_display_text(
     *,
     payload: dict[str, Any] | None = None,
 ) -> str:
-    """组装飞书/产品侧可见正文：Answer + 期次 + Claim 对齐证据。"""
-    from ..issue_period import display_period_for_slug, rewrite_slugs_to_display_periods
+    """组装飞书/产品侧可见正文：Answer + 固定免责脚注。"""
+    from ..issue_period import rewrite_slugs_to_display_periods
 
     body = (answer.text or "").strip()
     if answer.refused and answer.intent == "refuse":
@@ -319,112 +321,20 @@ def format_display_text(
     if answer.intent in ("help", "whoami", "casual", "clarify", "list_issues"):
         return body
 
-    issue = _issue_slug(answer, payload)
     support, reason = _support_label(answer, payload)
     kind = _failure_kind(answer, payload, support, reason)
     body = _rewrite_body_for_failure(body, kind)
-
-    refs = list(answer.evidence_refs or [])
-    if not refs:
-        for b in answer.claim_bindings or []:
-            refs.extend(list(b.evidence_refs or []))
-    seen: set[str] = set()
-    uniq_refs: list[str] = []
-    for r in refs:
-        if r and r not in seen:
-            seen.add(r)
-            uniq_refs.append(r)
 
     display_map = _load_display_map()
     if display_map and kind not in ("no_hit", "system_error", "timeout", "permission"):
         body = rewrite_slugs_to_display_periods(body, display_map)
 
-    blocks: list[str] = [body]
-    meta_lines: list[str] = []
-
     # no_hit / system_error / timeout：只留人话，不甩内部字段
     if kind in ("no_hit", "system_error", "timeout", "permission"):
         return body
 
-    # feishu_live Hands 回答禁止刷「已上线周报」归因
-    tier = ""
-    if isinstance(payload, dict):
-        tier = str(payload.get("source_tier") or "").strip().lower()
-    if not tier:
-        tier = str((answer.trace or {}).get("source_tier") or "").strip().lower()
-    if not tier and str(getattr(answer, "intent", "") or "") in (
-        "feishu_search",
-        "feishu_doc_get",
-        "feishu_calendar_list",
-        "feishu_calendar_propose",
-        "feishu_discuss",
-        "feishu_write",
-    ):
-        tier = "feishu_live"
-    if tier == "feishu_live":
-        # 飞书现场：不挂「可核对」清单（与周报期次重复且偏内部）
-        return body
-
-    # CRM 回答禁止刷「已上线周报」归因
-    crmish = tier == "crm_prior" or any(str(r).startswith("crm:") for r in uniq_refs)
-    if not crmish and str(getattr(answer, "intent", "") or "") in (
-        "crm_search",
-        "crm_stats",
-    ):
-        crmish = True
-    if not crmish and isinstance(payload, dict):
-        tools = payload.get("tools_called") or (answer.tools_called if hasattr(answer, "tools_called") else [])
-        if any(str(t) == "crm.search" for t in (tools or [])):
-            crmish = True
-    if crmish:
-        cross_op = ""
-        if isinstance(payload, dict):
-            cross_op = str(payload.get("cross_op") or "").strip()
-        if not cross_op:
-            cross_op = str((answer.trace or {}).get("cross_op") or "").strip()
-        if cross_op:
-            meta_lines.append("来源：硅谷 CRM × 已上线周报（分栏对照）")
-        else:
-            meta_lines.append("来源：硅谷 CRM（Notion）")
-        # 交叉命中时把涉及周报期次并进「来源」一行，替代旧「可核对」列表
-        periods = _issue_periods_from_refs(uniq_refs, display_map=display_map)
-        if periods and cross_op:
-            meta_lines.append("涉及周报期次：" + "、".join(periods))
-        if meta_lines:
-            blocks.append("")
-            blocks.append("——")
-            blocks.extend(meta_lines)
-        return "\n".join(blocks).strip()
-
-    periods = _issue_periods_from_refs(uniq_refs, display_map=display_map)
-    issue_disp = display_period_for_slug(issue, display_map) if issue else ""
-    if issue and kind in ("ok", "supported", ""):
-        if periods and (len(periods) > 1 or periods[0] != issue_disp):
-            merged = []
-            for p in ([issue_disp] + periods):
-                if p and p not in merged:
-                    merged.append(p)
-            meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(merged[:6]))
-        else:
-            meta_lines.append(f"来源：{issue_disp or issue} 期已上线周报")
-    elif issue and kind not in ("",):
-        meta_lines.append(f"来源期次：{issue_disp or issue}")
-    elif periods and kind in ("ok", "supported", ""):
-        meta_lines.append("来源：已上线周报 · 涉及期次 " + "、".join(periods[:6]))
-
-    if kind == "insufficient":
-        meta_lines.append("目前能确认的有限：有相关记录，但还不足以证明那一点")
-    elif kind == "contradicted":
-        meta_lines.append("说明：周报里有不一致记录")
-
-    # 飞书对外不再展示「可核对：」块（与来源/正文期次重复）
-
-    if meta_lines:
-        blocks.append("")
-        blocks.append("——")
-        blocks.extend(meta_lines)
-
-    return "\n".join(blocks).strip()
+    # 底部固定免责：不再按 CRM/周报/期次拼动态「来源：」
+    return f"{body}\n\n——\n{_FOOTER_DISCLAIMER}".strip()
 
 
 def enrich_answer_for_display(

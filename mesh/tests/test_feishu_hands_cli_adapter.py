@@ -515,4 +515,6 @@ def test_format_display_skips_weekly_footer_for_feishu_live():
     )
     text = format_display_text(ans, payload={"source_tier": "feishu_live"})
     assert "已上线周报" not in text
+    assert "来源：" not in text
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in text
     assert "飞书里搜到了两条消息" in text

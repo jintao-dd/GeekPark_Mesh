@@ -222,7 +222,7 @@ def _truthy(v: Any) -> bool:
 
 
 def _strip_source_lines(text: str) -> str:
-    """去掉回答正文末尾的「来源：」和「说明：」行。"""
+    """去掉回答正文末尾的「来源：」/说明行，以及飞书固定免责脚注。"""
     if not text:
         return text
     lines = text.split("\n")
@@ -230,7 +230,13 @@ def _strip_source_lines(text: str) -> str:
         lines.pop()
     while lines:
         last = lines[-1].strip()
-        if last.startswith("来源：") or last.startswith("说明：") or last.startswith("涉及周报期次："):
+        if (
+            last.startswith("来源：")
+            or last.startswith("说明：")
+            or last.startswith("涉及周报期次：")
+            or last.startswith("公司脱敏数据")
+            or last == "——"
+        ):
             lines.pop()
         else:
             break

@@ -36,13 +36,12 @@ def test_display_includes_issue_and_evidence_for_supported():
         },
     )
     assert "XX 尚不能证明已经量产。" in text
-    assert "来源" in text
-    # 对外不晒内部条目号；不展示「可核对」清单
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in text
+    # 对外不晒内部条目号；不展示「可核对」清单 / 动态来源
     assert "4251" not in text
     assert "条目" not in text
     assert "可核对" not in text
-    assert "2026-08-17" in text
-    assert "已上线周报" in text
+    assert "来源：" not in text
 
 
 def test_display_hides_check_block_enriches_source_periods():
@@ -62,9 +61,9 @@ def test_display_hides_check_block_enriches_source_periods():
         },
     )
     assert "可核对" not in text
-    assert "涉及期次" in text
-    assert "2026-08-17" in text
-    assert "2026-09-15" in text
+    assert "涉及期次" not in text
+    assert "来源：" not in text
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in text
     assert "item" not in text.lower() or "item:" not in text
 
 def test_display_insufficient_without_related_only():
