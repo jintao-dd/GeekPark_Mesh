@@ -99,28 +99,3 @@ def test_self_scope_expands_teammates(monkeypatch):
     assert args.get("prefer_person") == "杜锦涛"
     assert args.get("prefer_team") == "品牌创意团队"
 
-
-def test_materials_block_orders_published_before_crm():
-    from app.agent.supervisor import mouth
-    from app.agent.supervisor.types import TieredEnvelope
-
-    envs = [
-        TieredEnvelope(
-            step_id="c1",
-            worker="crm",
-            tool="crm.search",
-            ok=True,
-            tier="crm_prior",
-            text="CRM 沾边一条",
-        ),
-        TieredEnvelope(
-            step_id="a1",
-            worker="published",
-            tool="ask.published",
-            ok=True,
-            tier="published",
-            text="周报本队一条",
-        ),
-    ]
-    body = mouth.materials_block(envs)
-    assert body.index("已上线周报") < body.index("硅谷 CRM")

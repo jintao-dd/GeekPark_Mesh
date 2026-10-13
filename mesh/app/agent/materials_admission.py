@@ -118,7 +118,7 @@ def _relevance(
         sc = None
     ov = _overlap_score(q, ctx)
     base = ov if sc is None else float(sc) + 0.35 * ov
-    # 宽召回后的排序加分：本人命中 > 本队周报；不删其它源
+    # 意图线索加分（如「和我相关」→ 本人/其队更贴意图），不是「某类源必须靠前」
     blob = _blob(ctx)
     person = (prefer_person or "").strip()
     if person and person in blob:
@@ -150,7 +150,7 @@ def admit_contexts(
 ) -> tuple[list[dict], dict[str, Any]]:
     """从已排序候选里挑成文材料：弱相关可丢、按队保底、按预算打包。
 
-    prefer_person / prefer_team：宽召回后的排序加分（本人命中、本队周报优先），不删其它源。
+    prefer_person / prefer_team：意图相关度线索（问「和我相关」时本人/其队更贴），不按来源类型砍源。
     """
     meta: dict[str, Any] = {
         "applied": False,

@@ -242,8 +242,8 @@ def enrich_args(
             pin_asker = False
         if pin_asker and name not in names:
             names = [name] + names
-        # team / self 都扩队友进召回池（不砍源）；self 靠准入把本人/本队排到前面。
-        # default / named：不灌整队。
+        # team / self：扩队友进召回池（意图「和我/我们相关」时队内材料常相关）。
+        # default / named：不灌整队。相关度排序在准入侧，不在这里按源类型卡死。
         if scope in ("team", "self") and scope_team:
             try:
                 from ..feishu_hands import org_directory as od
@@ -255,7 +255,7 @@ def enrich_args(
                 if t and t not in names:
                     names.append(t)
         args["query"] = q_full
-        # 成文准入排序线索（adapters → materials_admission）
+        # 意图线索 → 准入相关度加分（不是「周报必须压过 CRM」）
         if scope == "self" and name:
             args["prefer_person"] = name
         if scope in ("self", "team") and scope_team:

@@ -89,9 +89,9 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
     材料里已有沾边条目时，禁止因「没有精确标签 / 字面不匹配」说成零结果或「库里没有」；
     只有对应分桶真的空（或写了未返回）才能说该侧没有。
 18b) **本人视角（和我相关 / retrieve_scope=self）**：
-    材料里周报与 CRM 都会给；排序上先看本人/本队周报，再看其它源。
-    先答本人周报/本队进展有没有；若同时问与某人交叉，再分栏答交叉。
-    禁止用思琪侧/CRM 近期无关沟通名单顶替「和我相关」的主答；CRM 只作次栏候选。
+    先弄清用户要的是「跟我有关的事」；周报与 CRM 都可能有相关条目。
+    按与提问者/其工作的相关度选用材料成文，不要按来源类型定主次。
+    若同时问与某人交叉，再分栏答交叉。禁止用不相关的 CRM 名单顶替主答。
 19) 材料若标「尚未上线」：可以据实引用，但**禁止**写成「已上线周报」；用一句人话即可（如「材料里已有，周报尚未上线」）。禁止复读「过闸条目语料 / 已上线周报结论」等内部说明。
 20) 详情/列表题允许多写几条要点（仍禁开场白）；数字题仍要短而准。
 21) **公司内部总览**（整个公司 / 公司里谁在跟 / 公司最近重要事）：
@@ -570,32 +570,16 @@ def _clean_snippet(text: str) -> str:
     return strip_internal_leak(t.strip())
 
 
-def _tier_rank(tier: str) -> int:
-    """成文材料桶顺序：周报 → 飞书 → CRM（全源保留，只排先后）。"""
-    t = (tier or "").strip()
-    if t == "published":
-        return 0
-    if t == "feishu_live" or t.startswith("feishu"):
-        return 1
-    if t == "crm_prior":
-        return 2
-    return 3
-
-
 def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str] | None = None) -> str:
     """拼完整材料给 LLM；只做展示清洗，不做语义弱化。
 
     同时显式标注本轮没有调用的源，防止成文编造「某源没查出」。
-    多源并存时按 published → feishu → crm 排序，不删任何已召回源。
+    不按来源类型重排：相关度排序在召回/准入侧完成，成文按意图选用。
     """
     parts: list[str] = []
     blockers: list[str] = []
     seen_tiers: set[str] = set()
-    ordered = sorted(
-        enumerate(envelopes or []),
-        key=lambda iv: (_tier_rank(getattr(iv[1], "tier", "") or ""), iv[0]),
-    )
-    for _i, r in ordered:
+    for r in envelopes:
         if r.ok and (r.text or "").strip():
             seen_tiers.add(r.tier)
         if not r.ok:
