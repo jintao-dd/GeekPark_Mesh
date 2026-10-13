@@ -1,7 +1,9 @@
-"""检索后语义相关性闸 — 材料候选上做判断，不按业务实体关键词分流问句。
+"""检索后语义相关性闸 — 默认放行，把判断交给成文模型。
 
-用于「AI 硬件 / 某类人」这类需语义筛选的题：在喂给 mouth 前丢掉明显跑题条目，
-并保留不确定项供成文说明。Ask 路径可选开启（默认开，可用环境变量关）。
+产品默认：**宁可多给相关证据和上下文**，由 mouth 做语义筛选；
+不再在喂模型前硬裁材料（避免「没标签就当没有」）。
+
+严格裁剪仅在 MESH_RELEVANCE_GATE=strict|hard|1 时开启（实验/对照）。
 """
 from __future__ import annotations
 
@@ -54,9 +56,19 @@ _STOP_TOK = frozenset(
 )
 
 
+def gate_mode() -> str:
+    """broad（默认放行）| strict（硬裁）| off。"""
+    raw = (os.environ.get("MESH_RELEVANCE_GATE") or "broad").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return "off"
+    if raw in ("1", "true", "yes", "on", "strict", "hard", "filter"):
+        return "strict"
+    return "broad"
+
+
 def gate_enabled() -> bool:
-    raw = (os.environ.get("MESH_RELEVANCE_GATE") or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    """兼容旧调用：仅 strict 视为「闸开启会裁剪」。"""
+    return gate_mode() == "strict"
 
 
 def looks_filterish(user_text: str) -> bool:
@@ -189,8 +201,10 @@ def distill_materials(
     retrieve_scope=company/followup：对外成稿 / 短追问勿误裁带链命中（Batch4）。
     """
     meta: dict[str, Any] = {"applied": False, "reason": ""}
-    if not gate_enabled():
-        meta["reason"] = "disabled"
+    mode = gate_mode()
+    if mode in ("broad", "off"):
+        meta["reason"] = "broad_passthrough" if mode == "broad" else "disabled"
+        meta["gate_mode"] = mode
         return materials, meta
     body = (materials or "").strip()
     q = (user_text or "").strip()
@@ -206,6 +220,7 @@ def distill_materials(
     if not looks_filterish(q):
         meta["reason"] = "not_filterish"
         return materials, meta
+    meta["gate_mode"] = "strict"
     items = _split_items(body)
     if len(items) < 3:
         meta["reason"] = "too_few_items"

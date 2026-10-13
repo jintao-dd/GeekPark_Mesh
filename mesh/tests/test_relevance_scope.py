@@ -30,7 +30,8 @@ def test_company_scope_passthrough_keeps_article_links(monkeypatch):
         materials,
         retrieve_scope="company",
     )
-    assert meta.get("reason") == "scope_company_passthrough"
+    # 默认 broad：所有 scope 放行；company 仍须完整保留链接
+    assert meta.get("reason") in ("broad_passthrough", "scope_company_passthrough")
     assert meta.get("applied") is False
     assert "about.geekpark.net/eric-pan" in out
     assert out == materials

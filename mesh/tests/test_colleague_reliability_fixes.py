@@ -112,7 +112,39 @@ def test_colleague_pref_signal():
     assert "短" in (st.colleague_pref or "") or "少解释" in (st.colleague_pref or "")
 
 
-def test_relevance_gate_filterish_and_distill(monkeypatch):
+def test_relevance_gate_default_broad_passthrough(monkeypatch):
+    """默认宁可多给材料，不在 mouth 前硬裁。"""
+    assert rgate.gate_mode() == "broad"
+    assert rgate.looks_filterish("有没有 base 在新加坡的关于 AI 硬件的公司？")
+
+    materials = "\n".join(
+        [
+            "### 已上线周报",
+            "- 新加坡 AI 硬件创业者 A 本周沟通充电方案",
+            "- 本地餐饮团购活动报名截止",
+            "- Seeed 开源硬件 maker 破圈",
+            "- 社群周末桌游报名",
+            "- 机器人基础模型方向新进库",
+            "- 办公室空调维修通知",
+        ]
+    )
+
+    def boom(*_a, **_k):
+        raise AssertionError("broad mode must not call LLM gate")
+
+    monkeypatch.setattr("app.llm.call", boom)
+    out, meta = rgate.distill_materials(
+        "有没有我们正在沟通的 base 在新加坡的关于 AI 硬件的公司？",
+        materials,
+    )
+    assert meta.get("applied") is False
+    assert meta.get("reason") == "broad_passthrough"
+    assert out == materials
+
+
+def test_relevance_gate_strict_filterish_and_distill(monkeypatch):
+    monkeypatch.setenv("MESH_RELEVANCE_GATE", "strict")
+    assert rgate.gate_mode() == "strict"
     assert rgate.looks_filterish("有没有 base 在新加坡的关于 AI 硬件的公司？")
     assert rgate.looks_filterish("各团队最近关注了哪些硬件相关话题？")
     assert not rgate.looks_filterish("英文站发了什么")
@@ -143,7 +175,8 @@ def test_relevance_gate_filterish_and_distill(monkeypatch):
     assert meta.get("n_keep") == 3
 
 
-def test_relevance_gate_lexical_fallback_on_empty_keep(monkeypatch):
+def test_relevance_gate_strict_lexical_fallback_on_empty_keep(monkeypatch):
+    monkeypatch.setenv("MESH_RELEVANCE_GATE", "strict")
     materials = "\n".join(
         [
             "- 新加坡 AI 硬件创业者沟通记录",

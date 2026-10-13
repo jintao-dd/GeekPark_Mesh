@@ -129,7 +129,7 @@ def _ctx_key(ctx: dict) -> str:
     return f"t:{issue}:{title}:{body}"
 
 
-def _merge_contexts(*groups: list[dict], limit: int = 48) -> list[dict]:
+def _merge_contexts(*groups: list[dict], limit: int = 64) -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
     for group in groups:
@@ -473,7 +473,7 @@ def _humanize_query_preamble(body: str) -> str:
     return t
 
 
-def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
+def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 64) -> str:
     """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
 
     内部系统：真实命中尽量全量进材料，不为「省 token」裁掉后半清单。
@@ -558,12 +558,12 @@ def _materials_from_contexts(contexts: list[dict], q: str, *, max_items: int = 4
     return head + "\n" + "\n".join(lines)
 
 
-def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
+def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 64) -> str:
     """兼容旧调用：与 materials 同口径（含团队/正文）。"""
     return _materials_from_contexts(contexts, q, max_items=max_items)
 
 
-def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 48) -> str:
+def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 64) -> str:
     """结构化结果成文兜底：先给「查询说明」里的确定性口径（总数/条件），再列主体。
 
     此前统一走 _summary_from_contexts：它把「查询说明」整条跳过、且只取标题，

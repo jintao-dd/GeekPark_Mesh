@@ -391,6 +391,11 @@ def normalize_crm_steps(steps: list[PlanStep]) -> list[PlanStep]:
             if mode == "cross":
                 args.setdefault("cross_op", "both")
                 args.setdefault("entity_kind", "person")
+            # 召回偏宽：CRM 步骤至少 16 条候选，留给成文判断
+            try:
+                args["limit"] = max(int(args.get("limit") or 0), 16)
+            except (TypeError, ValueError):
+                args["limit"] = 16
             s.args = args
         kept.append(s)
 
@@ -566,6 +571,9 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 - feishu.calendar.* / feishu.doc.* / feishu.discuss.summary：日历、文档、讨论。
 
 规划原则：
+0) **召回偏宽（所有问法）**：宁可多给相关证据与上下文，相关性交给成文模型判断。
+   args.query 用短而可检索的种子词（人名/公司/赛道词），不要把一长串「A / B / C / D」标签串当唯一查询；
+   CRM 步骤 limit 偏大（≥16）；需要时并行 ask.published 作分栏，不要因怕噪声而少查。
 1) 需要查数、多源、关联、组织、对外人脉 → mode=work。按意图选源，禁止假设固定问法。
 2) 工作记忆里已有具体同事（全名）时：即使问看法/建议，也必须 mode=work，先用这些全名走 ask.published（必要时 directory）；
    不要因为会话残留人名就默认灌 CRM。但若本问本身是找创业者/公司/轮次/出海人脉，主源仍用 crm.search。

@@ -81,6 +81,73 @@ def _like(q: str) -> str:
     return f"%{(q or '').strip()}%"
 
 
+_CRM_TERM_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z][A-Za-z0-9+.#-]{1,}")
+_CRM_TERM_STOP = frozenset(
+    {
+        "我们",
+        "你们",
+        "他们",
+        "最近",
+        "有没有",
+        "哪些",
+        "什么",
+        "相关",
+        "公司",
+        "或者",
+        "以及",
+        "计划",
+        "信息",
+        "讨论",
+        "记录",
+        "团队",
+        "帮我",
+        "找一些",
+        "找人",
+        "可以",
+        "了解",
+        "一下",
+        "这个",
+        "详细",
+        "信息",
+        "创业者",  # 太泛，单独搜噪声大；靠其它词 + 宽召回
+        "创始人",
+        "沟通",
+        "跟进",
+    }
+)
+
+
+def _crm_query_terms(q: str) -> list[str]:
+    """把「出海 / AI 硬件 / 新加坡」拆成可 LIKE 的短词；整句过长时避免零命中。"""
+    raw = (q or "").strip()
+    if not raw:
+        return []
+    parts: list[str] = []
+    for chunk in re.split(r"[\s/／|｜,，、;；+]+", raw):
+        chunk = chunk.strip()
+        if len(chunk) >= 2:
+            parts.append(chunk)
+    toks: list[str] = []
+    for p in parts or [raw]:
+        if 2 <= len(p) <= 24 and p not in _CRM_TERM_STOP:
+            if p not in toks:
+                toks.append(p)
+        for t in _CRM_TERM_RE.findall(p):
+            t = t.strip()
+            if len(t) < 2 or t in _CRM_TERM_STOP:
+                continue
+            if t not in toks:
+                toks.append(t)
+    # 短整句保留作精确匹配；含分隔符的长标签串不再整句 LIKE
+    if (
+        2 <= len(raw) <= 40
+        and raw not in toks
+        and not re.search(r"[/／|｜,，、;；]", raw)
+    ):
+        toks.insert(0, raw)
+    return toks[:12]
+
+
 def _table_ready(con) -> bool:
     try:
         n = con.execute("SELECT COUNT(*) AS c FROM crm_people").fetchone()["c"]
@@ -384,66 +451,88 @@ def stats_crm(
     }
 
 
-def _search_people(con, q: str, *, limit: int = 8) -> list[dict[str, Any]]:
+def _row_person(r) -> dict[str, Any]:
+    return {
+        "name": r["display_name"] or "",
+        "company": r["company_names"] or "",
+        "headline": r["headline"] or "",
+        "sector": r["sector"] or "",
+        "location": r["location"] or "",
+        "last_touched": r["last_touched"] or "",
+    }
+
+
+def _search_people_once(con, term: str, *, limit: int) -> list[dict[str, Any]]:
+    t = (term or "").strip()
+    if not t:
+        return []
     rows = con.execute(
         """
         SELECT display_name, company_names, headline, sector, location,
                last_touched, interaction_count
         FROM crm_people
         WHERE display_name LIKE ? OR aliases LIKE ? OR company_names LIKE ?
-              OR headline LIKE ?
+              OR headline LIKE ? OR COALESCE(sector,'') LIKE ?
+              OR COALESCE(location,'') LIKE ?
         ORDER BY
           CASE WHEN display_name LIKE ? THEN 0 ELSE 1 END,
           CASE WHEN last_touched IS NOT NULL AND TRIM(last_touched) != '' THEN 0 ELSE 1 END,
           display_name
         LIMIT ?
         """,
-        (_like(q), _like(q), _like(q), _like(q), _like(q), int(limit)),
+        (_like(t), _like(t), _like(t), _like(t), _like(t), _like(t), _like(t), int(limit)),
     ).fetchall()
-    out = []
-    for r in rows:
-        out.append(
-            {
-                "name": r["display_name"] or "",
-                "company": r["company_names"] or "",
-                "headline": r["headline"] or "",
-                "sector": r["sector"] or "",
-                "location": r["location"] or "",
-                "last_touched": r["last_touched"] or "",
-            }
-        )
+    out = [_row_person(r) for r in rows]
+    if out:
+        return out
+    rows2 = con.execute(
+        """
+        SELECT display_name, company_names, headline, sector, location,
+               last_touched, interaction_count
+        FROM crm_people
+        WHERE company_names LIKE ?
+        ORDER BY
+          CASE WHEN last_touched IS NOT NULL AND TRIM(last_touched) != '' THEN 0 ELSE 1 END,
+          display_name
+        LIMIT ?
+        """,
+        (_like(t), int(limit)),
+    ).fetchall()
+    return [_row_person(r) for r in rows2]
 
-    # 如果按公司名（如 Notta）搜不到人，但该公司名在 people 的 company_names 里，
-    # 则把对应的人也列出来
-    if not out and q:
-        rows2 = con.execute(
-            """
-            SELECT display_name, company_names, headline, sector, location,
-                   last_touched, interaction_count
-            FROM crm_people
-            WHERE company_names LIKE ?
-            ORDER BY
-              CASE WHEN last_touched IS NOT NULL AND TRIM(last_touched) != '' THEN 0 ELSE 1 END,
-              display_name
-            LIMIT ?
-            """,
-            (_like(q), int(limit)),
-        ).fetchall()
-        for r in rows2:
-            out.append(
-                {
-                    "name": r["display_name"] or "",
-                    "company": r["company_names"] or "",
-                    "headline": r["headline"] or "",
-                    "sector": r["sector"] or "",
-                    "location": r["location"] or "",
-                    "last_touched": r["last_touched"] or "",
-                }
-            )
+
+def _search_people(con, q: str, *, limit: int = 8) -> list[dict[str, Any]]:
+    """整句 + 分词并集；宁可多召，留给成文判断。"""
+    terms = _crm_query_terms(q) or ([q.strip()] if (q or "").strip() else [])
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    per = max(int(limit), 8)
+    for term in terms:
+        for p in _search_people_once(con, term, limit=per):
+            key = (p.get("name") or "").strip().lower()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(p)
+            if len(out) >= int(limit):
+                return out
     return out
 
 
-def _search_companies(con, q: str, *, limit: int = 8) -> list[dict[str, Any]]:
+def _row_company(r) -> dict[str, Any]:
+    return {
+        "name": r["name"] or "",
+        "one_liner": r["one_liner"] or "",
+        "sector": r["sector"] or "",
+        "stage": r["stage"] or "",
+        "website": r["website"] or "",
+    }
+
+
+def _search_companies_once(con, term: str, *, limit: int) -> list[dict[str, Any]]:
+    t = (term or "").strip()
+    if not t:
+        return []
     rows = con.execute(
         """
         SELECT name, one_liner, sector, stage, website
@@ -452,40 +541,38 @@ def _search_companies(con, q: str, *, limit: int = 8) -> list[dict[str, Any]]:
         ORDER BY CASE WHEN name LIKE ? THEN 0 ELSE 1 END, name
         LIMIT ?
         """,
-        (_like(q), _like(q), _like(q), _like(q), _like(q), int(limit)),
+        (_like(t), _like(t), _like(t), _like(t), _like(t), int(limit)),
     ).fetchall()
-    out = [
-        {
-            "name": r["name"] or "",
-            "one_liner": r["one_liner"] or "",
-            "sector": r["sector"] or "",
-            "stage": r["stage"] or "",
-            "website": r["website"] or "",
-        }
-        for r in rows
-    ]
-    # 如果按人名搜公司没结果，但 company 的 people 字段含该人名，也返回该公司
-    if not out and q:
-        rows2 = con.execute(
-            """
-            SELECT name, one_liner, sector, stage, website
-            FROM crm_companies
-            WHERE people_names LIKE ?
-            ORDER BY name
-            LIMIT ?
-            """,
-            (_like(q), int(limit)),
-        ).fetchall()
-        out = [
-            {
-                "name": r["name"] or "",
-                "one_liner": r["one_liner"] or "",
-                "sector": r["sector"] or "",
-                "stage": r["stage"] or "",
-                "website": r["website"] or "",
-            }
-            for r in rows2
-        ]
+    out = [_row_company(r) for r in rows]
+    if out:
+        return out
+    rows2 = con.execute(
+        """
+        SELECT name, one_liner, sector, stage, website
+        FROM crm_companies
+        WHERE people_names LIKE ?
+        ORDER BY name
+        LIMIT ?
+        """,
+        (_like(t), int(limit)),
+    ).fetchall()
+    return [_row_company(r) for r in rows2]
+
+
+def _search_companies(con, q: str, *, limit: int = 8) -> list[dict[str, Any]]:
+    terms = _crm_query_terms(q) or ([q.strip()] if (q or "").strip() else [])
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    per = max(int(limit), 8)
+    for term in terms:
+        for c in _search_companies_once(con, term, limit=per):
+            key = (c.get("name") or "").strip().lower()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(c)
+            if len(out) >= int(limit):
+                return out
     return out
 
 
@@ -506,7 +593,23 @@ def _search_interactions(
             """,
             (int(limit),),
         ).fetchall()
-    else:
+        return [
+            {
+                "date": r["date_start"] or "",
+                "type": r["interact_type"] or "",
+                "people": r["people_names"] or "",
+                "title": r["title"] or "",
+                "our_side": _owner_label(r["our_side"] or ""),
+                "output_link": r["output_link"] or "",
+            }
+            for r in rows
+        ]
+
+    terms = _crm_query_terms(q) or [q.strip()]
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    per = max(int(limit), 8)
+    for term in terms:
         rows = con.execute(
             """
             SELECT title, date_start, interact_type, people_names, our_side, output_link
@@ -516,19 +619,47 @@ def _search_interactions(
             ORDER BY date_start DESC
             LIMIT ?
             """,
-            (_like(q), _like(q), _like(q), _like(q), int(limit)),
+            (_like(term), _like(term), _like(term), _like(term), int(per)),
         ).fetchall()
-    return [
+        for r in rows:
+            key = f"{r['date_start']}|{r['title']}|{r['people_names']}"
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "date": r["date_start"] or "",
+                    "type": r["interact_type"] or "",
+                    "people": r["people_names"] or "",
+                    "title": r["title"] or "",
+                    "our_side": _owner_label(r["our_side"] or ""),
+                    "output_link": r["output_link"] or "",
+                }
+            )
+            if len(out) >= int(limit):
+                return out
+    return out
+
+
+def _takes_from_rows(rows) -> list[dict[str, Any]]:
+    items = [
         {
-            "date": r["date_start"] or "",
-            "type": r["interact_type"] or "",
-            "people": r["people_names"] or "",
-            "title": r["title"] or "",
-            "our_side": _owner_label(r["our_side"] or ""),
-            "output_link": r["output_link"] or "",
+            "notion_id": r["notion_id"] or "",
+            "person": r["person_names"] or "",
+            "name": r["name"] or "",
+            "verdict": r["verdict"] or "",
+            "scenario": r["scenario"] or "",
+            "owner": _owner_label(r["owner"] or "Lilyann"),
+            "last_reviewed": r["last_reviewed"] or "",
+            "is_prospect": r["is_prospect"] or "",
         }
         for r in rows
     ]
+    contacted = [t for t in items if not _is_precontact_verdict(t.get("verdict") or "")]
+    pre = [t for t in items if _is_precontact_verdict(t.get("verdict") or "")]
+    contacted.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
+    pre.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
+    return contacted + pre
 
 
 def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
@@ -545,7 +676,13 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
             """,
             (int(fetch_n),),
         ).fetchall()
-    else:
+        return _takes_from_rows(rows)[: int(limit)]
+
+    terms = _crm_query_terms(q) or [q.strip()]
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    per = max(fetch_n, 12)
+    for term in terms:
         rows = con.execute(
             """
             SELECT notion_id, name, person_names, verdict, scenario, owner, last_reviewed, is_prospect
@@ -554,35 +691,17 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
             ORDER BY last_reviewed DESC, name
             LIMIT ?
             """,
-            (_like(q), _like(q), _like(q), _like(q), int(fetch_n)),
+            (_like(term), _like(term), _like(term), _like(term), int(per)),
         ).fetchall()
-    items = [
-        {
-            "notion_id": r["notion_id"] or "",
-            "person": r["person_names"] or "",
-            "name": r["name"] or "",
-            "verdict": r["verdict"] or "",
-            "scenario": r["scenario"] or "",
-            "owner": _owner_label(r["owner"] or "Lilyann"),
-            "last_reviewed": r["last_reviewed"] or "",
-            "is_prospect": r["is_prospect"] or "",
-        }
-        for r in rows
-    ]
-    items.sort(
-        key=lambda t: (
-            1 if _is_precontact_verdict(t.get("verdict") or "") else 0,
-            # last_reviewed DESC
-            "" if not (t.get("last_reviewed") or "") else t.get("last_reviewed") or "",
-        ),
-        reverse=False,
-    )
-    # 已沟通按日期倒序：分两段拼
-    contacted = [t for t in items if not _is_precontact_verdict(t.get("verdict") or "")]
-    pre = [t for t in items if _is_precontact_verdict(t.get("verdict") or "")]
-    contacted.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
-    pre.sort(key=lambda t: t.get("last_reviewed") or "", reverse=True)
-    return (contacted + pre)[: int(limit)]
+        for t in _takes_from_rows(rows):
+            key = (t.get("notion_id") or t.get("person") or t.get("name") or "").strip().lower()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            merged.append(t)
+            if len(merged) >= int(limit):
+                return merged
+    return merged[: int(limit)]
 
 
 def _wants_takes_analysis_pack(q: str, mode: str) -> bool:
@@ -610,11 +729,15 @@ def _format_text(
     companies: list[dict],
     interactions: list[dict],
     takes: list[dict],
+    broad_note: str = "",
 ) -> str:
     lines = [
         "【硅谷 CRM · 思琪（Lilyann）侧跟进】",
         "说明：来自 Notion CRM 底库，不是本期已上线周报。",
+        "召回偏宽：下列为候选材料，相关性由成文判断；不要因标签字面不全就当零结果。",
     ]
+    if broad_note:
+        lines.append(broad_note)
     if query:
         lines.append(f"查询：{query}")
 
@@ -752,41 +875,66 @@ def search_crm(
     interactions: list[dict] = []
     takes: list[dict] = []
     analysis = _wants_takes_analysis_pack(q, m)
-    take_limit = max(int(limit), 16) if analysis else int(limit)
-    timeline_n = 8 if analysis else 5
+    # 默认偏宽：多塞 Takes/人档，留给 mouth 判断
+    take_limit = max(int(limit), 20) if analysis else max(int(limit), 16)
+    people_limit = max(int(limit), 16)
+    timeline_n = 10 if analysis else 8
+    broad_note = ""
 
     if m == "recent" or (m == "auto" and not q):
         # 近期沟通以 Takes 为主（完整）；Interactions 仅作补充分
         takes = _search_takes(con, q, limit=take_limit)
-        interactions = _search_interactions(con, q, recent=True, limit=min(5, take_limit))
+        interactions = _search_interactions(con, q, recent=True, limit=min(8, take_limit))
     elif m == "take":
         takes = _search_takes(con, q, limit=take_limit)
         if q:
-            interactions = _search_interactions(con, q, limit=min(4, take_limit))
-            people = _search_people(con, q, limit=3)
+            interactions = _search_interactions(con, q, limit=min(6, take_limit))
+            people = _search_people(con, q, limit=max(6, people_limit // 2))
     elif m == "company":
-        companies = _search_companies(con, q, limit=limit)
+        companies = _search_companies(con, q, limit=people_limit)
     elif m == "person":
-        people = _search_people(con, q, limit=limit) if q else []
+        people = _search_people(con, q, limit=people_limit) if q else []
         takes = (
             _search_takes(con, q, limit=take_limit)
             if q
-            else _search_takes(con, "", limit=max(8, take_limit // 2))
+            else _search_takes(con, "", limit=max(10, take_limit // 2))
         )
         interactions = (
-            _search_interactions(con, q, limit=min(5, limit))
+            _search_interactions(con, q, limit=min(8, limit))
             if q
-            else _search_interactions(con, "", recent=True, limit=4)
+            else _search_interactions(con, "", recent=True, limit=6)
         )
         if not people and not takes and not interactions and q:
-            companies = _search_companies(con, q, limit=5)
+            companies = _search_companies(con, q, limit=8)
     else:
-        people = _search_people(con, q, limit=limit)
-        takes = _search_takes(con, q, limit=take_limit if analysis else limit)
-        interactions = _search_interactions(con, q, limit=min(5, limit))
-        companies = _search_companies(con, q, limit=5)
-        if not (people or takes or interactions or companies):
-            takes = _search_takes(con, "", limit=take_limit if analysis else limit)
+        people = _search_people(con, q, limit=people_limit)
+        takes = _search_takes(con, q, limit=take_limit)
+        interactions = _search_interactions(con, q, limit=min(8, take_limit))
+        companies = _search_companies(con, q, limit=8)
+
+    # 精确/分词仍偏薄：补近期 Takes + 事件索引作候选上下文（不假装精确命中）
+    thin = len(people) + len(takes) + len(companies) < 3
+    if q and thin:
+        extra_takes = _search_takes(con, "", limit=take_limit)
+        seen_t = {
+            (t.get("notion_id") or t.get("person") or t.get("name") or "").strip().lower()
+            for t in takes
+        }
+        for t in extra_takes:
+            key = (t.get("notion_id") or t.get("person") or t.get("name") or "").strip().lower()
+            if key and key not in seen_t:
+                takes.append(t)
+                seen_t.add(key)
+            if len(takes) >= take_limit:
+                break
+        if not interactions:
+            interactions = _search_interactions(con, "", recent=True, limit=min(8, take_limit))
+        if not people:
+            people = _search_people(con, q, limit=people_limit) or people
+        broad_note = (
+            "本轮按问句精确命中偏少，已追加近期沟通候选供判断；"
+            "成文须先说明是否精确匹配，再列沾边样例，禁止说成「库里完全没有」。"
+        )
 
     # 命中 Take 时挂上页面正文（详细沟通记录）。分析包多挂几条供 mouth 归纳。
     if takes:
@@ -804,6 +952,7 @@ def search_crm(
         companies=companies,
         interactions=interactions,
         takes=takes,
+        broad_note=broad_note,
     )
     items = []
     for t in takes:
@@ -866,7 +1015,7 @@ def tool_crm_search(
     args = args or {}
     q = str(args.get("query") or args.get("q") or args.get("keyword") or "").strip()
     mode = str(args.get("mode") or "auto").strip()
-    limit = int(args.get("limit") or args.get("max_results") or 10)
+    limit = int(args.get("limit") or args.get("max_results") or 16)
     metric = str(args.get("metric") or "").strip()
     date_from = str(args.get("date_from") or "").strip() or None
     date_to = str(args.get("date_to") or "").strip() or None
