@@ -356,6 +356,16 @@ def _resolve_date_window(scope: AskScope, search_q: str) -> tuple[str | None, st
 
 
 
+def _recall_candidate_limit(final_limit: int) -> int:
+    """宽召候选池：默认约 200，供排序后再截成文预算。"""
+    import os
+
+    raw = (os.environ.get("MESH_RECALL_CANDIDATES") or "").strip()
+    if raw.isdigit():
+        return max(int(raw), int(final_limit))
+    return max(200, int(final_limit) * 2)
+
+
 def _hybrid_recall(
 
     con,
@@ -375,6 +385,13 @@ def _hybrid_recall(
     seed_item_ids: list[str] | None = None,
 
 ) -> tuple[list[dict], dict]:
+    """宽召 → 融合 → rerank → 截断。
+
+    limit = 成文最终条数；候选池默认约 200（MESH_RECALL_CANDIDATES 可改）。
+    """
+
+    final_limit = max(1, int(limit))
+    cand_limit = _recall_candidate_limit(final_limit)
 
     slug = scope.slug
 
@@ -393,11 +410,13 @@ def _hybrid_recall(
 
     variants = embeddings.expand_query(search_q)
 
-    min_hits_to_skip_expand = max(8, limit // 3)
+    min_hits_to_skip_expand = max(8, cand_limit // 4)
 
     for i, variant in enumerate(variants):
 
-        fts = search.fts_search(con, variant, slug=slug, limit=limit, date_from=date_from, date_to=date_to)
+        fts = search.fts_search(
+            con, variant, slug=slug, limit=cand_limit, date_from=date_from, date_to=date_to
+        )
 
         for h in fts:
 
@@ -407,7 +426,7 @@ def _hybrid_recall(
 
             con, variant, slug=slug, team=team, date_from=date_from, date_to=date_to,
 
-            limit=limit // 2 + 8,
+            limit=max(cand_limit // 2, 64),
 
         )
 
@@ -415,7 +434,7 @@ def _hybrid_recall(
 
         items_pool.extend(items)
 
-        merged = search.merge_hits(fts, items, limit=limit)
+        merged = search.merge_hits(fts, items, limit=cand_limit)
 
         merged = _enrich_hits(con, merged)
 
@@ -439,7 +458,13 @@ def _hybrid_recall(
 
             vec_hits = embeddings.vector_search(
 
-                con, qvec, slug=slug, team=team, date_from=date_from, date_to=date_to, limit=limit // 2,
+                con,
+                qvec,
+                slug=slug,
+                team=team,
+                date_from=date_from,
+                date_to=date_to,
+                limit=max(cand_limit // 2, 64),
 
             )
 
@@ -450,17 +475,17 @@ def _hybrid_recall(
     fusion_mode = (os.environ.get("MESH_FUSION") or "rrf").strip().lower()
     if fusion_mode == "legacy":
         # 旧路径：单列表按位置融合（与历史 A/B 口径一致）
-        deduped = search.merge_hits(all_hits, limit=limit * 2)
+        deduped = search.merge_hits(all_hits, limit=cand_limit)
     else:
         if team:
             fts_pool = [h for h in fts_pool if _hit_team_allowed(h, team)]
-        deduped = search.merge_hits(fts_pool, items_pool, vec_pool, limit=limit * 2)
+        deduped = search.merge_hits(fts_pool, items_pool, vec_pool, limit=cand_limit)
 
     deduped = _enrich_hits(con, deduped)
 
     ranked = rerank_hits(
 
-        deduped, search_q, limit=limit,
+        deduped, search_q, limit=final_limit,
 
         seed_chunk_ids=seed_chunk_ids, seed_item_ids=seed_item_ids,
 
@@ -493,6 +518,10 @@ def _hybrid_recall(
         "date_to": date_to,
         "used_vector": used_vector,
         "anchor_filter": anchor_meta,
+        "candidate_limit": cand_limit,
+        "final_limit": final_limit,
+        "n_candidates_fused": len(deduped),
+        "n_after_rank": len(ranked),
     }
 
 
@@ -509,7 +538,7 @@ def retrieve(
 
     *,
 
-    limit: int = 56,
+    limit: int = 100,
 
     intent: dict | None = None,
 
@@ -577,7 +606,7 @@ def retrieve(
 
 
 
-def hits_to_contexts(hits: list[dict], q: str, *, limit: int = 56) -> list[dict]:
+def hits_to_contexts(hits: list[dict], q: str, *, limit: int = 100) -> list[dict]:
 
     ctxs = search.ask_contexts_from_hits(hits, limit=limit)
 
