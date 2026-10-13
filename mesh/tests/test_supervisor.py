@@ -708,6 +708,7 @@ def test_crm_evidence_hint_soft_signal():
 
 
 def test_strip_crm_for_company_internal_overview():
+    """宽召回：company 题不再剥 CRM，多源进池由成文排序。"""
     from app.agent.supervisor.types import PlanStep
 
     q = "我们公司里谁在跟什么"
@@ -723,8 +724,7 @@ def test_strip_crm_for_company_internal_overview():
     out = planmod.strip_crm_for_company_internal(
         steps, retrieve_scope="company", user_text=q
     )
-    assert [s.tool for s in out] == ["ask.published"]
-    # 有对外库强信号则保留
+    assert [s.tool for s in out] == ["ask.published", "crm.search"]
     q2 = "硅谷 CRM 里最近跟进了哪些创业者"
     steps2 = [
         PlanStep(id="s1", worker="crm", tool="crm.search", args={"query": q2, "mode": "recent"}),

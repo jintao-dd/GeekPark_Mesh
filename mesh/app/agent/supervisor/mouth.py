@@ -583,13 +583,12 @@ def materials_block(
     """拼完整材料给 LLM；只做展示清洗，不做语义弱化。
 
     同时显式标注本轮没有调用的源，防止成文编造「某源没查出」。
-    focus_people：问内部同事时，CRM 桶若正文未点名这些人，不喂成文（避免无关名单顶替）。
+    不按焦点人砍 CRM/其它源：召回侧已宽给，相关度交给成文判断。
     """
     parts: list[str] = []
     blockers: list[str] = []
     seen_tiers: set[str] = set()
-    focus = [str(p).strip() for p in (focus_people or []) if str(p).strip()]
-    crm_skipped_unrelated = 0
+    _ = focus_people  # 保留参数兼容；不再用于丢弃材料
     for r in envelopes:
         if r.ok and (r.text or "").strip():
             seen_tiers.add(r.tier)
@@ -601,11 +600,6 @@ def materials_block(
             continue
         if len(snippet) > _SNIPPET_CAP:
             snippet = snippet[:_SNIPPET_CAP]
-        # 内部同事焦点：CRM 未点名这些人 → 不进成文材料（仍算「查过」seen_tiers）
-        if focus and (r.tier or "") == "crm_prior":
-            if not any(p in snippet for p in focus):
-                crm_skipped_unrelated += 1
-                continue
         bucket = {
             "published": "已上线周报",
             "feishu_live": "飞书侧",
@@ -614,19 +608,13 @@ def materials_block(
         worker = r.worker or ""
         parts.append(f"### {bucket}" + (f" · {worker}" if worker else "") + f"\n{snippet}")
 
-    # 标注未查询 / 不相关的源
+    # 标注未查询的源
     planned = [t.strip() for t in (planned_tools or []) if t.strip()]
     has_crm_step = any(t == "crm.search" for t in planned)
     has_ask_step = any(t in ("ask.published", "ask.relations_summary") for t in planned)
     has_feishu_step = any(t == "feishu.search" or t.startswith("feishu.") for t in planned)
     missing: list[str] = []
-    if crm_skipped_unrelated and focus:
-        missing.append(
-            "硅谷 CRM（思琪侧）：有返回，但未点名本问关注的同事（"
-            + "、".join(focus[:4])
-            + "），已按相关度不纳入成文"
-        )
-    elif has_crm_step and "crm_prior" not in seen_tiers:
+    if has_crm_step and "crm_prior" not in seen_tiers:
         missing.append("硅谷 CRM（思琪侧）：步骤计划了但无返回或返回为空")
     if has_ask_step and "published" not in seen_tiers:
         missing.append("已上线周报：步骤计划了但无返回或返回为空")

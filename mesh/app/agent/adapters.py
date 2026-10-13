@@ -832,13 +832,17 @@ def ask_published(
     if prefer_team_one and prefer_team_one not in expand_teams:
         expand_teams = [prefer_team_one] + expand_teams
     team_ctxs = _expand_team_contexts(con, scope, q, expand_teams)
-    broaden = bool(args.get("broaden_company")) or bool(person_names) or bool(
-        expand_teams
+    # 默认宽召回：个人/队/公司都并进候选池（可用 args.broaden_company=0 关闭公司保底）
+    broaden = str(args.get("broaden_company", "1")).strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
     )
     company_ctxs = _expand_company_contexts(con, scope, q) if broaden else []
-    # 个人 → 团队 → 公司：宽合并，准入侧再按相关度排
+    # 个人 → 团队 → 公司：宽合并；条数交给检索候选池 + 准入，这里只防极端爆炸
     contexts = _merge_contexts(
-        primary_ctxs, expand_ctxs, team_ctxs, company_ctxs, limit=160
+        primary_ctxs, expand_ctxs, team_ctxs, company_ctxs, limit=220
     )
     from . import claim_support as claim_support_mod
 

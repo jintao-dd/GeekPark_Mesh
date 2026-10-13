@@ -305,23 +305,12 @@ def _infer_crm_ensure_mode(user_text: str) -> str:
 def strip_crm_for_company_internal(
     steps: list[PlanStep], *, retrieve_scope: str, user_text: str
 ) -> list[PlanStep]:
-    """retrieve_scope=company 且无对外人脉强信号时，丢掉误加的 crm.search。
+    """宽召回策略：不再剥 crm.search。
 
-    字段门：只认 retrieve_scope + 既有 hint；禁止对业务热词加新意图分支。
+    多源材料进池，相关度由准入/成文判断；禁止在选源阶段按 company 字段砍 CRM。
     """
-    if (retrieve_scope or "").strip().lower() != "company":
-        return list(steps or [])
-    q = (user_text or "").strip()
-    if user_asks_crm(q) or crm_evidence_hint(q):
-        return list(steps or [])
-    kept = [s for s in (steps or []) if (s.tool or "").strip() != "crm.search"]
-    if len(kept) == len(steps or []):
-        return kept
-    ids = {s.id for s in kept}
-    for s in kept:
-        deps = [d for d in (s.depends_on or []) if d in ids]
-        s.depends_on = deps
-    return kept
+    _ = (retrieve_scope, user_text)
+    return list(steps or [])
 
 
 def ensure_crm_evidence_steps(

@@ -276,9 +276,8 @@ def enrich_args(
             args["prefer_team"] = expand_teams[0]
             args["prefer_teams"] = expand_teams[:6]
             args["expand_teams"] = expand_teams[:6]
-        # 只要点了人或本队/本人视角，就公司层保底扩召回（准入再按相关度排）
-        if scope in ("self", "team", "named", "entity") or names or expand_teams:
-            args["broaden_company"] = True
+        # 一律公司层保底扩召回；多不可怕，准入/成文再按相关度排
+        args["broaden_company"] = True
         # 用户原话额外带上，供成文/时间语义使用；检索侧 adapters 会切掉这段
         if q_user and q_user != q_full:
             args["q"] = f"{q_full}\n\n{_CLUE_MARK}】{q_user}"[:500]
