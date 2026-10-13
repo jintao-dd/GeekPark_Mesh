@@ -226,15 +226,15 @@ def enrich_args(
         for n in resolved:
             if n not in names:
                 names.append(n)
-        # prior 人名扩召回：仅 named / team（self 只钉本人，避免组织列表污染；
-        # default 主题问不灌 prior，避免上一轮人名 FTS 挤掉换题召回）。
-        if scope in ("named", "team") and not acting_team:
+        # prior 人名扩召回：named / team / self（宽召回后准入排序）；
+        # default 主题问不灌 prior，避免上一轮人名 FTS 挤掉换题召回。
+        if scope in ("named", "team", "self") and not acting_team:
             for n in _names_from_prior(prior):
                 if n not in names:
                     names.append(n)
         # 点名同事（named）只扩被点名的人；话题问（default）不钉提问者——
         # 否则主题召回会被本人名 FTS 挤空（见 _probe_empty_ask_path）。
-        # 仅 self / team 钉本人，保证「和我相关 / 我们团队」能召回。
+        # self / team 钉本人，保证「和我相关 / 我们团队」能召回。
         # 角色扮演其他队 / 推送频道：不钉提问者（self 除外）。
         ch = str(getattr(context, "channel", None) or getattr(identity, "channel", None) or "").strip()
         pin_asker = scope in ("self", "team") and bool(name) and not acting_team
@@ -242,8 +242,9 @@ def enrich_args(
             pin_asker = False
         if pin_asker and name not in names:
             names = [name] + names
-        # 仅 scope=team（显式我们团队/部门）才扩队友；default 主题问不灌整队
-        if scope == "team" and scope_team:
+        # team / self 都扩队友进召回池（不砍源）；self 靠准入把本人/本队排到前面。
+        # default / named：不灌整队。
+        if scope in ("team", "self") and scope_team:
             try:
                 from ..feishu_hands import org_directory as od
 
@@ -253,8 +254,12 @@ def enrich_args(
             for t in teammates:
                 if t and t not in names:
                     names.append(t)
-        # self / default / named：不灌整棵子树
         args["query"] = q_full
+        # 成文准入排序线索（adapters → materials_admission）
+        if scope == "self" and name:
+            args["prefer_person"] = name
+        if scope in ("self", "team") and scope_team:
+            args["prefer_team"] = scope_team
         # 用户原话额外带上，供成文/时间语义使用；检索侧 adapters 会切掉这段
         if q_user and q_user != q_full:
             args["q"] = f"{q_full}\n\n{_CLUE_MARK}】{q_user}"[:500]

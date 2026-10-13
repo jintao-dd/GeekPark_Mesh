@@ -479,6 +479,8 @@ def _materials_from_contexts(
     *,
     max_items: int = 100,
     admit_meta_out: dict | None = None,
+    prefer_person: str = "",
+    prefer_team: str = "",
 ) -> str:
     """给 mouth 的周报材料：期号 + 标题 + 团队 + 正文/角色/链接。
 
@@ -486,7 +488,13 @@ def _materials_from_contexts(
     """
     from . import materials_admission as madmit
 
-    admitted, ameta = madmit.admit_contexts(contexts, q, max_items=max_items)
+    admitted, ameta = madmit.admit_contexts(
+        contexts,
+        q,
+        max_items=max_items,
+        prefer_person=prefer_person,
+        prefer_team=prefer_team,
+    )
     if isinstance(admit_meta_out, dict):
         admit_meta_out.clear()
         admit_meta_out.update(ameta)
@@ -569,9 +577,22 @@ def _materials_from_contexts(
     return head + "\n" + "\n".join(lines)
 
 
-def _summary_from_contexts(contexts: list[dict], q: str, *, max_items: int = 100) -> str:
+def _summary_from_contexts(
+    contexts: list[dict],
+    q: str,
+    *,
+    max_items: int = 100,
+    prefer_person: str = "",
+    prefer_team: str = "",
+) -> str:
     """兼容旧调用：与 materials 同口径（含团队/正文）。"""
-    return _materials_from_contexts(contexts, q, max_items=max_items)
+    return _materials_from_contexts(
+        contexts,
+        q,
+        max_items=max_items,
+        prefer_person=prefer_person,
+        prefer_team=prefer_team,
+    )
 
 
 def _structured_summary(contexts: list[dict], q: str, *, max_items: int = 100) -> str:
@@ -808,6 +829,15 @@ def ask_published(
     llm_used = False
     tblock = temporal_mod.prompt_block(sem)
     answer = (prepared.get("direct_answer") or "").strip()
+    prefer_person = str(args.get("prefer_person") or "").strip()
+    prefer_team = str(args.get("prefer_team") or "").strip()
+    # 仅 self/team 视角用本人/本队做排序加分；公司总览等主题问不偏向提问者队
+    rs = str(args.get("retrieve_scope") or "").strip().lower()
+    if rs in ("self", "team"):
+        if not prefer_person:
+            prefer_person = str(getattr(identity, "display_hint", "") or "").strip()
+        if not prefer_team:
+            prefer_team = str(getattr(identity, "primary_team", "") or "").strip()
     if not answer and contexts:
         # 结构化结果的总数由 SQL 确定性算出，是唯一可靠结论：
         # 若交给 LLM 从标题里二次归纳，会把「共 N 个」丢掉甚至答「材料不足」。
@@ -819,7 +849,12 @@ def ask_published(
                 answer = llm_ans
                 llm_used = True
             else:
-                answer = _summary_from_contexts(contexts, q)
+                answer = _summary_from_contexts(
+                    contexts,
+                    q,
+                    prefer_person=prefer_person,
+                    prefer_team=prefer_team,
+                )
     if not answer:
         answer = "未在过闸材料中找到与问题直接相关的记录。"
 
@@ -827,7 +862,13 @@ def ask_published(
     # mouth 成文用的完整材料（含团队/正文），与 answer 摘要分离；准入后写入
     admit_meta: dict = {}
     materials = (
-        _materials_from_contexts(contexts, q, admit_meta_out=admit_meta)
+        _materials_from_contexts(
+            contexts,
+            q,
+            admit_meta_out=admit_meta,
+            prefer_person=prefer_person,
+            prefer_team=prefer_team,
+        )
         if contexts
         else ""
     )

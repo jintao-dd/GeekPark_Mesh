@@ -104,17 +104,29 @@ def _overlap_score(q: str, ctx: dict) -> float:
     return hit / max(1, len(toks))
 
 
-def _relevance(ctx: dict, q: str) -> float:
+def _relevance(
+    ctx: dict,
+    q: str,
+    *,
+    prefer_person: str = "",
+    prefer_team: str = "",
+) -> float:
     raw = ctx.get("score")
     try:
         sc = float(raw)
     except (TypeError, ValueError):
         sc = None
     ov = _overlap_score(q, ctx)
-    if sc is None:
-        return ov
-    # RRF 分很小；与重叠分混合，避免无分时全靠顺序
-    return float(sc) + 0.35 * ov
+    base = ov if sc is None else float(sc) + 0.35 * ov
+    # 宽召回后的排序加分：本人命中 > 本队周报；不删其它源
+    blob = _blob(ctx)
+    person = (prefer_person or "").strip()
+    if person and person in blob:
+        base += 0.45
+    team_pref = (prefer_team or "").strip()
+    if team_pref and _team_of(ctx) == team_pref:
+        base += 0.20
+    return base
 
 
 def _est_chars(ctx: dict) -> int:
@@ -133,8 +145,13 @@ def admit_contexts(
     max_items: int | None = None,
     char_budget: int | None = None,
     min_per_team: int | None = None,
+    prefer_person: str = "",
+    prefer_team: str = "",
 ) -> tuple[list[dict], dict[str, Any]]:
-    """从已排序候选里挑成文材料：弱相关可丢、按队保底、按预算打包。"""
+    """从已排序候选里挑成文材料：弱相关可丢、按队保底、按预算打包。
+
+    prefer_person / prefer_team：宽召回后的排序加分（本人命中、本队周报优先），不删其它源。
+    """
     meta: dict[str, Any] = {
         "applied": False,
         "n_in": 0,
@@ -143,6 +160,8 @@ def admit_contexts(
         "n_dropped_budget": 0,
         "teams_covered": [],
     }
+    prefer_person = (prefer_person or "").strip()
+    prefer_team = (prefer_team or "").strip()
     rows = [c for c in (contexts or []) if isinstance(c, dict) and not _is_meta(c)]
     meta["n_in"] = len(rows)
     if not rows:
@@ -168,9 +187,14 @@ def admit_contexts(
     weak_ratio = _env_float("MESH_ADMIT_WEAK_RATIO", 0.15)
     weak_overlap = _env_float("MESH_ADMIT_WEAK_OVERLAP", 0.12)
 
+    def _rel(c: dict) -> float:
+        return _relevance(
+            c, q, prefer_person=prefer_person, prefer_team=prefer_team
+        )
+
     scored: list[tuple[float, float, dict]] = []
     for c in rows:
-        rel = _relevance(c, q)
+        rel = _rel(c)
         ov = _overlap_score(q, c)
         scored.append((rel, ov, c))
     scored.sort(key=lambda x: (-x[0], -x[1]))
@@ -207,9 +231,16 @@ def admit_contexts(
         selected_ids.add(_key(c))
         return True
 
-    # 1) 各队保底（队内最高分）
+    # 1) 各队保底（队内最高分）；prefer_team 先保底，避免被它队淹没
     floor_ids: set[int] = set()
-    for team, items in sorted(by_team.items(), key=lambda kv: -len(kv[1])):
+    team_order = sorted(
+        by_team.items(),
+        key=lambda kv: (
+            0 if prefer_team and kv[0] == prefer_team else 1,
+            -len(kv[1]),
+        ),
+    )
+    for team, items in team_order:
         take_n = min(min_per_team, len(items))
         for rel, ov, c in items[:take_n]:
             if _try_add(c, force=True):
@@ -235,9 +266,7 @@ def admit_contexts(
         # 保底优先保留，其余按相关分从高到低
         floor = [c for c in rows_in if _key(c) in floor_ids]
         rest = [c for c in rows_in if _key(c) not in floor_ids]
-        rest_scored = sorted(
-            rest, key=lambda c: _relevance(c, q), reverse=True
-        )
+        rest_scored = sorted(rest, key=_rel, reverse=True)
         out: list[dict] = []
         used = 0
         for c in floor + rest_scored:
@@ -270,6 +299,8 @@ def admit_contexts(
             "char_budget": char_budget,
             "weak_floor": round(weak_floor, 5),
             "top1_score": round(top1, 5),
+            "prefer_person": prefer_person or "",
+            "prefer_team": prefer_team or "",
         }
     )
     return selected, meta

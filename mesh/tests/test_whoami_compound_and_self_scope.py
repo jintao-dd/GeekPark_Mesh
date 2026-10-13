@@ -58,3 +58,69 @@ def test_crm_query_terms_still_ok():
     from app.agent import crm_search as cs
 
     assert "硬件" in cs._crm_query_terms("出海 / AI硬件")
+
+
+def test_self_scope_expands_teammates(monkeypatch):
+    """和我相关：宽召回扩队友，再靠准入排序；不在源头掐源。"""
+    from app.agent.models import IdentityResult
+    from app.agent.supervisor import workers
+    from app.agent.supervisor.types import PlanStep
+
+    def fake_our_team(team, *, limit=24):
+        return (["赵思琪", "Sean Shen", "杜锦涛"][:limit], team)
+
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.our_team_members",
+        fake_our_team,
+    )
+    step = PlanStep(
+        id="s1",
+        worker="published",
+        tool="ask.published",
+        args={
+            "query": "我想了解所有发生的和我相关的事情",
+            "retrieve_scope": "self",
+        },
+    )
+    args = workers.enrich_args(
+        step,
+        identity=IdentityResult(
+            status="bound",
+            feishu_open_id="ou_x",
+            primary_team="品牌创意团队",
+            display_hint="杜锦涛",
+        ),
+        context=None,
+        user_text="我想了解所有发生的和我相关的事情",
+    )
+    names = args.get("person_names") or []
+    assert "杜锦涛" in names
+    assert "赵思琪" in names
+    assert args.get("prefer_person") == "杜锦涛"
+    assert args.get("prefer_team") == "品牌创意团队"
+
+
+def test_materials_block_orders_published_before_crm():
+    from app.agent.supervisor import mouth
+    from app.agent.supervisor.types import TieredEnvelope
+
+    envs = [
+        TieredEnvelope(
+            step_id="c1",
+            worker="crm",
+            tool="crm.search",
+            ok=True,
+            tier="crm_prior",
+            text="CRM 沾边一条",
+        ),
+        TieredEnvelope(
+            step_id="a1",
+            worker="published",
+            tool="ask.published",
+            ok=True,
+            tier="published",
+            text="周报本队一条",
+        ),
+    ]
+    body = mouth.materials_block(envs)
+    assert body.index("已上线周报") < body.index("硅谷 CRM")

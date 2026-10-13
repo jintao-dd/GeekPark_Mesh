@@ -104,6 +104,34 @@ def test_disabled_passthrough(monkeypatch):
     assert len(kept) == 3
 
 
+def test_prefer_person_and_team_ranks_first(monkeypatch):
+    """宽召回后：本人/本队加分，CRM 式沾边不顶掉队内周报。"""
+    monkeypatch.setenv("MESH_MATERIALS_ADMIT", "1")
+    monkeypatch.setenv("MESH_ADMIT_MAX_ITEMS", "5")
+    monkeypatch.setenv("MESH_ADMIT_MIN_PER_TEAM", "1")
+    rows = [
+        _ctx("硅谷 BD", "Thomas 专访准备", "思琪侧沟通待约时间", 0.04),
+        _ctx("硅谷 BD", "Edgar panel", "Zero Day 嘉宾纪要", 0.039),
+        _ctx("品牌创意团队", "IF27 视觉提案", "品牌创意团队视觉方向待确认", 0.01),
+        _ctx("品牌创意团队", "Agent 项目周报", "杜锦涛相关向量库召回问题", 0.009),
+        _ctx("编辑部", "选题池", "无关选题一条", 0.008),
+    ]
+    kept, meta = madmit.admit_contexts(
+        rows,
+        "我想了解所有发生的和我相关的事情",
+        max_items=5,
+        prefer_person="杜锦涛",
+        prefer_team="品牌创意团队",
+    )
+    assert meta.get("prefer_person") == "杜锦涛"
+    assert meta.get("prefer_team") == "品牌创意团队"
+    titles = [str(c.get("标题") or "") for c in kept]
+    # 本人命中应排在最前
+    assert titles[0] == "Agent 项目周报"
+    # 本队另一条也应保住，不能被硅谷沾边挤光
+    assert any("IF27" in t for t in titles)
+
+
 def test_shrink_sections_whole():
     body = "### A\n" + ("x" * 100) + "\n### B\n" + ("y" * 100) + "\n### C\nzzz"
     out = madmit.shrink_material_sections(body, char_cap=180)
