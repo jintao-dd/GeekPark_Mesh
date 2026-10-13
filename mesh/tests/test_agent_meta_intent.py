@@ -78,6 +78,14 @@ def test_whoami_short_circuits():
         assert intent_to_tool(intent) is None
 
 
+def test_whoami_compound_with_ask_does_not_short_circuit():
+    from app.agent import conversation as conv
+
+    q = "我是谁？你是不是傻子？我想了解所有发生的和我相关的事情"
+    assert not conv.is_whoami_only(q)
+    assert conv.route_message(q).intent != "whoami"
+
+
 def test_fact_and_relation_unaffected():
     assert rule_classify_intent("编辑部关注了哪些公司", _ctx(), _perm()) == "ask_published"
     assert rule_classify_intent("本期有哪些可同步的关系", _ctx(), _perm()) == "ask_relations"

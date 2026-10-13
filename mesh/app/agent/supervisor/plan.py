@@ -163,6 +163,53 @@ def normalize_retrieve_scope(raw: Any) -> str:
     return ""
 
 
+def sticky_self_retrieve_scope(user_text: str, retrieve_scope: str) -> str:
+    """问句显式「和我相关」时钉 self，避免 planner 误成 company/CRM 主视角。"""
+    from .workers import _SELF_SCOPE_RE
+
+    q = (user_text or "").strip()
+    if q and _SELF_SCOPE_RE.search(q):
+        return "self"
+    return (retrieve_scope or "").strip().lower() or retrieve_scope
+
+
+def ensure_self_ask_steps(
+    steps: list[PlanStep], *, retrieve_scope: str, user_text: str
+) -> tuple[list[PlanStep], dict[str, Any]]:
+    """retrieve_scope=self 时必须有 ask.published，钉本人周报，不能只跑 CRM。"""
+    info: dict[str, Any] = {"ask_ensured": False}
+    if (retrieve_scope or "").strip().lower() != "self":
+        return list(steps or []), info
+    out = list(steps or [])
+    tools = {(s.tool or "").strip() for s in out}
+    if "ask.published" in tools or "ask.relations_summary" in tools:
+        # 给已有 ask 步骤钉上 retrieve_scope=self
+        for s in out:
+            if (s.tool or "").strip() in ("ask.published", "ask.relations_summary"):
+                args = dict(s.args or {})
+                args["retrieve_scope"] = "self"
+                s.args = args
+        return out, info
+    q = (user_text or "").strip()[:160] or "和我相关"
+    sid = "ask_self"
+    used = {s.id for s in out}
+    if sid in used:
+        sid = "ask_self_1"
+    out.insert(
+        0,
+        PlanStep(
+            id=sid,
+            worker=resolve_worker("ask.published", {"query": q, "retrieve_scope": "self"}),
+            tool="ask.published",
+            args={"query": q, "retrieve_scope": "self"},
+            parallel_group="evidence",
+        ),
+    )
+    info["ask_ensured"] = True
+    log.info("planner ensured ask.published for retrieve_scope=self q=%s", q[:80])
+    return out, info
+
+
 def normalize_need_urls(raw: Any) -> bool:
     if isinstance(raw, bool):
         return raw
@@ -527,6 +574,11 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   · **我们公司 / 整个公司 / 公司里谁在跟** → company（内部总览），不是 team，也不是 CRM
   · 本队进展（我们最近在推进什么选题且指向本队）→ team
   · 不要把「我们」一律绑提问者主队
+- **本人视角（硬）**：
+  · 「和我相关 / 我这边 / 关于我」→ retrieve_scope=self，**主步骤必须 ask.published**（钉提问者本人）。
+  · 若同时问与某人交叉（如「有多少和思琪交叉」）→ 可并行 crm.search（mode=cross 或点名该人），
+    **禁止**用思琪侧近期沟通全库顶替「和我相关」主答；先答本人周报有没有，再答交叉。
+  · 复合句「我是谁 + 查事」→ mode=work 查事，不要当成纯身份闲聊。
 - 范围澄清续问（工作记忆有「上一问」时）：
   · 若本问只是把范围扩成全公司/整个公司（承接上一问），retrieve_scope=company；
     ask.published 的 args.query **必须带上上一问主题重写**
@@ -889,6 +941,7 @@ def plan_turn(
         fb_scope = _fallback_retrieve_scope(
             q, has_resolved=bool(resolved_people)
         )
+        fb_scope = sticky_self_retrieve_scope(q, fb_scope)
         meta["retrieve_scope"] = fb_scope
         meta["retrieve_scope_fallback"] = True
         meta["need_urls"] = False
@@ -896,6 +949,11 @@ def plan_turn(
             [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
             goal=q,
         )
+        fb_steps, self_info = ensure_self_ask_steps(
+            fb_steps, retrieve_scope=fb_scope, user_text=q
+        )
+        if self_info.get("ask_ensured"):
+            meta["self_ask_ensure"] = self_info
         fb_steps, ensure_info = ensure_crm_evidence_steps(fb_steps, q)
         fb_steps = normalize_crm_steps(fb_steps)
         if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
@@ -940,6 +998,13 @@ def plan_turn(
     if not retrieve_scope:
         retrieve_scope = _fallback_retrieve_scope(q, has_resolved=has_resolved)
         meta["retrieve_scope_fallback"] = True
+    sticky_self = sticky_self_retrieve_scope(q, retrieve_scope)
+    if sticky_self == "self" and retrieve_scope != "self":
+        meta["retrieve_scope_sticky_self"] = True
+        meta["retrieve_scope_before_sticky"] = retrieve_scope
+        retrieve_scope = "self"
+        if mode == "speak":
+            mode = "work"
     meta["retrieve_scope"] = retrieve_scope
     meta["need_urls"] = need_urls
     steps = _normalize_steps(data.get("steps"), goal=goal or q)
@@ -954,6 +1019,15 @@ def plan_turn(
             [{"id": "s1", "tool": "ask.published", "args": {"query": q[:160]}}],
             goal=q,
         )
+    # self：必须有本人周报检索，不能只跑 CRM
+    if mode not in ("refuse", "confirm_write", "cancel_write"):
+        steps, self_info = ensure_self_ask_steps(
+            steps, retrieve_scope=retrieve_scope, user_text=q
+        )
+        if self_info.get("ask_ensured"):
+            meta["self_ask_ensure"] = self_info
+            if mode == "speak":
+                mode = "work"
     # 人脉强信号但 planner 漏了 CRM → 补全（内部周报题 hint=False，不碰）
     if mode not in ("refuse", "confirm_write", "cancel_write", "prepare_write"):
         steps, ensure_info = ensure_crm_evidence_steps(steps, q)

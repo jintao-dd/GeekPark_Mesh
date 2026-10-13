@@ -1,0 +1,59 @@
+"""复合 whoami 不得短路；和我相关必须钉 self + ask.published。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.agent import conversation as conv
+from app.agent.supervisor import plan as plan_mod
+from app.agent.supervisor.types import PlanStep
+
+
+def test_whoami_only_pure():
+    assert conv.is_whoami_only("我是谁")
+    assert conv.is_whoami_only("我是谁？")
+    assert conv.is_whoami_only("who am i")
+    assert conv.is_whoami_only("我是谁？你是不是傻子？")
+
+
+def test_whoami_compound_with_ask_not_only():
+    q = "我是谁？你是不是傻子？我想了解所有发生的和我相关的事情"
+    assert not conv.is_whoami_only(q)
+    # route_message 也不该 meta/whoami
+    r = conv.route_message(q)
+    assert r.intent != "whoami"
+    assert r.route != "meta"
+
+
+def test_sticky_self_and_ensure_ask():
+    scope = plan_mod.sticky_self_retrieve_scope(
+        "最近和我相关的事情多吗？有多少是和思琪交叉的？", "company"
+    )
+    assert scope == "self"
+    steps = [
+        PlanStep(
+            id="c1",
+            worker="crm",
+            tool="crm.search",
+            args={"query": "思琪", "mode": "auto"},
+        )
+    ]
+    out, info = plan_mod.ensure_self_ask_steps(
+        steps,
+        retrieve_scope="self",
+        user_text="最近和我相关的事情多吗？有多少是和思琪交叉的？",
+    )
+    assert info.get("ask_ensured") is True
+    tools = [s.tool for s in out]
+    assert "ask.published" in tools
+    assert "crm.search" in tools
+    ask = next(s for s in out if s.tool == "ask.published")
+    assert (ask.args or {}).get("retrieve_scope") == "self"
+
+
+def test_crm_query_terms_still_ok():
+    from app.agent import crm_search as cs
+
+    assert "硬件" in cs._crm_query_terms("出海 / AI硬件")

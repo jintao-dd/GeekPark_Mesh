@@ -641,9 +641,9 @@ def _handle_colleague_v3(
 
     text_in = envelope.text or ""
 
-    # 确定性 whoami：绑定状态必须准，不交给模型瞎编
+    # 确定性 whoami：仅纯身份问短路；「我是谁 + 查事」复合句走 Ask
     qn = conv.normalize_query(text_in)
-    if conv._WHOAMI.search(qn) and not conv._META.search(qn):
+    if conv.is_whoami_only(qn) and not conv._META.search(qn):
         route = conv.RouteDecision(route="meta", intent="whoami", notes="v3_whoami")
         return _finish(
             AgentAnswer(

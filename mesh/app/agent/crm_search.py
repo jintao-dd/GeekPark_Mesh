@@ -912,9 +912,12 @@ def search_crm(
         interactions = _search_interactions(con, q, limit=min(8, take_limit))
         companies = _search_companies(con, q, limit=8)
 
-    # 精确/分词仍偏薄：补近期 Takes + 事件索引作候选上下文（不假装精确命中）
+    # 精确/分词仍偏薄：补近期 Takes 作候选——但「和我/交叉」禁止灌全库近期，避免顶替本人视角
     thin = len(people) + len(takes) + len(companies) < 3
-    if q and thin:
+    block_recent_dump = bool(
+        re.search(r"(交叉|和我|与我|我相关|我有关|我这边|关于我|我自己|本人)", q or "")
+    )
+    if q and thin and not block_recent_dump:
         extra_takes = _search_takes(con, "", limit=take_limit)
         seen_t = {
             (t.get("notion_id") or t.get("person") or t.get("name") or "").strip().lower()
@@ -934,6 +937,11 @@ def search_crm(
         broad_note = (
             "本轮按问句精确命中偏少，已追加近期沟通候选供判断；"
             "成文须先说明是否精确匹配，再列沾边样例，禁止说成「库里完全没有」。"
+        )
+    elif q and thin and block_recent_dump:
+        broad_note = (
+            "本轮为本人/交叉视角：精确命中偏少，**未**灌入近期全库候选；"
+            "成文须先说本人或交叉是否有记录，禁止用无关近期沟通顶替。"
         )
 
     # 命中 Take 时挂上页面正文（详细沟通记录）。分析包多挂几条供 mouth 归纳。

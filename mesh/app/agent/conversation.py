@@ -25,6 +25,22 @@ _META = re.compile(
 )
 _META_SHORT = re.compile(r"^你是[?？!\s]*$", re.I)
 _WHOAMI = re.compile(r"(我是谁|我是什么身份|我的身份|我叫什么|who\s+am\s+i)", re.I)
+# 复合问里的情绪/填充：去掉后若仍有实质查事内容，则不做 whoami 短路
+_WHOAMI_FILLER_RE = re.compile(
+    r"(你是不是傻子|是不是傻子|傻子|啊+|呢|吧|呀|嘛|哈+|呵呵+)+",
+    re.I,
+)
+
+
+def is_whoami_only(q: str) -> bool:
+    """仅当问句主体就是身份确认时短路；「我是谁 + 查事」走 Ask。"""
+    text = (q or "").strip()
+    if not text or not _WHOAMI.search(text):
+        return False
+    rest = _WHOAMI.sub(" ", text)
+    rest = _WHOAMI_FILLER_RE.sub(" ", rest)
+    rest = re.sub(r"[？?！!。.\s,，、；;：:\-—…·]+", "", rest)
+    return len(rest) <= 2
 
 _CASUAL = re.compile(
     r"^("
@@ -410,7 +426,7 @@ def route_message(
             notes="meta",
         )
 
-    if _WHOAMI.search(q):
+    if is_whoami_only(q):
         return RouteDecision(route="meta", intent="whoami", notes="whoami")
 
     if _CAPABILITY_REFUSE.search(q):

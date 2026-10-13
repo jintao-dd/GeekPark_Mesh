@@ -348,7 +348,7 @@ def try_hard_path(
             q,
             st,
         )
-    if conv._WHOAMI.search(q):
+    if conv.is_whoami_only(q):
         return from_route_decision(
             conv.RouteDecision(route="meta", intent="whoami", notes="whoami"),
             q,
