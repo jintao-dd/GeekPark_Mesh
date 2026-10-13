@@ -257,6 +257,18 @@ def handle_turn(
     pr.sanitize_session_people(session)
     pr.remember_hits(session, people_res.hits)
     resolved_names = [h.canonical for h in people_res.hits if getattr(h, "canonical", "")]
+    # 粘性改写带上的会话人名（他们→万东峰…）并入本轮解析
+    for n in sticky_meta.get("sticky_people") or []:
+        s = str(n or "").strip()
+        if s and s not in resolved_names:
+            resolved_names.append(s)
+    # 花名已解析：问句旁注全名，便于 FTS / planner 用全名检索
+    if people_res.hits:
+        annotated = str(people_res.expanded_query or "").strip()
+        if "【人名解析" in annotated:
+            annotated = annotated.split("【人名解析", 1)[0].strip()
+        if annotated:
+            q = annotated
     if session is not None:
         # 粘性改写后的问句进工作记忆，便于本轮 planner / 下轮承接
         session.last_query = q[:200]
@@ -403,8 +415,9 @@ def handle_turn(
                     )
     except Exception:
         pass
-    # CRM 短追问粘性：保证走 Takes 详情，不落成周报/空 stats
-    if sticky_meta.get("sticky"):
+    # CRM 短追问粘性：仅 CRM 会话短追问才保 Takes；周报/他们指代粘性禁止灌 CRM
+    sticky_reason = str(sticky_meta.get("reason") or "")
+    if sticky_meta.get("sticky") and sticky_reason.startswith("crm"):
         steps = list(graph.steps or [])
         crm_steps = [s for s in steps if (s.tool or "").strip() == "crm.search"]
         if not crm_steps:
@@ -430,8 +443,27 @@ def handle_turn(
                 args["limit"] = max(int(args.get("limit") or 0), 24)
                 s.args = args
             out.trace["crm_sticky_forced_take"] = True
+    # 已解析全名钉进 ask/crm 步骤，避免 planner 仍用花名空查
+    if resolved_names and graph.steps:
+        for s in graph.steps:
+            tool = (s.tool or "").strip()
+            if not (tool.startswith("ask.") or tool == "crm.search"):
+                continue
+            args = dict(s.args or {})
+            names = [
+                str(n).strip()
+                for n in (args.get("person_names") or [])
+                if str(n).strip()
+            ]
+            for n in resolved_names:
+                if n and n not in names:
+                    names.append(n)
+            if names:
+                args["person_names"] = names[:16]
+                s.args = args
     out.trace["planner"] = pmeta
     out.trace["task_graph"] = graph.to_dict()
+    out.trace["resolved_names"] = list(resolved_names[:12])
     replans_left = int((graph.budget or DEFAULT_BUDGET).get("replans") or 2)
 
     mode = graph.mode

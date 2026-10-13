@@ -153,6 +153,16 @@ _STICKY_PUBLISHED_RE = re.compile(
     r"(?:呢)?[?？!！。.\s]*$",
     re.I,
 )
+# 复数指代续问（他们/这俩）——结构粘性，不绑业务热词
+_STICKY_THEY_RE = re.compile(
+    r"(他们|她们|他俩|她俩|这俩|这两人|这两位)",
+    re.I,
+)
+# 短题续问「关于技术的」——承接上一问主题，不换题
+_STICKY_ABOUT_RE = re.compile(
+    r"^关于(?P<topic>[\u4e00-\u9fffA-Za-z0-9 ·]{1,16}?)的(?:呢)?[?？!！。.\s]*$",
+    re.I,
+)
 # 范围扩到全公司（结构澄清，不绑业务热词表）
 _STICKY_SCOPE_COMPANY_RE = re.compile(
     r"^(?:我问的是|我说的是|我是说|指的是|范围是?)?"
@@ -306,6 +316,60 @@ def sticky_rewrite(
             "original": q,
         }
         return rewritten, meta
+
+    # 复数指代：他们/这俩 → 钉会话已解析全名再查（禁止空指代去砸 CRM）
+    if _STICKY_THEY_RE.search(q) and len(q) <= 48:
+        try:
+            from . import person_resolve as pr
+
+            people = pr.filter_known_people(
+                getattr(state, "active_entities", None) or []
+            )
+        except Exception:
+            people = [
+                str(x).strip()
+                for x in (getattr(state, "active_entities", None) or [])
+                if str(x).strip()
+            ]
+        if people:
+            names = "、".join(people[:4])
+            rewritten = (
+                f"{names}：{q}"
+                "（指代承接上轮已解析同事；用全名查已上线周报/飞书动态；"
+                "不要用硅谷 CRM 无关沟通名单顶替）"
+            )
+            meta = {
+                "sticky": True,
+                "reason": "they_deixis_people",
+                "rewritten_query": rewritten,
+                "original": q,
+                "sticky_people": people[:4],
+            }
+            return rewritten, meta
+
+    # 「关于技术的」类短追问：承接上一问，勿换题
+    m_about = _STICKY_ABOUT_RE.match(q)
+    if m_about and (
+        is_published_sticky_session(state)
+        or str(getattr(state, "last_query", "") or "").strip()
+    ):
+        base = str(getattr(state, "last_query", "") or "").strip()
+        topic = str(m_about.group("topic") or "").strip()
+        if base and topic:
+            ent_bit = _sticky_entity_bit(state)
+            focus = f"{base}（关注：{ent_bit}）" if ent_bit and ent_bit not in base else base
+            rewritten = (
+                f"{focus}：请聚焦与「{topic}」相关的部分"
+                "（承接上一问；按相关度选用材料，勿灌无关 CRM 名单）"
+            )
+            meta = {
+                "sticky": True,
+                "reason": "about_topic_followup",
+                "rewritten_query": rewritten,
+                "original": q,
+                "about_topic": topic,
+            }
+            return rewritten, meta
 
     return q, meta
 

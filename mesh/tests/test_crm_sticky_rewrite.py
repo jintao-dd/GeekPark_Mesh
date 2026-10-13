@@ -154,3 +154,36 @@ def test_followup_want_link_and_pick():
     d2 = conv._try_followup("挑一条和硬件或机器人相关的。", st)
     assert d2 is not None and d2.route == "followup"
     assert "英文站" in (d2.rewritten_query or "")
+
+
+def test_sticky_rewrite_they_deixis_pins_session_people(monkeypatch):
+    """「他们在和谁对接」应钉上轮全名，不能空指代去砸 CRM。"""
+    st = SessionContextState(
+        last_query="万老师和郭老师最近有什么动态吗",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["万东峰", "郭冀昂"],
+    )
+    monkeypatch.setattr(
+        "app.agent.person_resolve.filter_known_people",
+        lambda names, **kw: [n for n in (names or []) if n in ("万东峰", "郭冀昂")],
+    )
+    out, meta = conv.sticky_rewrite("分别说一下他们在和谁对接吧", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "they_deixis_people"
+    assert "万东峰" in out and "郭冀昂" in out
+    assert "CRM" in out or "全名" in out
+
+
+def test_sticky_rewrite_about_topic_followup():
+    st = SessionContextState(
+        last_query="我想了解所有发生的和我相关的事情",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=["杜锦涛"],
+    )
+    out, meta = conv.sticky_rewrite("关于技术的", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "about_topic_followup"
+    assert "技术" in out
+    assert "和我相关" in out or "承接" in out

@@ -99,3 +99,33 @@ def test_self_scope_expands_teammates(monkeypatch):
     assert args.get("prefer_person") == "杜锦涛"
     assert args.get("prefer_team") == "品牌创意团队"
 
+
+def test_materials_block_drops_unrelated_crm_when_focus_people():
+    """问内部同事时：CRM 未点名焦点人，不进成文材料。"""
+    from app.agent.supervisor import mouth
+    from app.agent.supervisor.types import TieredEnvelope
+
+    envs = [
+        TieredEnvelope(
+            step_id="c1",
+            worker="crm",
+            tool="crm.search",
+            ok=True,
+            tier="crm_prior",
+            text="Thomas Shou 专访准备；Edgar Chiu panel",
+        ),
+        TieredEnvelope(
+            step_id="a1",
+            worker="published",
+            tool="ask.published",
+            ok=True,
+            tier="published",
+            text="万东峰 社群 workshop 推进中",
+        ),
+    ]
+    body = mouth.materials_block(envs, focus_people=["万东峰", "郭冀昂"])
+    assert "已上线周报" in body
+    assert "万东峰" in body
+    assert "Thomas Shou" not in body
+    assert "未点名本问关注的同事" in body
+

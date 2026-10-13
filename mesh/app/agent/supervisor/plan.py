@@ -741,6 +741,13 @@ def work_memory_block(
             "若已出现「花名→全名」解析，视为通讯录已命中该同事；"
             "禁止答「没有叫该花名的人」。directory 的 keyword 可用全名。"
         )
+        q0 = (user_text or "").strip()
+        if re.search(r"(他们|她们|他俩|这俩|这两人|对接|动态|关注)", q0):
+            lines.append(
+                "本问在追已解析的内部同事：主步骤用 ask.published（全名），"
+                "可辅 feishu.search；禁止用思琪侧近期无关 Takes 名单顶替主答；"
+                "周报/飞书真空就如实说空，不要改口成 CRM 人脉清单。"
+            )
 
     # 周报团队花名册：让 planner 能区分「问句里的队名」与「要查 CRM 底库」。
     # 队名是数据（ingest.TEAMS），不是句式表；出现队名 ≠ 要查硅谷 CRM。

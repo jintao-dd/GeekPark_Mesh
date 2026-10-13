@@ -92,6 +92,9 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
     先弄清用户要的是「跟我有关的事」；周报与 CRM 都可能有相关条目。
     按与提问者/其工作的相关度选用材料成文，不要按来源类型定主次。
     若同时问与某人交叉，再分栏答交叉。禁止用不相关的 CRM 名单顶替主答。
+18c) **内部同事续问（已解析全名 / 「他们」指代）**：
+    问的是同事动态、对接对象、需要谁关注时：只用与这些全名相关的材料成文。
+    周报/飞书为空时，直接说该侧没查到；**禁止**改口罗列思琪侧近期无关沟通名单凑字数。
 19) 材料若标「尚未上线」：可以据实引用，但**禁止**写成「已上线周报」；用一句人话即可（如「材料里已有，周报尚未上线」）。禁止复读「过闸条目语料 / 已上线周报结论」等内部说明。
 20) 详情/列表题允许多写几条要点（仍禁开场白）；数字题仍要短而准。
 21) **公司内部总览**（整个公司 / 公司里谁在跟 / 公司最近重要事）：
@@ -570,15 +573,22 @@ def _clean_snippet(text: str) -> str:
     return strip_internal_leak(t.strip())
 
 
-def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str] | None = None) -> str:
+def materials_block(
+    envelopes: list[TieredEnvelope],
+    *,
+    planned_tools: list[str] | None = None,
+    focus_people: list[str] | None = None,
+) -> str:
     """拼完整材料给 LLM；只做展示清洗，不做语义弱化。
 
     同时显式标注本轮没有调用的源，防止成文编造「某源没查出」。
-    不按来源类型重排：相关度排序在召回/准入侧完成，成文按意图选用。
+    focus_people：问内部同事时，CRM 桶若正文未点名这些人，不喂成文（避免无关名单顶替）。
     """
     parts: list[str] = []
     blockers: list[str] = []
     seen_tiers: set[str] = set()
+    focus = [str(p).strip() for p in (focus_people or []) if str(p).strip()]
+    crm_skipped_unrelated = 0
     for r in envelopes:
         if r.ok and (r.text or "").strip():
             seen_tiers.add(r.tier)
@@ -590,6 +600,11 @@ def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str]
             continue
         if len(snippet) > _SNIPPET_CAP:
             snippet = snippet[:_SNIPPET_CAP]
+        # 内部同事焦点：CRM 未点名这些人 → 不进成文材料（仍算「查过」seen_tiers）
+        if focus and (r.tier or "") == "crm_prior":
+            if not any(p in snippet for p in focus):
+                crm_skipped_unrelated += 1
+                continue
         bucket = {
             "published": "已上线周报",
             "feishu_live": "飞书侧",
@@ -598,13 +613,19 @@ def materials_block(envelopes: list[TieredEnvelope], *, planned_tools: list[str]
         worker = r.worker or ""
         parts.append(f"### {bucket}" + (f" · {worker}" if worker else "") + f"\n{snippet}")
 
-    # 标注未查询的源
+    # 标注未查询 / 不相关的源
     planned = [t.strip() for t in (planned_tools or []) if t.strip()]
     has_crm_step = any(t == "crm.search" for t in planned)
     has_ask_step = any(t in ("ask.published", "ask.relations_summary") for t in planned)
     has_feishu_step = any(t == "feishu.search" or t.startswith("feishu.") for t in planned)
     missing: list[str] = []
-    if has_crm_step and "crm_prior" not in seen_tiers:
+    if crm_skipped_unrelated and focus:
+        missing.append(
+            "硅谷 CRM（思琪侧）：有返回，但未点名本问关注的同事（"
+            + "、".join(focus[:4])
+            + "），已按相关度不纳入成文"
+        )
+    elif has_crm_step and "crm_prior" not in seen_tiers:
         missing.append("硅谷 CRM（思琪侧）：步骤计划了但无返回或返回为空")
     if has_ask_step and "published" not in seen_tiers:
         missing.append("已上线周报：步骤计划了但无返回或返回为空")
@@ -954,7 +975,36 @@ def synthesize_work(
         envelopes, graph=graph, partial=partial, budget_hit=budget_hit
     )
     meta: dict[str, Any] = {"llm_used": False, "model": None, "source": "rule_columns"}
-    material = materials_block(envelopes, planned_tools=planned_tools)
+    # 仅本轮点名/步骤人名作 CRM 相关度焦点（勿用整段会话锚点，以免误裁人脉题）
+    focus_people: list[str] = []
+    try:
+        from .. import person_resolve as pr
+
+        for s in graph.steps or []:
+            for n in (s.args or {}).get("person_names") or []:
+                sn = str(n).strip()
+                if sn and sn not in focus_people:
+                    focus_people.append(sn)
+        for h in pr.resolve_people_in_text(
+            user_text or "", session=session
+        ).hits:
+            cn = str(getattr(h, "canonical", "") or "").strip()
+            if cn and cn not in focus_people:
+                focus_people.append(cn)
+        # 本人视角钉提问者：CRM 未点名本人时勿用无关 Takes 顶「和我相关」
+        rs = str(getattr(graph, "retrieve_scope", "") or "").strip().lower()
+        if rs == "self":
+            asker = str(getattr(identity, "display_hint", "") or "").strip()
+            if asker and asker not in focus_people:
+                focus_people.append(asker)
+        focus_people = pr.filter_known_people(focus_people)[:8]
+    except Exception:
+        focus_people = []
+    material = materials_block(
+        envelopes, planned_tools=planned_tools, focus_people=focus_people
+    )
+    if focus_people:
+        meta["focus_people"] = list(focus_people)
     retrieve_scope = str(getattr(graph, "retrieve_scope", "") or "").strip()
     # 语义筛选题：检索后相关性闸；与 retrieve_scope 对齐（company 不误裁成稿）
     try:
