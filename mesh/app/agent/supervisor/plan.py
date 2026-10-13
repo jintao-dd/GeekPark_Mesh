@@ -97,6 +97,15 @@ def user_asks_crm(user_text: str) -> bool:
     return bool(_CRM_ASK_RE.search(user_text or ""))
 
 
+# 公司内部总览/各队跟进：收紧 CRM 误触（「我们公司」≠ 对外创业者库）
+_ORG_INTERNAL_OVERVIEW_RE = re.compile(
+    r"(我们公司|整个公司|全公司|公司里|公司层面|公司内部|"
+    r"公司最近|公司发生|本公司|"
+    r"各队.{0,12}在跟|各部门.{0,12}在跟|谁在跟什么)",
+    re.I,
+)
+
+
 def crm_evidence_hint(user_text: str) -> bool:
     """人脉/创业者库证据信号：工作记忆软提示 + ensure_crm_evidence_steps 补全共用。"""
     q = user_text or ""
@@ -104,6 +113,11 @@ def crm_evidence_hint(user_text: str) -> bool:
         return False
     if _WEEKLY_SET_HINT_RE.search(q) and not re.search(
         r"(创业者|初创|融资|CRM|人脉库|硅谷|出海)", q, re.I
+    ):
+        return False
+    # 收紧：内部公司总览无对外库强信号时，不注入 CRM
+    if _ORG_INTERNAL_OVERVIEW_RE.search(q) and not re.search(
+        r"(创业者|初创|融资|CRM|人脉库|硅谷|出海|湾区|Notion)", q, re.I
     ):
         return False
     return True
@@ -233,9 +247,34 @@ def _infer_crm_ensure_mode(user_text: str) -> str:
         return "cross"
     if _TEAM_FACE_RE.search(q) and re.search(r"(接触|跟进|沟通过|对接|见面)", q):
         return "cross"
+    # 收紧：勿把「我们公司/整个公司」组织指代当成 CRM 公司档案
+    if _ORG_INTERNAL_OVERVIEW_RE.search(q):
+        return "auto"
     if re.search(r"(公司|初创|融资|[A-C]轮|Series\s*[A-C])", q, re.I):
         return "company"
     return "auto"
+
+
+def strip_crm_for_company_internal(
+    steps: list[PlanStep], *, retrieve_scope: str, user_text: str
+) -> list[PlanStep]:
+    """retrieve_scope=company 且无对外人脉强信号时，丢掉误加的 crm.search。
+
+    字段门：只认 retrieve_scope + 既有 hint；禁止对业务热词加新意图分支。
+    """
+    if (retrieve_scope or "").strip().lower() != "company":
+        return list(steps or [])
+    q = (user_text or "").strip()
+    if user_asks_crm(q) or crm_evidence_hint(q):
+        return list(steps or [])
+    kept = [s for s in (steps or []) if (s.tool or "").strip() != "crm.search"]
+    if len(kept) == len(steps or []):
+        return kept
+    ids = {s.id for s in kept}
+    for s in kept:
+        deps = [d for d in (s.depends_on or []) if d in ids]
+        s.depends_on = deps
+    return kept
 
 
 def ensure_crm_evidence_steps(
@@ -471,7 +510,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 结构化意图（必须填，下游只认字段）：
 - retrieve_scope：
   · team — 显式「我们团队/部门/组/花名册」或组织指代；可灌主队、扩队友
-  · company — 公司对外成稿/主题问（发了什么文章、英文站、全员选题等）；不灌主队
+  · company — 极客公园**内部**公司级问（全公司近期大事、各队谁在跟什么、跨队总览、
+    对外成稿/英文站/全员选题等）；不灌主队、**不限提问者主队**
   · entity — 点名公司/产品/人名追问（含「那X呢」有明确对象）
   · followup — 短追问承接上轮结构（详细一点/还有吗），对象靠会话不靠主队
   · self — 「和我相关/我这边」；只钉提问者本人
@@ -479,8 +519,13 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 - 「我们」歧义（务必分清）：
   · 组织指代（我们团队有谁/我们组进展）→ retrieve_scope=team
   · 公司对外成稿（我们发了什么文章/英文站发稿）→ company，不是 team
+  · **我们公司 / 整个公司 / 公司里谁在跟** → company（内部总览），不是 team，也不是 CRM
   · 本队进展（我们最近在推进什么选题且指向本队）→ team
   · 不要把「我们」一律绑提问者主队
+- 范围澄清续问（工作记忆有「上一问」时）：
+  · 若本问只是把范围扩成全公司/整个公司（承接上一问），retrieve_scope=company；
+    ask.published 的 args.query **必须带上上一问主题重写**
+    （如「上一问主题 + 全公司各队周报汇总」），禁止只用「整个公司」碎片去检索。
 
 可用源（按意图选用，不要混成一个假事实源）：
 - crm.search：硅谷对外人脉/BD 底库。
@@ -493,7 +538,9 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     · 找初创公司/融资轮次/赛道/地点（如新加坡、湾区）等库内档案属性；
     · 硅谷/海外 BD/思琪侧对外沟通、沟通详情、Takes 判断。
   下列语义 → 不要灌 CRM：
-    · 内部同事进展、周报两队/多队的关注交集差集、组织花名册、「该关注什么」按队视角。
+    · 内部同事进展、周报两队/多队的关注交集差集、组织花名册、「该关注什么」按队视角；
+    · **极客公园内部总览**（公司最近重要事、整个公司、公司里谁在跟什么、各队跟进地图）
+      → 只用 ask.published 汇总各队周报；禁止 crm.search mode=recent 顶替。
   你（planner）自己判断意图，在 args 里给结构化字段，不要指望下游再猜：
     args.query：解析后的全名或原问句。
     args.mode：auto|person|company|recent|take|stats|cross —— 你按语义选：
@@ -539,7 +586,10 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 9) CRM 的 stats 步骤不要再并行 ask.published，避免脚注把 CRM 计数证据混成已上线周报。
    mode=cross 或「找人脉/创业者且想对照国内队是否也提过」时可并行一条 ask.published（周报分栏）；禁止把 CRM 说成周报。
    周报内部的跨团队统计（多少/哪些主体出现在多个团队、跨部门同时出现）→ 只用 ask.published，不要加 crm.search。
-10) 只输出 JSON。
+10) 「公司最近重要的事 / 整个公司」→ retrieve_scope=company + ask.published：
+    优先汇总**内部**各队周报要点（跨队事项、本司发稿、总裁办/商业化/编辑等进展）；
+    不要用外部行业新闻（如他司模型发布）顶替，除非材料里确实没有内部要点。
+11) 只输出 JSON。
 """
 
 
@@ -838,6 +888,9 @@ def plan_turn(
         fb_steps = normalize_crm_steps(fb_steps)
         if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
             meta["crm_evidence_ensure"] = ensure_info
+        fb_steps = strip_crm_for_company_internal(
+            fb_steps, retrieve_scope=fb_scope, user_text=q
+        )
         fb_steps = stamp_intent_on_steps(
             fb_steps, retrieve_scope=fb_scope, need_urls=False
         )
@@ -897,6 +950,14 @@ def plan_turn(
             steps = normalize_crm_steps(steps)
             if mode == "speak":
                 mode = "work"
+    # company 内部总览：无对外库信号时剥掉误加 CRM（字段门）
+    before_crm_n = sum(1 for s in steps if (s.tool or "").strip() == "crm.search")
+    steps = strip_crm_for_company_internal(
+        steps, retrieve_scope=retrieve_scope, user_text=q
+    )
+    after_crm_n = sum(1 for s in steps if (s.tool or "").strip() == "crm.search")
+    if before_crm_n > after_crm_n:
+        meta["crm_stripped_company_internal"] = True
     steps = stamp_intent_on_steps(
         steps, retrieve_scope=retrieve_scope, need_urls=need_urls
     )

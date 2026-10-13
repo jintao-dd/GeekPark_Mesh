@@ -137,6 +137,13 @@ _STICKY_PUBLISHED_RE = re.compile(
     r"(?:呢)?[?？!！。.\s]*$",
     re.I,
 )
+# 范围扩到全公司（结构澄清，不绑业务热词表）
+_STICKY_SCOPE_COMPANY_RE = re.compile(
+    r"^(?:我问的是|我说的是|我是说|指的是|范围是?)?"
+    r"(?:整个公司|全公司|公司层面|公司范围)"
+    r"(?:的)?(?:事情|事|进展|动态)?[?？!！。.\s]*$",
+    re.I,
+)
 
 _STOP = frozenset(
     {
@@ -240,6 +247,22 @@ def sticky_rewrite(
             "original": q,
         }
         return rewritten, meta
+
+    # 范围扩到全公司（结构澄清：承接上一问主题，禁止只用「整个公司」碎片检索）
+    if is_published_sticky_session(state) and _STICKY_SCOPE_COMPANY_RE.match(q):
+        base = str(getattr(state, "last_query", "") or "").strip()
+        if base:
+            rewritten = (
+                "全公司各队已上线周报里的近期重点与重要事项汇总"
+                f"（承接：{base[:100]}；范围=整个公司，勿限主队）"
+            )
+            meta = {
+                "sticky": True,
+                "reason": "published_scope_company",
+                "rewritten_query": rewritten,
+                "original": q,
+            }
+            return rewritten, meta
 
     # 周报多轮：挑一条 / 要链接（DEBT：已有结构形态，禁止继续加词）
     if (

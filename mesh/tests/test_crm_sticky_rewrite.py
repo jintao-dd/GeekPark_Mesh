@@ -45,6 +45,22 @@ def test_sticky_rewrite_published_followup():
     assert "可点链接" not in out
 
 
+def test_sticky_rewrite_published_scope_company():
+    """「我问的是整个公司」不得只用三字碎片检索，应扩成全公司汇总。"""
+    st = SessionContextState(
+        last_query="我们团队最近一期周报里重点记了什么？",
+        last_intent="ask_published",
+        last_source_family="published",
+        active_entities=[],
+    )
+    out, meta = conv.sticky_rewrite("我问的是整个公司", st)
+    assert meta.get("sticky") is True
+    assert meta.get("reason") == "published_scope_company"
+    assert "全公司" in out
+    assert "整个公司" not in out or "范围=整个公司" in out
+    assert out != "我问的是整个公司"
+
+
 def test_sticky_rewrite_filters_chrome_entities():
     """续问改写不得把成文残片拼进「关注：」检索锚点（P0 数据门禁）。"""
     st = SessionContextState(

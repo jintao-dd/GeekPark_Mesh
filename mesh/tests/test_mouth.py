@@ -315,6 +315,31 @@ def test_distill_skips_materials_head_scaffold():
     assert not mouth._looks_like_materials_dump(fb)
 
 
+def test_distill_skips_crm_notion_scaffold():
+    """公司总览废答回归：兜底不得把 Notion CRM 头/查询行倒进答复。"""
+    fact = (
+        "【硅谷 CRM · 思琪（Lilyann）侧跟进】\n"
+        "说明：来自 Notion CRM 底库，不是本期已上线周报。\n"
+        "查询：最近跟进对外联系人/创业者/公司\n"
+        "- 《豆包开始收过路费》\n"
+        "- 面壁智能 · 接触中\n"
+    )
+    assert mouth._looks_like_materials_dump(fact)
+    bullets = mouth._distill_bullets_from_text(fact, limit=6)
+    assert all("说明：来自" not in b for b in bullets)
+    assert all(not b.startswith("查询：") for b in bullets)
+    assert all("【硅谷 CRM" not in b for b in bullets)
+    cols = {
+        "FACT": fact,
+        "ANALYSIS": "",
+        "OPINION": "",
+        "SUGGESTION": "",
+    }
+    fb = mouth.render_work_answer(cols, user_text="我们公司里谁在跟什么")
+    assert "说明：来自 Notion CRM" not in fb
+    assert "查询：最近跟进" not in fb
+
+
 def test_materials_dump_guard_retries_then_brief_fallback(monkeypatch):
     """LLM 把材料原文贴进答复 → 纠偏；仍倒材料则短答兜底。"""
     calls: list[str] = []

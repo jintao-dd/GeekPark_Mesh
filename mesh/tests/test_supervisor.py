@@ -701,6 +701,38 @@ def test_crm_evidence_hint_soft_signal():
     assert not planmod.crm_evidence_hint(
         "是否有同事提及了新的公司季度或年度项目？其中可能与品牌创意相关的信息有哪些？"
     )
+    # 公司内部总览 / 谁在跟什么 → 不灌 CRM
+    assert not planmod.crm_evidence_hint("我们公司里谁在跟什么")
+    assert not planmod.crm_evidence_hint("想了解一下近期公司发生的比较重要的事情")
+    assert not planmod.crm_evidence_hint("我问的是整个公司")
+
+
+def test_strip_crm_for_company_internal_overview():
+    from app.agent.supervisor.types import PlanStep
+
+    q = "我们公司里谁在跟什么"
+    steps = [
+        PlanStep(id="s1", worker="published", tool="ask.published", args={"query": q}),
+        PlanStep(
+            id="s2",
+            worker="crm",
+            tool="crm.search",
+            args={"query": q, "mode": "recent"},
+        ),
+    ]
+    out = planmod.strip_crm_for_company_internal(
+        steps, retrieve_scope="company", user_text=q
+    )
+    assert [s.tool for s in out] == ["ask.published"]
+    # 有对外库强信号则保留
+    q2 = "硅谷 CRM 里最近跟进了哪些创业者"
+    steps2 = [
+        PlanStep(id="s1", worker="crm", tool="crm.search", args={"query": q2, "mode": "recent"}),
+    ]
+    out2 = planmod.strip_crm_for_company_internal(
+        steps2, retrieve_scope="company", user_text=q2
+    )
+    assert [s.tool for s in out2] == ["crm.search"]
 
 
 def test_ensure_crm_evidence_steps_injects_for_startup_query():
