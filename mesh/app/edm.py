@@ -831,6 +831,33 @@ def render_edm(issue: dict, data: dict, base_url: str, logo_url: str = "") -> tu
     return html_out, _plain_text(issue, data, base_url)
 
 
+def build_mail_message(
+    *,
+    sender: str,
+    to_addrs: list[str],
+    subject: str,
+    html_body: str,
+    text_body: str,
+) -> tuple[MIMEMultipart, list[str]]:
+    """组装 MIME；收件人互不可见。
+
+    - 可见 ``To`` 只放发件人（或 SMTP_TO_DISPLAY），不罗列名单
+    - 真实收件人只进 SMTP envelope（``sendmail`` 第二参），**不写进 Bcc 头**
+      （若写进 Bcc 再 ``as_string()``，部分服务商会把名单露给所有人）
+    返回 ``(msg, envelope_recipients)``。
+    """
+    addrs = [a.strip() for a in (to_addrs or []) if (a or "").strip()]
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = sender
+    # 客户端里大家只看到这一行 To，看不到彼此邮箱
+    display_to = (os.environ.get("SMTP_TO_DISPLAY") or "").strip() or sender
+    msg["To"] = display_to
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    return msg, addrs
+
+
 def send_mail(to_addrs: list[str], subject: str, html_body: str, text_body: str) -> tuple[bool, str]:
     host = os.environ.get("SMTP_HOST")
     port = int(os.environ.get("SMTP_PORT", "465"))
@@ -839,12 +866,15 @@ def send_mail(to_addrs: list[str], subject: str, html_body: str, text_body: str)
     sender = os.environ.get("SMTP_FROM", user)
     if not (host and user and pw):
         return False, "未配置 SMTP（SMTP_HOST/SMTP_USER/SMTP_PASSWORD）"
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = sender
-    msg["To"] = ", ".join(to_addrs)
-    msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg, envelope = build_mail_message(
+        sender=sender or user,
+        to_addrs=to_addrs,
+        subject=subject,
+        html_body=html_body,
+        text_body=text_body,
+    )
+    if not envelope:
+        return False, "未填写收件人"
     try:
         if os.environ.get("SMTP_SSL", "1") == "1":
             s = smtplib.SMTP_SSL(host, port, timeout=30)
@@ -852,7 +882,7 @@ def send_mail(to_addrs: list[str], subject: str, html_body: str, text_body: str)
             s = smtplib.SMTP(host, port, timeout=30)
             s.starttls()
         s.login(user, pw)
-        s.sendmail(sender, to_addrs, msg.as_string())
+        s.sendmail(sender, envelope, msg.as_string())
         s.quit()
         return True, ""
     except Exception as e:
