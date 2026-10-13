@@ -507,7 +507,7 @@ def run_step(
             tool=step.tool,
             ok=ok,
             tier=tier,
-            text=text[:48000],
+            text=text[:128000],
             error=err,
             need_replan=need_replan,
             replan_reason=replan_reason,

@@ -36,7 +36,7 @@ _NEGATIVE_ANSWER_RE = re.compile(
 )
 
 # 成文材料：内部系统优先保真；仅防极端撑爆上下文。飞书卡片另有展示上限。
-_MATERIAL_CAP = 48000
+_MATERIAL_CAP = 128000
 _SNIPPET_CAP = 16000
 
 _ERROR_UX = {

@@ -158,7 +158,7 @@ def admit_contexts(
     char_budget = (
         char_budget
         if char_budget is not None
-        else _env_int("MESH_ADMIT_CHAR_BUDGET", 36000)
+        else _env_int("MESH_ADMIT_CHAR_BUDGET", 128000)
     )
     min_per_team = (
         min_per_team
