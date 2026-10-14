@@ -790,6 +790,31 @@ def test_build_body_keeps_honest_empty_not_fabricated(push_db, monkeypatch):
     assert "IF 大会" not in body
 
 
+def test_push_log_keeps_full_body_up_to_send_limit(push_db):
+    """后台推送日志应存完整正文（与发出上限对齐），不再砍到 2000。"""
+    con = push_db
+    body = "前缀" + ("字" * 2500) + "\nby GeekPark Mesh"
+    assert len(body) > 2000
+    presets.insert_push_log(
+        con,
+        preset_id=1,
+        user_id=1,
+        answer_snippet=body,
+        ok=1,
+        mode="formal",
+        receive_display="测截断",
+    )
+    con.commit()
+    row = con.execute(
+        "SELECT answer_snippet FROM preset_push_log WHERE receive_display=?",
+        ("测截断",),
+    ).fetchone()
+    snip = row["answer_snippet"] or ""
+    assert len(snip) == len(body)
+    assert snip.endswith("by GeekPark Mesh")
+    assert "前缀" in snip
+
+
 def test_group_push_batches_by_time_gap(push_db):
     con = push_db
     presets.insert_push_log(

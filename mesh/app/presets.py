@@ -514,7 +514,7 @@ def run_due_pushes(con) -> int:
                     con,
                     preset_id=pd["id"],
                     user_id=user["id"],
-                    answer_snippet=(ans or "")[:500],
+                    answer_snippet=ans or "",
                     ok=1,
                     mode="schedule",
                     content_kind="effective_presets",
@@ -540,6 +540,10 @@ def run_due_pushes(con) -> int:
     return n
 
 
+# 与 push_service / feishu_cards 发出上限对齐，后台推送日志展示完整正文（勿再砍到 2000）
+PUSH_LOG_SNIPPET_MAX = 12000
+
+
 def insert_push_log(
     con,
     *,
@@ -561,7 +565,7 @@ def insert_push_log(
     fields = {
         "preset_id": int(preset_id or 0),
         "user_id": user_id,
-        "answer_snippet": (answer_snippet or "")[:2000],
+        "answer_snippet": (answer_snippet or "")[:PUSH_LOG_SNIPPET_MAX],
         "ok": int(ok),
         "error": (error or "")[:500] or None,
     }
