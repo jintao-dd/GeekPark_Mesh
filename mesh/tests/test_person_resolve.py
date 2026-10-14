@@ -86,6 +86,24 @@ def test_expand_keeps_user_intent():
     assert "赵思琪" in r.expanded_query
 
 
+def test_zongcai_ban_not_rewritten_as_yu_zong():
+    """「总裁办」滑窗切出「于总」时不得旁注成于程程（苏苏 344 事故）。"""
+    people = PEOPLE + [
+        {"name": "于程程", "open_id": "ou_yc", "employee_no": "", "source": "org"},
+    ]
+    q = "发给我的小纸条第三部分为什么是关于总裁办、HR、绩效、实习生这些关键词？"
+    r = pr.resolve_people_in_text(q, people=people, use_org=False)
+    assert "于程程" not in r.canonical_names()
+    assert "总裁办" in r.expanded_query
+    assert "程程（于总）裁办" not in r.expanded_query
+    assert "于程程（于总）" not in r.expanded_query.split("【人名解析")[0]
+
+    # 真在叫「于总」时仍应旁注
+    r2 = pr.resolve_people_in_text("于总最近在忙什么", people=people, use_org=False)
+    assert "于程程" in r2.canonical_names()
+    assert "于程程（于总）" in r2.expanded_query
+
+
 def test_roster_file_loads_and_has_teams():
     data = pr.load_roster(force=True)
     people = data.get("people") or []

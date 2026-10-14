@@ -516,8 +516,65 @@ def resolve_people_in_text(
         elif tok in alias_map() or (tok.isdigit() and len(tok) <= 4):
             unresolved.append(tok)
 
+    hits = _filter_false_honorific_hits(text, hits)
     expanded = expand_for_retrieval(text, hits)
     return ResolveResult(hits=hits, expanded_query=expanded, unresolved=unresolved)
+
+
+# 「X总」花名右侧若接这些字，多半是职称/部门词一部分（总裁办、总经理…），不是在叫人
+_HONORIFIC_ZONG_FALSE_RIGHT = frozenset("裁办经部助监理公司处级监校席座")
+
+
+def _alias_span_is_person_mention(text: str, alias: str, start: int) -> bool:
+    """滑窗会从「关于总裁办」切出伪 token「于总」；旁注前确认这是在叫人。
+
+    规则：以「总」结尾的称呼，右侧不得紧跟 裁/办/经/部…（否则是总裁办/总经理等）。
+    """
+    if start < 0 or not alias:
+        return False
+    end = start + len(alias)
+    if text[start:end] != alias:
+        return False
+    if alias.endswith("总") and end < len(text):
+        nxt = text[end]
+        if nxt in _HONORIFIC_ZONG_FALSE_RIGHT:
+            return False
+    return True
+
+
+def _safe_alias_spans(text: str, alias: str) -> list[int]:
+    """返回正文里可作为人名提及的 alias 起始下标。"""
+    q = text or ""
+    a = alias or ""
+    if not a:
+        return []
+    out: list[int] = []
+    start = 0
+    while True:
+        i = q.find(a, start)
+        if i < 0:
+            break
+        if _alias_span_is_person_mention(q, a, i):
+            out.append(i)
+        start = i + 1
+    return out
+
+
+def _filter_false_honorific_hits(text: str, hits: list[PersonHit]) -> list[PersonHit]:
+    """丢掉只出现在职称/部门词内部的伪花名命中（于总⊂总裁办）。"""
+    q = text or ""
+    kept: list[PersonHit] = []
+    for h in hits:
+        alias = (h.alias or "").strip()
+        if not alias or alias == (h.canonical or ""):
+            kept.append(h)
+            continue
+        if alias not in q:
+            kept.append(h)
+            continue
+        if _safe_alias_spans(q, alias):
+            kept.append(h)
+    return kept
 
 
 def expand_for_retrieval(text: str, hits: list[PersonHit]) -> str:
@@ -541,8 +598,17 @@ def expand_for_retrieval(text: str, hits: list[PersonHit]) -> str:
     for h in sorted(hits, key=lambda x: len(x.alias), reverse=True):
         if h.alias == h.canonical:
             continue
-        if h.alias in annotated and h.canonical not in annotated:
-            annotated = annotated.replace(h.alias, f"{h.canonical}（{h.alias}）")
+        alias = h.alias or ""
+        if not alias or alias not in annotated or h.canonical in annotated:
+            continue
+        # 只替换「像在叫人」的落点，避免 总裁办 → 程程（于总）裁办
+        spans = _safe_alias_spans(annotated, alias)
+        if not spans:
+            continue
+        repl = f"{h.canonical}（{alias}）"
+        # 从右往左替，避免下标错位
+        for i in reversed(spans):
+            annotated = annotated[:i] + repl + annotated[i + len(alias) :]
     return (
         annotated
         + "\n\n【人名解析 · 检索用全名】\n"
