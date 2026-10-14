@@ -59,11 +59,12 @@ _SEED_NICKNAME_MAP: dict[str, str] = {
     "张山山": "山总",
     "吴江": "江叔",
     "彭康林": "49",
-    "郭冀昂": "小郭",
+    "郭冀昂": "郭老师",
 }
 
 
 def _load_nickname_map() -> dict[str, str]:
+    # seed 兜底；roster aliases[0] 覆盖 seed（花名册为准，避免再出现「已去小郭但推送仍叫小郭」）
     m: dict[str, str] = dict(_SEED_NICKNAME_MAP)
     try:
         from .agent.person_resolve import load_roster
@@ -71,7 +72,7 @@ def _load_nickname_map() -> dict[str, str]:
         for row in load_roster(force=False).get("people") or []:
             name = str(row.get("name") or "").strip()
             aliases = [str(a).strip() for a in (row.get("aliases") or []) if str(a).strip()]
-            if name and aliases and name not in m:
+            if name and aliases:
                 m[name] = aliases[0]
     except Exception:
         pass

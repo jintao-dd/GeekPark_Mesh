@@ -815,6 +815,13 @@ def test_push_log_keeps_full_body_up_to_send_limit(push_db):
     assert "前缀" in snip
 
 
+def test_guo_ji_ang_push_nick_is_guo_laoshi_not_xiaoguo():
+    """郭冀昂小纸条称呼用郭老师，不用已废弃的小郭。"""
+    assert push_service.friendly_name("郭冀昂") == "郭老师"
+    assert "小郭" not in push_service.brief_intro("郭冀昂")
+    assert push_service.brief_intro("郭冀昂").startswith("Hi，郭老师，")
+
+
 def test_group_push_batches_by_time_gap(push_db):
     con = push_db
     presets.insert_push_log(
