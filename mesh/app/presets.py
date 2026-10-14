@@ -326,7 +326,13 @@ def render_question(preset: dict, user: dict) -> str:
 
 
 def answer_preset(
-    con, preset: dict, user: dict, *, date_all: bool = True, answer_cache: dict | None = None
+    con,
+    preset: dict,
+    user: dict,
+    *,
+    date_all: bool = True,
+    answer_cache: dict | None = None,
+    force_refresh: bool = False,
 ) -> tuple[str, str]:
     """返回 (question, answer)。
 
@@ -336,6 +342,7 @@ def answer_preset(
     date_all 保留兼容；推送路径由 AskScope 强制最新两期窗（见 adapters.scope_from_agent）。
 
     answer_cache：同一次推送内按 (问句, team) 复用成文，避免同题多人各自漂移。
+    force_refresh：忽略缓存重跑（质量门槛失败后的重试）；成功后仍写回 cache。
     """
     del date_all  # 推送窗在 adapters（channel=push）；非推送仍由 parse_window 处理
     import uuid
@@ -346,7 +353,11 @@ def answer_preset(
     q = render_question(preset, user)
     team = (user.get("team") or user.get("t") or "").strip()
     cache_key = (q.strip(), team)
-    if answer_cache is not None and cache_key in answer_cache:
+    if (
+        answer_cache is not None
+        and not force_refresh
+        and cache_key in answer_cache
+    ):
         return q, answer_cache[cache_key]
 
     open_id = (user.get("feishu_open_id") or "").strip()

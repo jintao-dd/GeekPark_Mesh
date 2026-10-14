@@ -244,40 +244,156 @@ def _strip_source_lines(text: str) -> str:
     return "\n".join(lines).rstrip()
 
 
+# 门槛失败后的诚实占位（与 wrap 空 core 同句）；禁止编造业务事实。
+PUSH_DEGRADED_SECTION = "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
+# 诚实空答：有材料时不得假空由 mouth 管；这里允许「真的没有」过闸。
+_RE_HONEST_EMPTY = re.compile(
+    r"(材料里没有|没有可用记录|查不到|答不了|无法列出|暂无(?:和你)?强相关|"
+    r"没有对应记录|本期没有|这期没有|未找到相关)",
+)
+_RE_GEN_FAIL = re.compile(r"^生成失败")
+# 首轮 + 重试次数（默认再试 1 次；MESH_PUSH_ANSWER_RETRIES=2 再试两次）
+_PUSH_ANSWER_RETRIES_DEFAULT = 1
+
+
+def _push_answer_retries() -> int:
+    raw = (os.environ.get("MESH_PUSH_ANSWER_RETRIES") or "").strip()
+    if not raw:
+        return _PUSH_ANSWER_RETRIES_DEFAULT
+    try:
+        return max(0, min(3, int(raw)))
+    except ValueError:
+        return _PUSH_ANSWER_RETRIES_DEFAULT
+
+
+def _clean_push_section(ans: str) -> str:
+    """剥来源脚注 / 死链 / 内部脚手架；空串标成（空）便于门槛识别。"""
+    ans_text = (ans or "").strip() or "（空）"
+    ans_text = _strip_source_lines(ans_text)
+    try:
+        from .agent.supervisor.mouth import strip_broken_links, strip_internal_leak
+
+        ans_text = strip_broken_links(strip_internal_leak(ans_text))
+    except Exception:
+        pass
+    return (ans_text or "").strip() or "（空）"
+
+
+def push_section_quality(text: str) -> tuple[bool, str]:
+    """小纸条单段成文门槛。返回 (ok, reason)。
+
+    过闸：正常要点、诚实空答。
+    不过：生成失败、裸空、材料倒灌/脚手架残留、过短垃圾（非诚实空）。
+    """
+    t = (text or "").strip()
+    if not t or t == "（空）":
+        return False, "empty"
+    if _RE_GEN_FAIL.search(t):
+        return False, "gen_fail"
+    if _RE_HONEST_EMPTY.search(t):
+        return True, "honest_empty"
+    try:
+        from .agent.supervisor.mouth import _looks_like_materials_dump
+
+        if _looks_like_materials_dump(t):
+            return False, "materials_dump"
+    except Exception:
+        pass
+    # 仅拦明显废话占位；正常短答（如「答给甲」测试/一句结论）放行
+    if t in {"无", "没有", "暂无", "好的", "嗯", "ok", "OK", "N/A"}:
+        return False, "too_thin"
+    return True, "ok"
+
+
+def _cache_key_for_preset(preset: dict, user: dict) -> tuple[str, str]:
+    q = presets.render_question(preset, user)
+    team = (user.get("team") or user.get("t") or "").strip()
+    return (q.strip(), team)
+
+
+def _answer_preset_gated(
+    con,
+    preset: dict,
+    user: dict,
+    *,
+    answer_cache: dict | None = None,
+) -> tuple[str, bool, str]:
+    """同题成文 + 门槛 + 重试；仍不过则降级为诚实占位。
+
+    返回 (section_text, degraded, reason)。
+    降级/合格结果都会写回 answer_cache，保证同队同题只定一份稿。
+    """
+    retries = _push_answer_retries()
+    last_reason = "unknown"
+    q = ""
+    for attempt in range(retries + 1):
+        force = attempt > 0
+        if force and answer_cache is not None:
+            answer_cache.pop(_cache_key_for_preset(preset, user), None)
+        try:
+            q, ans = presets.answer_preset(
+                con,
+                preset,
+                user,
+                date_all=True,
+                answer_cache=answer_cache,
+                force_refresh=force,
+            )
+        except Exception as e:
+            last_reason = f"gen_fail:{e}"
+            ans = f"生成失败（{e}）"
+            # 异常结果不要污染队级缓存
+            if answer_cache is not None:
+                answer_cache.pop(_cache_key_for_preset(preset, user), None)
+        ans_text = _clean_push_section(ans)
+        ok, reason = push_section_quality(ans_text)
+        if ok:
+            if answer_cache is not None:
+                key = _cache_key_for_preset(preset, user)
+                answer_cache[key] = ans_text
+            return ans_text, False, reason
+        last_reason = reason
+        # 不合格稿从缓存踢掉，避免整队复用烂底稿
+        if answer_cache is not None:
+            answer_cache.pop(_cache_key_for_preset(preset, user), None)
+
+    degraded = PUSH_DEGRADED_SECTION
+    if answer_cache is not None:
+        # 用问句 key 缓存降级稿，同队后续人直接拿占位、不再烧 token
+        key = _cache_key_for_preset(preset, user)
+        if not key[0] and q:
+            key = (q.strip(), key[1])
+        answer_cache[key] = degraded
+    return degraded, True, last_reason
+
+
 def _build_body_from_presets(
     con, user: dict, effective: list[dict], *, answer_cache: dict | None = None
-) -> tuple[str, list[int], str]:
-    """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error)。"""
+) -> tuple[str, list[int], str, dict[str, Any]]:
+    """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error, meta)。
+
+    meta.degraded_reasons：各段门槛失败降级原因（可写 push log）。
+    """
+    meta: dict[str, Any] = {"degraded_reasons": []}
     if not effective:
-        return "", [], "该用户无生效预设（个人/部门/公司默认皆空）"
+        return "", [], "该用户无生效预设（个人/部门/公司默认皆空）", meta
     parts: list[str] = []
     ids: list[int] = []
     for pd in effective:
         pid = int(pd.get("id") or 0)
         ids.append(pid)
-        try:
-            _, ans = presets.answer_preset(
-                con, pd, user, date_all=True, answer_cache=answer_cache
-            )
-        except Exception as e:
-            parts.append(f"生成失败（{e}）")
-            continue
-        ans_text = (ans or "").strip() or "（空）"
-        ans_text = _strip_source_lines(ans_text)
-        # 成文若仍带死链 / 内部脚手架，发出前再剥一遍
-        try:
-            from .agent.supervisor.mouth import strip_broken_links, strip_internal_leak
-
-            ans_text = strip_broken_links(strip_internal_leak(ans_text))
-        except Exception:
-            pass
-        parts.append(ans_text)
+        section, degraded, reason = _answer_preset_gated(
+            con, pd, user, answer_cache=answer_cache
+        )
+        if degraded:
+            meta["degraded_reasons"].append(f"preset:{pid}:{reason}")
+        parts.append(section)
     body = "\n\n---\n\n".join(parts)
     if len(body) > 12000:
         from .agent.supervisor.mouth import clip_text_safe
 
         body = clip_text_safe(body, 12000)
-    return body, ids, ""
+    return body, ids, "", meta
 
 
 def _normalize_audience(audience: dict | None) -> dict[str, Any]:
@@ -650,6 +766,7 @@ def _send_one_user(
 
     used_ids: list[int] = []
     body = ""
+    degraded_reasons: list[str] = []
     if content_kind == "custom":
         body = (custom_text or "").strip()
         if not body:
@@ -680,7 +797,7 @@ def _send_one_user(
                 "user_id": user.get("id"),
                 "error": err,
             }
-        body, used_ids, err = _build_body_from_presets(
+        body, used_ids, err, build_meta = _build_body_from_presets(
             con, user, effective, answer_cache=answer_cache
         )
         if err:
@@ -705,7 +822,9 @@ def _send_one_user(
                 "user_id": user.get("id"),
                 "error": err,
             }
+        # 轻量个人投影：同题队级底稿只改外壳称呼，不重写成文
         body = wrap_push_body(str(display), body, con=con)
+        degraded_reasons = list((build_meta or {}).get("degraded_reasons") or [])
 
     card = feishu_cards.answer_card(
         display_text=body,
@@ -721,12 +840,16 @@ def _send_one_user(
             content=card,
         )
         mid = str((sent or {}).get("message_id") or "")
+        log_err = ""
+        if content_kind != "custom" and degraded_reasons:
+            log_err = "degraded:" + ",".join(degraded_reasons)[:480]
         presets.insert_push_log(
             con,
             preset_id=used_ids[0] if used_ids else 0,
             user_id=user.get("id"),
             answer_snippet=body,
             ok=1,
+            error=log_err,
             mode=mode,
             feishu_open_id=open_id,
             receive_display=str(display),
@@ -742,6 +865,8 @@ def _send_one_user(
             "message_id": mid,
             "n_chars": len(body),
             "preset_ids": used_ids,
+            "degraded": bool(degraded_reasons),
+            "degraded_reasons": degraded_reasons,
         }
     except Exception as e:
         presets.insert_push_log(

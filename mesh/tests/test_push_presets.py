@@ -263,7 +263,7 @@ def test_push_body_keeps_full_answer(push_db, monkeypatch):
         "app.presets.answer_preset",
         lambda *a, **k: ("问一下", long_ans),
     )
-    body, ids, err = push_service._build_body_from_presets(con, user, [pd])
+    body, ids, err, _meta = push_service._build_body_from_presets(con, user, [pd])
     assert err == ""
     assert ids == [pid]
     assert long_ans in body
@@ -534,7 +534,13 @@ def test_company_push_uses_directory_and_brief_intro(push_db, monkeypatch):
             assert "Hi，乙，塞你张小纸条——" in text
 
 
-def test_brief_intro_helper():
+def test_brief_intro_helper(monkeypatch):
+    # 钉死 seed，避免本机 roster 脏别名（如把杜锦涛映成 DDD）干扰称呼契约
+    monkeypatch.setattr(
+        push_service,
+        "_load_nickname_map",
+        lambda: dict(push_service._SEED_NICKNAME_MAP),
+    )
     assert push_service.brief_intro("张三") == "Hi，张三，塞你张小纸条——"
     assert push_service.brief_intro("") == "Hi，同事，塞你张小纸条——"
     assert push_service.brief_intro("杜锦涛").startswith("Hi，锦涛，")
@@ -678,14 +684,16 @@ def test_push_with_explicit_preset_ids(push_db, monkeypatch):
     con.commit()
     n_calls = {"n": 0}
 
-    def fake_answer(con, preset, user, *, date_all=True, answer_cache=None):
+    def fake_answer(
+        con, preset, user, *, date_all=True, answer_cache=None, force_refresh=False
+    ):
         q = presets.render_question(preset, user)
         team = (user.get("team") or "").strip()
         key = (q.strip(), team)
-        if answer_cache is not None and key in answer_cache:
+        if answer_cache is not None and not force_refresh and key in answer_cache:
             return q, answer_cache[key]
         n_calls["n"] += 1
-        ans = f"答:{preset.get('title')}"
+        ans = f"答:{preset.get('title')}：本周有可跟进进展"
         if answer_cache is not None:
             answer_cache[key] = ans
         return q, ans
@@ -783,11 +791,12 @@ def test_build_body_keeps_honest_empty_not_fabricated(push_db, monkeypatch):
         "app.presets.answer_preset",
         lambda *a, **k: ("跨部门协作有哪些", "材料里没有可用记录，无法列出。"),
     )
-    body, ids, err = push_service._build_body_from_presets(con, user, [pd])
+    body, ids, err, meta = push_service._build_body_from_presets(con, user, [pd])
     assert err == ""
     assert ids == [pid]
     assert "没有可用记录" in body
     assert "IF 大会" not in body
+    assert meta.get("degraded_reasons") == []
 
 
 def test_push_log_keeps_full_body_up_to_send_limit(push_db):
@@ -813,6 +822,122 @@ def test_push_log_keeps_full_body_up_to_send_limit(push_db):
     assert len(snip) == len(body)
     assert snip.endswith("by GeekPark Mesh")
     assert "前缀" in snip
+
+
+def test_push_section_quality_gate_rules():
+    assert push_service.push_section_quality("▶︎ 本周品牌侧推进了 A 合作")[0] is True
+    assert push_service.push_section_quality("材料里没有可用记录，无法列出。")[0] is True
+    assert push_service.push_section_quality("（空）") == (False, "empty")
+    assert push_service.push_section_quality("生成失败（timeout）")[0] is False
+    dump = (
+        "- 团队: 编辑部 · 角色/动作: 写稿\n"
+        "- 团队: 品牌 · 角色/动作: 设计\n"
+        "- 团队: 产品 · 角色/动作: 评审\n"
+        "- 团队: 增长 · 角色/动作: 投放\n"
+    )
+    ok, reason = push_service.push_section_quality(dump)
+    assert ok is False
+    assert reason == "materials_dump"
+
+
+def test_build_body_retries_then_degrades(push_db, monkeypatch):
+    """门槛不过先重试，仍差则降级占位，不把烂稿发出去。"""
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_ANSWER_RETRIES", "1")
+    uid = _user(
+        con,
+        display=presets.PUSH_TEST_DISPLAY,
+        team="品牌创意团队",
+        open_id=presets.PUSH_TEST_OPEN_ID,
+    )
+    pid = presets.create_preset(
+        con,
+        title="低质题",
+        question_template="本周要点",
+        scope="user",
+        user_id=uid,
+        created_by=uid,
+    )
+    con.commit()
+    pd = dict(con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone())
+    user = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    calls = {"n": 0}
+
+    def flaky_answer(con, preset, user, *, date_all=True, answer_cache=None, force_refresh=False):
+        del date_all, force_refresh
+        q = presets.render_question(preset, user)
+        calls["n"] += 1
+        # 两轮都失败 → 触发降级
+        ans = "生成失败（boom）"
+        if answer_cache is not None:
+            answer_cache[(q.strip(), (user.get("team") or "").strip())] = ans
+        return q, ans
+
+    monkeypatch.setattr("app.presets.answer_preset", flaky_answer)
+    body, ids, err, meta = push_service._build_body_from_presets(con, user, [pd])
+    assert err == ""
+    assert ids == [pid]
+    assert calls["n"] == 2  # 首轮 + 1 次重试
+    assert push_service.PUSH_DEGRADED_SECTION in body
+    assert meta["degraded_reasons"]
+    assert "gen_fail" in meta["degraded_reasons"][0]
+
+
+def test_build_body_retry_recovers_good_draft(push_db, monkeypatch):
+    """首轮低质、重试合格 → 用好稿，不降级。"""
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_ANSWER_RETRIES", "1")
+    uid = _user(
+        con,
+        display="甲",
+        team="编辑部",
+        open_id="ou_retry_ok",
+    )
+    pid = presets.create_preset(
+        con,
+        title="可恢复",
+        question_template="本周进展",
+        scope="team",
+        target_team="编辑部",
+        created_by=uid,
+    )
+    con.commit()
+    pd = dict(con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone())
+    user = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    calls = {"n": 0}
+
+    def recover_answer(con, preset, user, *, date_all=True, answer_cache=None, force_refresh=False):
+        del date_all
+        q = presets.render_question(preset, user)
+        team = (user.get("team") or "").strip()
+        key = (q.strip(), team)
+        if answer_cache is not None and not force_refresh and key in answer_cache:
+            return q, answer_cache[key]
+        calls["n"] += 1
+        ans = "（空）" if calls["n"] == 1 else "▶︎ 编辑部本周推进了选题会"
+        if answer_cache is not None:
+            answer_cache[key] = ans
+        return q, ans
+
+    monkeypatch.setattr("app.presets.answer_preset", recover_answer)
+    cache: dict = {}
+    body, _ids, err, meta = push_service._build_body_from_presets(
+        con, user, [pd], answer_cache=cache
+    )
+    assert err == ""
+    assert calls["n"] == 2
+    assert "选题会" in body
+    assert meta.get("degraded_reasons") == []
+    # 同队第二人直接吃缓存好稿，不再调用
+    uid2 = _user(con, display="乙", team="编辑部", open_id="ou_retry_ok2")
+    user2 = dict(con.execute("SELECT * FROM users WHERE id=?", (uid2,)).fetchone())
+    body2, _i2, err2, meta2 = push_service._build_body_from_presets(
+        con, user2, [pd], answer_cache=cache
+    )
+    assert err2 == ""
+    assert calls["n"] == 2
+    assert "选题会" in body2
+    assert meta2.get("degraded_reasons") == []
 
 
 def test_guo_ji_ang_push_nick_is_guo_laoshi_not_xiaoguo():
