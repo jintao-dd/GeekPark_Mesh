@@ -38,6 +38,11 @@ templates = Jinja2Templates(directory=str(BASE / "templates"))
 RAW_DIR = Path(os.environ.get("MESH_RAW_DIR", str(BASE.parent / "data" / "raw")))
 BASE_URL = os.environ.get("MESH_BASE_URL", "http://localhost:8080")
 
+# 对外只读召回（对方 AI / 后续 MCP 适配）；成文不在此路径
+from .open_api.router import router as open_api_router  # noqa: E402
+
+app.include_router(open_api_router)
+
 
 def _cookie_secure(request: Request | None = None) -> bool:
     """HTTPS 或显式 MESH_COOKIE_SECURE=1 时给 cookie 加 Secure。"""

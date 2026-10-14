@@ -1,0 +1,135 @@
+"""对外只读召回 HTTP 路由：/api/v1/open/*
+
+鉴权：Authorization: Bearer <key> 或 X-Mesh-Api-Key: <key>
+环境变量：MESH_OPEN_API_KEYS=secret[:label],...
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException
+
+from .. import ask_rate, db
+from . import keys, recall
+
+router = APIRouter(prefix="/api/v1/open", tags=["open-recall"])
+
+
+def _principal(
+    authorization: str | None, x_mesh_api_key: str | None
+) -> keys.OpenApiPrincipal:
+    if not keys.open_api_enabled():
+        raise HTTPException(503, "open API disabled (MESH_OPEN_API_KEYS unset)")
+    raw = keys.extract_bearer_or_header(authorization, x_mesh_api_key)
+    p = keys.resolve_api_key(raw)
+    if not p:
+        raise HTTPException(401, "invalid or missing API key")
+    return p
+
+
+def _rate_or_429(principal: keys.OpenApiPrincipal) -> None:
+    if not ask_rate.allow(f"open:{principal.key_id}"):
+        raise HTTPException(429, "rate limit exceeded")
+
+
+@router.get("/health")
+def open_health(
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """连通性探测：鉴权通过即返回 ok（不查库）。"""
+    p = _principal(authorization, x_mesh_api_key)
+    return {
+        "ok": True,
+        "service": "mesh-open-recall",
+        "principal": p.label,
+        "mode": "recall_only",
+    }
+
+
+@router.get("/issues")
+def open_list_issues(
+    limit: int = 5,
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    p = _principal(authorization, x_mesh_api_key)
+    _rate_or_429(p)
+    con = db.connect()
+    try:
+        out = recall.list_issues(con, limit=limit)
+    finally:
+        con.close()
+    out["principal"] = p.label
+    return out
+
+
+@router.post("/search")
+def open_search(
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """召回命中列表。成文由调用方 AI 完成。
+
+    body: {query, issue_limit?, top_k?, slug?}
+    """
+    p = _principal(authorization, x_mesh_api_key)
+    _rate_or_429(p)
+    query = str((payload or {}).get("query") or (payload or {}).get("q") or "").strip()
+    issue_limit = (payload or {}).get("issue_limit")
+    top_k = (payload or {}).get("top_k")
+    slug = str((payload or {}).get("slug") or "").strip()
+    con = db.connect()
+    try:
+        out = recall.search(
+            con,
+            query,
+            issue_limit=int(issue_limit) if issue_limit is not None else None,
+            top_k=int(top_k) if top_k is not None else None,
+            slug=slug,
+        )
+    finally:
+        con.close()
+    if not out.get("ok") and out.get("error") == "query_required":
+        raise HTTPException(400, "query required")
+    out["principal"] = p.label
+    return out
+
+
+@router.post("/fetch")
+def open_fetch(
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """按 search 返回的 id 取单条正文。"""
+    p = _principal(authorization, x_mesh_api_key)
+    _rate_or_429(p)
+    doc_id = str((payload or {}).get("id") or (payload or {}).get("doc_id") or "").strip()
+    if not doc_id:
+        raise HTTPException(400, "id required")
+    con = db.connect()
+    try:
+        out = recall.fetch(con, doc_id)
+    finally:
+        con.close()
+    if not out.get("ok"):
+        err = out.get("error") or "error"
+        code = 400 if err == "invalid_id" else 404
+        raise HTTPException(code, err)
+    out["principal"] = p.label
+    return out
+
+
+@router.get("/fetch/{doc_id}")
+def open_fetch_get(
+    doc_id: str,
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    return open_fetch(
+        {"id": doc_id},
+        authorization=authorization,
+        x_mesh_api_key=x_mesh_api_key,
+    )
