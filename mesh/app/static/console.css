@@ -18,7 +18,8 @@ a{color:inherit}
 ::selection{background:var(--lime);color:var(--spruce)}
 
 /* ---------- chrome ---------- */
-.chrome{position:fixed;top:0;left:0;right:0;height:64px;display:flex;align-items:center;gap:20px;padding:0 clamp(20px,5vw,56px);z-index:40;background:rgba(250,251,249,.82);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid transparent;transition:border-color .3s}
+/* 不用 backdrop-filter：Windows Chrome 下会让页内原生 <select>（团队下拉等）点开即关 */
+.chrome{position:fixed;top:0;left:0;right:0;height:64px;display:flex;align-items:center;gap:20px;padding:0 clamp(20px,5vw,56px);z-index:40;background:rgba(250,251,249,.96);border-bottom:1px solid transparent;transition:border-color .3s}
 .chrome.solid{border-color:var(--line)}
 
 .brand{display:flex;align-items:center;gap:14px;text-decoration:none}

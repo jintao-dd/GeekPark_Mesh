@@ -26,8 +26,11 @@ body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none
   70%{transform:translate(-2%,2%) scale(1.02);opacity:.9}
   100%{transform:translate(1%,-2.5%) scale(1.05);opacity:.95}}
 @media (prefers-reduced-motion:reduce){body::before{animation:none}}
-/* 后台页停呼吸动画，避免 Windows Chrome 原生下拉被持续 transform 顶掉 */
-body:has(.adm)::before{animation:none}
+/* 后台页：关掉呼吸层的 filter/transform。
+   Windows Chrome 原生 <select> 会被带 filter/transform 的层（含 ::before）顶成「点开瞬间关」。 */
+body:has(.adm)::before{animation:none;filter:none;transform:none}
+/* 后台顶栏不要用 translate 进出场，同样会杀原生下拉 */
+body:has(.adm) .nav{transform:none;opacity:1;transition:none}
 /* ===== 顶部菜单 ===== */
 .nav{position:fixed;left:0;right:0;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:saturate(180%) blur(10px);border-bottom:1px solid var(--line);transform:translateY(-100%);opacity:0;transition:transform .28s ease,opacity .28s ease}
 .nav.show{transform:none;opacity:1}
