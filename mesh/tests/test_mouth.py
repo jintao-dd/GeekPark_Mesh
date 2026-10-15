@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -48,6 +49,79 @@ def test_dual_crm_published_detection():
             _env("crm_prior", "- CRM：Foo 为新加坡 AI 硬件 B 轮"),
         ]
     )
+
+
+def test_crm_materials_detection():
+    assert not mouth._envelopes_have_crm_materials([_env("published", "- 周报条目")])
+    assert not mouth._envelopes_have_crm_materials(
+        [_env("crm_prior", "", payload={"empty": True})]
+    )
+    assert mouth._envelopes_have_crm_materials(
+        [_env("crm_prior", "- 2026-10-14 · 活动 · Eric Zhang")]
+    )
+
+
+def test_synthesize_work_crm_comms_contract(monkeypatch):
+    """有 CRM 材料时注入对照成文契约，并放宽 rich token。"""
+    seen: dict[str, Any] = {}
+
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        seen["system"] = system
+        seen["user"] = user
+        seen["max_tokens"] = max_tokens
+        return (
+            "最新：10/14 见 Eric Zhang（展位）。\n"
+            "- Eric Zhang | 活动 | 约 Converge.AI 专访\n"
+            "- Leo Y. Liu | DM | 投融资/内容合作"
+        )
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    text, meta, _ = mouth.synthesize_work(
+        "思琪最近沟通了哪些人？对公司有价值吗",
+        [
+            _env(
+                "crm_prior",
+                "- 2026-10-14 · 活动 · Eric Zhang：Converge.AI GTM，约专访\n"
+                "- 2026-10-14 · DM · Leo Y. Liu：投融资+内容合作",
+            )
+        ],
+        graph=TaskGraph(goal="思琪最近沟通", mode="work"),
+    )
+    assert meta.get("crm_comms") is True
+    assert "CRM / 沟通对照成文" in seen["system"]
+    assert "先最新" in seen["system"]
+    assert "CRM 对照" in seen["user"]
+    assert seen["max_tokens"] >= 2200  # rich 预算
+    assert "Eric Zhang" in text
+
+
+def test_synthesize_work_crm_comms_with_dual(monkeypatch):
+    """双源 + CRM：分栏提示与对照契约同时生效。"""
+    seen: dict[str, str] = {}
+
+    def fake_llm(system, user, *, max_tokens=4000, json_mode=False, task="default"):
+        seen["system"] = system
+        seen["user"] = user
+        return "【人脉库】Eric\n【各队周报】编辑部提过相关"
+
+    monkeypatch.setattr("app.llm.call", fake_llm)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+
+    _, meta, _ = mouth.synthesize_work(
+        "思琪和编辑部最近接触了谁",
+        [
+            _env("published", "- 周报：编辑部接触过相关选题"),
+            _env("crm_prior", "- 2026-10-14 · Eric Zhang 展位"),
+        ],
+        graph=TaskGraph(goal="g", mode="work"),
+    )
+    assert meta.get("dual_crm_published") is True
+    assert meta.get("crm_comms") is True
+    assert "分栏" in seen["system"] or "【人脉库】" in seen["system"]
+    assert "CRM / 沟通对照成文" in seen["system"]
+    assert "人脉侧先最新" in seen["user"] or "先最新" in seen["user"]
 
 
 def test_format_columns_separates_crm_bucket():

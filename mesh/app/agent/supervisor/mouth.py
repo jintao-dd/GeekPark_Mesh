@@ -124,7 +124,18 @@ _DUAL_SOURCE_SYNTH_EXTRA = """
    - 必须分栏写清，建议用「【人脉库】…」「【各队周报】…」；两边都提到的主体可加一句「两边都提到」。
    - 禁止把 CRM 写成周报事实，也禁止把周报写成 CRM/人脉库。
    - 某一侧材料为空或写了「未返回」时，只如实说该侧未覆盖，不要编造该侧结论。
-   - 目标长度仍偏短（≤800 字），先结论再分栏列表，别注水。
+   - 默认先结论再分栏列表、别注水；若同时启用下方「CRM / 沟通对照成文」，长度与人脉侧结构以该规则为准。
+"""
+
+# CRM/沟通名单：材料驱动（有 crm_prior 可读内容即启用），对齐「可对照材料台」而非短摘要
+_CRM_COMMS_SYNTH_EXTRA = """
+23) **CRM / 沟通对照成文**（本轮材料含硅谷 CRM 可读条目时启用）：
+   - **先最新**：有日期的 interaction / take / 跟进，按时间倒序；置顶最近 1～3 条，写清「谁 · 何时 · 做了什么」。
+   - **少合并**：不同人不要糊成一段散文；优先短表或条目：「人 | 动作/渠道 | 材料里的价值线索」。
+   - 同一人多条可并成一行，但关键 take 原文要点（专访/引荐/合作/deal flow/展位等）要保留，禁止只留人名名单。
+   - **价值判断**：仅当用户原话在问价值/对公司有用/值不值得跟时，才据材料已有线索写一两句；材料没写价值就明说「材料未给价值判断」，禁止空泛战略建议。
+   - 目标长度 800–1400 字（材料够时写清近期节点）；飞书侧仍要可扫——结论 1 句 + 列表/短表，不要写成编辑器长文。
+   - 规则 6 对本轮放宽：允许按人/按日分条，禁止为「短」把多条 take 压成一句摘要。
 """
 
 
@@ -157,6 +168,21 @@ def _envelopes_have_dual_crm_published(envelopes: list[TieredEnvelope]) -> bool:
         if tier:
             tiers.add(tier)
     return "crm_prior" in tiers and "published" in tiers
+
+
+def _envelopes_have_crm_materials(envelopes: list[TieredEnvelope]) -> bool:
+    """本轮有可读的硅谷 CRM 材料 → 启用沟通对照成文（不问句正则）。"""
+    for e in envelopes or []:
+        if not getattr(e, "ok", False):
+            continue
+        if (getattr(e, "payload", None) or {}).get("empty"):
+            continue
+        if str(getattr(e, "tier", None) or "").strip() != "crm_prior":
+            continue
+        if (getattr(e, "text", None) or "").strip():
+            return True
+    return False
+
 
 def _mouth_max_tokens(*, cross: bool = False, rich: bool = False) -> int:
     import os
@@ -1059,13 +1085,17 @@ def synthesize_work(
         notes.append("执行备注：部分步骤未成功，请据此如实说明缺口。")
     is_cross = _envelopes_have_crm_cross(envelopes)
     is_dual = (not is_cross) and _envelopes_have_dual_crm_published(envelopes)
+    is_crm_comms = (not is_cross) and _envelopes_have_crm_materials(envelopes)
     meta["crm_cross"] = is_cross
     meta["dual_crm_published"] = is_dual
+    meta["crm_comms"] = is_crm_comms
     system = _SYNTH_SYSTEM
     if is_cross:
         system += _CROSS_SYNTH_EXTRA
     elif is_dual:
         system += _DUAL_SOURCE_SYNTH_EXTRA
+    if is_crm_comms:
+        system += _CRM_COMMS_SYNTH_EXTRA
     if company_block:
         system += "\n\n" + company_block
     hist = _history_block(session, retrieve_scope=retrieve_scope)
@@ -1082,9 +1112,20 @@ def synthesize_work(
         user += "\n" + nick_block + "\n"
     if notes:
         user += "\n" + "\n".join(notes) + "\n"
-    rich = _wants_richer_mouth(user_text)
+    # 有 CRM 材料时按清单预算放宽 token（材料驱动，不问句加词）
+    rich = _wants_richer_mouth(user_text) or is_crm_comms
     if is_cross:
         user += "\nMesh 答复（交叉题：重叠结论 + 关键节点进展；用自己的话，别倒脚手架）："
+    elif is_crm_comms and is_dual:
+        user += (
+            "\nMesh 答复（人脉库与周报分栏；人脉侧先最新 1～3 条再按人|动作|线索；"
+            "可扫短表，别倒脚手架）："
+        )
+    elif is_crm_comms:
+        user += (
+            "\nMesh 答复（CRM 对照：先最新 1～3 条，再按人|动作|线索列表；"
+            "可扫，别倒脚手架）："
+        )
     elif is_dual:
         user += "\nMesh 答复（人脉库与周报分栏；先结论，别倒脚手架）："
     elif rich:
