@@ -159,3 +159,73 @@ def test_http_disabled_without_keys(open_db, monkeypatch):
         headers={"Authorization": "Bearer test-secret-key"},
     )
     assert r.status_code == 503
+
+
+def test_mcp_initialize_list_search_fetch(open_db):
+    from fastapi import FastAPI
+    from app.open_api.router import router as open_router
+
+    app = FastAPI()
+    app.include_router(open_router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-secret-key"}
+
+    r = client.post(
+        "/api/v1/open/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+        },
+    )
+    assert r.status_code == 200
+    init = r.json()["result"]
+    assert init["serverInfo"]["name"] == "mesh-open-recall"
+    assert "tools" in init["capabilities"]
+
+    r = client.post(
+        "/api/v1/open/mcp",
+        headers=headers,
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    )
+    names = {t["name"] for t in r.json()["result"]["tools"]}
+    assert names >= {"mesh_search", "mesh_fetch", "mesh_list_issues", "mesh_health"}
+
+    r = client.post(
+        "/api/v1/open/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "mesh_search", "arguments": {"query": "面壁", "top_k": 5}},
+        },
+    )
+    assert r.status_code == 200
+    content = r.json()["result"]["content"][0]["text"]
+    import json as _json
+
+    searched = _json.loads(content)
+    assert searched["ok"] is True
+    assert searched["n"] >= 1
+    doc_id = searched["results"][0]["id"]
+
+    r = client.post(
+        "/api/v1/open/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "mesh_fetch", "arguments": {"id": doc_id}},
+        },
+    )
+    fetched = _json.loads(r.json()["result"]["content"][0]["text"])
+    assert fetched["ok"] is True
+    assert "面壁" in fetched["body"]
+
+    r = client.get("/api/v1/open/mcp/tools", headers=headers)
+    assert r.status_code == 200
+    assert r.json()["ok"] is True

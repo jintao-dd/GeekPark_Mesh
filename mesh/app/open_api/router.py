@@ -2,15 +2,19 @@
 
 鉴权：Authorization: Bearer <key> 或 X-Mesh-Api-Key: <key>
 环境变量：MESH_OPEN_API_KEYS=secret[:label],...
+
+REST：/health /issues /search /fetch
+MCP： POST /mcp  （JSON-RPC 2.0：initialize / tools/list / tools/call）
 """
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 
 from .. import ask_rate, db
-from . import keys, recall
+from . import keys, mcp_protocol, recall
 
 router = APIRouter(prefix="/api/v1/open", tags=["open-recall"])
 
@@ -133,3 +137,52 @@ def open_fetch_get(
         authorization=authorization,
         x_mesh_api_key=x_mesh_api_key,
     )
+
+
+@router.post("/mcp")
+async def open_mcp(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """MCP JSON-RPC 入口（只读 tools：search / fetch / list_issues）。
+
+    对方 AI（Cursor 等）可把此 URL 当远程 MCP，或用本地 stdio 代理转发到此。
+    """
+    p = _principal(authorization, x_mesh_api_key)
+    _rate_or_429(p)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error"},
+            },
+            status_code=400,
+        )
+    out = mcp_protocol.handle_payload(
+        payload,
+        con_factory=db.connect,
+        principal_label=p.label,
+    )
+    if out is None:
+        return Response(status_code=202)
+    return JSONResponse(out)
+
+
+@router.get("/mcp/tools")
+def open_mcp_tools_catalog(
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """人类可读的工具清单（非 MCP 协议必需）。"""
+    p = _principal(authorization, x_mesh_api_key)
+    return {
+        "ok": True,
+        "principal": p.label,
+        "endpoint": "/api/v1/open/mcp",
+        "tools": mcp_protocol.TOOL_DEFS,
+        "mode": "recall_only",
+    }
