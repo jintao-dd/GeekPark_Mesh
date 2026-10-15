@@ -4092,6 +4092,115 @@ def _models_redirect(ok: str = "", err: str = ""):
     return RedirectResponse("/admin/models?ok=" + quote(ok[:200]), status_code=302)
 
 
+def _open_api_admin_page(
+    request: Request,
+    *,
+    ok: str = "",
+    err: str = "",
+    new_secret: str = "",
+    days: int = 7,
+):
+    from .open_api import keys as open_keys
+
+    auth.require(request, "owner")
+    con = db.connect()
+    try:
+        open_keys.ensure_schema(con)
+        key_rows = open_keys.list_keys_for_admin(con)
+        usage = open_keys.usage_by_principal(con, days=days)
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        key_rows = []
+        usage = []
+        if not err:
+            err = f"加载失败：{str(e)[:200]}"
+    finally:
+        con.close()
+    return templates.TemplateResponse(
+        "open_api_admin.html",
+        ctx(
+            request,
+            nav="open",
+            keys=key_rows,
+            usage=usage,
+            days=max(1, min(90, int(days or 7))),
+            flash_ok=ok or None,
+            flash_err=err or None,
+            new_secret=new_secret or None,
+        ),
+    )
+
+
+@app.get("/admin/open", response_class=HTMLResponse)
+def open_api_admin(request: Request, ok: str = "", err: str = "", days: int = 7):
+    """开放 API Key 管理 + 按调用方用量（只读日志，不触发 Ask/Publish）。"""
+    from urllib.parse import unquote
+
+    return _open_api_admin_page(
+        request,
+        ok=unquote(ok) if ok else "",
+        err=unquote(err) if err else "",
+        days=days,
+    )
+
+
+@app.post("/admin/open/keys")
+def open_api_create_key(
+    request: Request,
+    label: str = Form(...),
+    note: str = Form(""),
+):
+    from .open_api import keys as open_keys
+
+    u = auth.require(request, "owner")
+    con = db.connect()
+    try:
+        ok, secret, msg = open_keys.create_key(
+            con,
+            label=label,
+            note=note,
+            created_by=str((u or {}).get("d") or (u or {}).get("u") or "")[:80],
+        )
+        if ok:
+            db.commit_retry(con)
+    finally:
+        con.close()
+    if not ok:
+        return _open_api_admin_page(request, err=msg or "创建失败")
+    return _open_api_admin_page(
+        request,
+        ok=f"已创建 Key（label={label.strip()}），请立即复制明文",
+        new_secret=secret,
+    )
+
+
+@app.post("/admin/open/keys/revoke")
+def open_api_revoke_key(request: Request, key_id: int = Form(...)):
+    from .open_api import keys as open_keys
+    from urllib.parse import quote
+
+    auth.require(request, "owner")
+    con = db.connect()
+    try:
+        ok, msg = open_keys.revoke_key(con, key_id)
+        if ok:
+            db.commit_retry(con)
+    finally:
+        con.close()
+    if ok:
+        return RedirectResponse(
+            "/admin/open?ok=" + quote("已停用该 Key"),
+            status_code=302,
+        )
+    return RedirectResponse(
+        "/admin/open?err=" + quote(msg or "停用失败"),
+        status_code=302,
+    )
+
+
 @app.get("/admin/models", response_class=HTMLResponse)
 def models_page(request: Request, ok: str = "", err: str = ""):
     return _models_page(request, ok=ok, err=err)

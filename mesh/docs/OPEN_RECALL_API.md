@@ -20,8 +20,9 @@
 | 项 | 状态 |
 |----|------|
 | 代码 / 路由 | 已上线 tmesh / prod：`/api/v1/open/*` |
-| 开关 | **未配 `MESH_OPEN_API_KEYS` → `503`** |
-| 启用 | `.env` 写入 key → recreate `mesh` + `mesh-worker` |
+| 开关 | **无可用 Key（env 空且 DB 无启用）→ `503`** |
+| 开 Key（推荐） | 后台 **`/admin/open`**（owner）：新建 / 停用 / 看各 label 调用量 |
+| 开 Key（兼容） | `.env` 的 `MESH_OPEN_API_KEYS` → recreate `mesh` + `mesh-worker` |
 | 入口 | prod `https://mesh.geekpark.ai` · tmesh `https://tmesh.geekpark.net` |
 
 ```bash
@@ -31,7 +32,9 @@ curl -s https://mesh.geekpark.ai/api/v1/open/health \
 # → ok / principal / mode=recall_only
 ```
 
-开 Key 示例（`secret:label|备注`，备注标明是谁/哪家）：
+后台页：`/admin/open`（账号需 owner）— Key 明文仅创建时展示一次；用量来自 `agent_qa_log` source=open。
+
+兼容 env 示例（`secret:label|备注`）：
 
 ```text
 MESH_OPEN_API_KEYS=随机长secret:mesh-try|杜锦涛自测,另一把:partner-acme|某某公司对接
