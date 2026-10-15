@@ -78,6 +78,18 @@ def test_key_parse_and_resolve(monkeypatch):
     assert keys.extract_bearer_or_header(None, "bbb") == "bbb"
 
 
+def test_key_label_with_note(monkeypatch):
+    monkeypatch.setenv(
+        "MESH_OPEN_API_KEYS", "sec1:mesh-try|杜锦涛自测,sec2:partner-a|Acme对接"
+    )
+    p = keys.resolve_api_key("sec1")
+    assert p is not None
+    assert p.label == "mesh-try"
+    assert p.note == "杜锦涛自测"
+    p2 = keys.resolve_api_key("sec2")
+    assert p2 is not None and p2.note == "Acme对接"
+
+
 def test_doc_id_roundtrip():
     doc_id = recall.encode_doc_id("2026-10-13", "抽取条目", "面壁智能沟通")
     assert recall.decode_doc_id(doc_id) == ("2026-10-13", "抽取条目", "面壁智能沟通")

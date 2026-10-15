@@ -31,12 +31,13 @@ curl -s https://mesh.geekpark.ai/api/v1/open/health \
 # → ok / principal / mode=recall_only
 ```
 
-开 Key 示例：
+开 Key 示例（`secret:label|备注`，备注标明是谁/哪家）：
 
 ```text
-MESH_OPEN_API_KEYS=随机长secret:partner-demo
+MESH_OPEN_API_KEYS=随机长secret:mesh-try|杜锦涛自测,另一把:partner-acme|某某公司对接
 MESH_BASE_URL=https://mesh.geekpark.ai
 # 可选：MESH_OPEN_API_RATE_PER_MIN=120
+# 全量响应 JSONL：data/logs/open_api/YYYY-MM-DD.jsonl（MESH_OPEN_API_FULL_LOG=0 可关）
 ```
 
 ---
@@ -165,14 +166,20 @@ Server：`mesh-open-recall` · protocol `2024-11-05` · version `1.1.0`。
 
 ---
 
-## 10. 质量落库（P0）
+## 10. 监控落库（P0）
 
-`POST /query` 与 MCP `mesh_query` 默认写入 `agent_qa_log`：
+**质量台（摘要）** — `POST /query` / MCP `mesh_query` → `agent_qa_log`：
 
 - `source=open` · `channel=open_api|open_mcp`
-- 存：question、principal、n/sources/scope_mode、latency、标题摘要  
+- 存：question、**key label + 备注**、n/sources/scope_mode、latency、标题摘要  
 - **不存**整包 `materials` body  
-- 回看：`/admin/qa?source=open`
+- 回看：`/admin/qa?source=open`（提问人处显示 `label（备注）`）
+
+**全量日志（完整返回）** — JSONL 文件：
+
+- 路径：`data/logs/open_api/YYYY-MM-DD.jsonl`（容器内 `/srv/mesh/data/logs/open_api/`）
+- 每行一条：question、principal/note、完整 `result`（含 materials）
+- 开关：`MESH_OPEN_API_FULL_LOG`（默认开）
 
 ## 11. 冒烟
 

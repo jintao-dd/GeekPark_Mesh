@@ -230,6 +230,7 @@ def handle_rpc(
     *,
     con_factory: Callable[[], Any],
     principal_label: str = "",
+    principal_note: str = "",
 ) -> dict[str, Any] | None:
     """处理单条 JSON-RPC。notification 返回 None。"""
     if not isinstance(message, dict):
@@ -284,11 +285,12 @@ def handle_rpc(
                 con.close()
             except Exception:
                 pass
-        # 主入口 mesh_query：落质量摘要（不存整包 materials）
+        # 主入口 mesh_query：全量审计日志 + 质量台摘要
         if name == "mesh_query":
             try:
                 from .. import db as _db
                 from .. import qa_log as _qa
+                from . import audit_log as _audit
 
                 q = str(
                     (arguments or {}).get("question")
@@ -296,28 +298,44 @@ def handle_rpc(
                     or (arguments or {}).get("query")
                     or ""
                 ).strip()
-                payload = {}
+                payload: dict = {}
                 if isinstance(result, dict):
                     blocks = result.get("content") or []
                     if blocks and isinstance(blocks[0], dict):
                         raw = blocks[0].get("text") or ""
                         if isinstance(raw, str) and raw.strip().startswith("{"):
                             payload = json.loads(raw)
+                err = (
+                    ""
+                    if not (isinstance(result, dict) and result.get("isError"))
+                    else str((payload or {}).get("error") or "tool_error")[:200]
+                )
+                lat = (time.time() - t0) * 1000
                 if q:
+                    _audit.write_open_audit(
+                        principal_label=principal_label or "",
+                        principal_note=principal_note or "",
+                        key_id="",
+                        tool="mesh_query",
+                        channel="open_mcp",
+                        question=q,
+                        result=payload if isinstance(payload, dict) else {},
+                        latency_ms=lat,
+                        error=err,
+                    )
                     log_con = _db.connect()
                     try:
                         _qa.ensure_schema(log_con)
                         _qa.record_open_recall(
                             log_con,
                             principal_label=principal_label or "",
+                            principal_note=principal_note or "",
                             tool="mesh_query",
                             question=q,
                             result=payload if isinstance(payload, dict) else {},
-                            latency_ms=(time.time() - t0) * 1000,
+                            latency_ms=lat,
                             channel="open_mcp",
-                            error=""
-                            if not (isinstance(result, dict) and result.get("isError"))
-                            else str((payload or {}).get("error") or "tool_error")[:200],
+                            error=err,
                         )
                         log_con.commit()
                     finally:
@@ -340,6 +358,7 @@ def handle_payload(
     *,
     con_factory: Callable[[], Any],
     principal_label: str = "",
+    principal_note: str = "",
 ) -> Any:
     """单条或 batch JSON-RPC。"""
     if isinstance(payload, list):
@@ -349,13 +368,17 @@ def handle_payload(
                 item if isinstance(item, dict) else {},
                 con_factory=con_factory,
                 principal_label=principal_label,
+                principal_note=principal_note,
             )
             if resp is not None:
                 out.append(resp)
         return out
     if isinstance(payload, dict):
         return handle_rpc(
-            payload, con_factory=con_factory, principal_label=principal_label
+            payload,
+            con_factory=con_factory,
+            principal_label=principal_label,
+            principal_note=principal_note,
         )
     return {
         "jsonrpc": "2.0",

@@ -247,6 +247,7 @@ def _slim_trace(trace: Any) -> str:
         "refuse_reason",
         "deny_reason",
         "principal",
+        "principal_note",
         "tool",
         "scope_mode",
         "sources",
@@ -360,6 +361,7 @@ def record_open_recall(
     latency_ms: float | int | None = None,
     channel: str = "open_api",
     error: str = "",
+    principal_note: str = "",
 ) -> int | None:
     """对外 Open API / MCP 召回落库（只存摘要，不存整包 materials）。"""
     ch = (channel or "open_api").strip() or "open_api"
@@ -379,16 +381,18 @@ def record_open_recall(
         if len(titles) >= 8:
             break
     scope_mode = str(res.get("scope_mode") or "")
+    note = (principal_note or "").strip()
+    who = principal_label or "-"
+    if note:
+        who = f"{who}（{note}）"
     summary = (
         f"[open/{tool}] n={n} weekly={sources.get('weekly', 0)} "
         f"crm={sources.get('crm', 0)} scope={scope_mode or '-'} "
-        f"principal={principal_label or '-'}"
+        f"key={who}"
     )
     if titles:
         summary += " | " + " · ".join(titles)
-    status = "has_evidence" if n > 0 else "empty"
     if error or (res.get("ok") is False):
-        status = "error"
         if not error:
             error = str(res.get("error") or "open_recall_failed")[:500]
     return record_answer(
@@ -407,6 +411,7 @@ def record_open_recall(
             "claim_bindings": [],
             "trace": {
                 "principal": principal_label or "",
+                "principal_note": note,
                 "tool": tool or "",
                 "scope_mode": scope_mode,
                 "sources": sources,
@@ -476,18 +481,22 @@ def _enrich_asker(con, turns: list[dict[str, Any]]) -> None:
     """给回合补提问人姓名（历史记录也能显示）。"""
     if not turns:
         return
-    # Open API：session_id=open:<principal>
+    # Open API：session_id=open:<principal>；备注在 trace.principal_note
     for t in turns:
         sid = str(t.get("session_id") or "").strip()
         ch = str(t.get("channel") or "").strip()
         if ch in _OPEN_CHANNELS and sid.startswith("open:"):
             label = sid[5:].strip()
-            t["asker_display"] = label or "open"
+            trace = t.get("trace_json") if isinstance(t.get("trace_json"), dict) else {}
+            if isinstance(trace, dict):
+                label = str(trace.get("principal") or label or "open").strip() or "open"
+                note = str(trace.get("principal_note") or "").strip()
+            else:
+                note = ""
+            t["asker_display"] = f"{label}（{note}）" if note else label
             t["asker_username"] = ""
             t["asker_team"] = "Open API"
-            trace = t.get("trace_json") if isinstance(t.get("trace_json"), dict) else {}
-            if not t["asker_display"] and isinstance(trace, dict):
-                t["asker_display"] = str(trace.get("principal") or "open")
+            t["asker_note"] = note
     by_oid = _lookup_askers_by_open_id(
         con, [str(t.get("feishu_open_id") or "") for t in turns]
     )

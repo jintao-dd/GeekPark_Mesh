@@ -16,7 +16,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from .. import ask_rate, db, qa_log
-from . import keys, mcp_protocol, recall
+from . import audit_log, keys, mcp_protocol, recall
 
 router = APIRouter(prefix="/api/v1/open", tags=["open-recall"])
 _log = logging.getLogger("mesh.open_api")
@@ -30,7 +30,23 @@ def _log_open_query(
     latency_ms: float,
     tool: str = "query",
     channel: str = "open_api",
+    error: str = "",
 ) -> None:
+    # 全量 JSONL + logger（质量台只存摘要）
+    try:
+        audit_log.write_open_audit(
+            principal_label=principal.label,
+            principal_note=getattr(principal, "note", "") or "",
+            key_id=principal.key_id,
+            tool=tool,
+            channel=channel,
+            question=question,
+            result=result,
+            latency_ms=latency_ms,
+            error=error,
+        )
+    except Exception as e:
+        _log.debug("open audit skip: %s", e)
     try:
         con = db.connect()
         try:
@@ -38,11 +54,13 @@ def _log_open_query(
             qa_log.record_open_recall(
                 con,
                 principal_label=principal.label,
+                principal_note=getattr(principal, "note", "") or "",
                 tool=tool,
                 question=question,
                 result=result,
                 latency_ms=latency_ms,
                 channel=channel,
+                error=error,
             )
             con.commit()
         finally:
@@ -75,12 +93,15 @@ def open_health(
 ):
     """连通性探测：鉴权通过即返回 ok（不查库）。"""
     p = _principal(authorization, x_mesh_api_key)
-    return {
+    out = {
         "ok": True,
         "service": "mesh-open-recall",
         "principal": p.label,
         "mode": "recall_only",
     }
+    if p.note:
+        out["note"] = p.note
+    return out
 
 
 @router.get("/issues")
@@ -259,6 +280,7 @@ async def open_mcp(
         payload,
         con_factory=db.connect,
         principal_label=p.label,
+        principal_note=p.note or "",
     )
     if out is None:
         return Response(status_code=202)

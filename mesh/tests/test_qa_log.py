@@ -84,6 +84,7 @@ def test_record_open_recall_defaults_on():
         rid = qa_log.record_open_recall(
             con,
             principal_label="mesh-try",
+            principal_note="杜锦涛自测",
             tool="query",
             question="公司最近发生了什么",
             result={
@@ -105,10 +106,11 @@ def test_record_open_recall_defaults_on():
         t = qa_log.get_turn(con, rid)
         assert t["source"] == "open"
         assert t["channel"] == "open_api"
-        assert t["asker_display"] == "mesh-try"
+        assert t["asker_display"] == "mesh-try（杜锦涛自测）"
         assert t["asker_team"] == "Open API"
         assert "n=2" in (t["answer_text"] or "")
         assert t["trace_json"].get("principal") == "mesh-try"
+        assert t["trace_json"].get("principal_note") == "杜锦涛自测"
         page = qa_log.list_turns(con, source="open", limit=10)
         assert any(x["id"] == rid for x in page["turns"])
     finally:

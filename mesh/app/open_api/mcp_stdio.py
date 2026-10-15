@@ -85,9 +85,15 @@ def _handle_local(payload: Any) -> Any:
             "error": {"code": -32000, "message": "MESH_OPEN_API_KEYS unset"},
         }
     # 本地 stdio 默认用第一把配置 key 的 label（进程已在受信环境）
-    label = next(iter(keys.configured_keys().values()), "local")
+    rows = keys.configured_key_rows()
+    first = next(iter(rows.values()), None)
+    label = first.label if first else "local"
+    note = first.note if first else ""
     return mcp_protocol.handle_payload(
-        payload, con_factory=db.connect, principal_label=label
+        payload,
+        con_factory=db.connect,
+        principal_label=label,
+        principal_note=note,
     )
 
 
