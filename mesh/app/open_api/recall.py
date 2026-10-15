@@ -316,11 +316,94 @@ def _pack_materials(contexts: list[dict], *, limit: int) -> list[dict[str, Any]]
                 "issue_label": issue_label,
                 "body": body,
                 "url": issue_url(iss_slug) if iss_slug else "",
+                "source": "weekly",
+                "source_tier": "published",
             }
         )
         if len(out) >= limit:
             break
     return out
+
+
+def _pack_crm_materials(payload: dict[str, Any], *, limit: int) -> list[dict[str, Any]]:
+    """把 crm.search 命中打成与周报材料同形的条目。"""
+    out: list[dict[str, Any]] = []
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return out
+    owner = str(payload.get("owner_line") or "硅谷 CRM").strip()
+    for it in payload.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()
+        body = _plain(str(it.get("snippet") or ""), limit=_BODY_MAX)
+        if not title and not body:
+            continue
+        kind = str(it.get("kind") or "crm").strip() or "crm"
+        out.append(
+            {
+                "id": "",
+                "title": title,
+                "section": f"CRM·{kind}",
+                "issue_slug": "",
+                "issue_label": owner,
+                "body": body,
+                "url": "",
+                "source": "crm",
+                "source_tier": str(payload.get("source_tier") or "crm_prior"),
+                "kind": kind,
+            }
+        )
+        if len(out) >= limit:
+            break
+    # items 空但有汇总 text 时仍给一块，避免「库有话却无材料」
+    if not out:
+        text = _plain(str(payload.get("text") or ""), limit=_BODY_MAX)
+        if text and not payload.get("empty"):
+            out.append(
+                {
+                    "id": "",
+                    "title": "CRM 检索摘要",
+                    "section": "CRM·summary",
+                    "issue_slug": "",
+                    "issue_label": owner,
+                    "body": text,
+                    "url": "",
+                    "source": "crm",
+                    "source_tier": str(payload.get("source_tier") or "crm_prior"),
+                    "kind": "summary",
+                }
+            )
+    return out
+
+
+def _recall_crm(con, question: str, *, limit: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """周报侧之外并行 CRM 混检；库空/异常时静默跳过。"""
+    meta: dict[str, Any] = {"ok": False, "n_hits": 0, "mode": "", "skipped": False}
+    try:
+        from ..agent.crm_search import search_crm
+
+        payload = search_crm(
+            con,
+            query=question,
+            mode="auto",
+            limit=max(5, min(int(limit), 24)),
+        )
+    except Exception as e:
+        meta["error"] = str(e)[:200]
+        meta["skipped"] = True
+        return [], meta
+    if not isinstance(payload, dict):
+        meta["skipped"] = True
+        return [], meta
+    if payload.get("error") == "crm_empty":
+        meta["skipped"] = True
+        meta["error"] = "crm_empty"
+        return [], meta
+    meta["ok"] = bool(payload.get("ok"))
+    meta["n_hits"] = int(payload.get("n_hits") or 0)
+    meta["mode"] = str(payload.get("mode") or "")
+    meta["empty"] = bool(payload.get("empty"))
+    return _pack_crm_materials(payload, limit=limit), meta
 
 
 def query(
@@ -330,10 +413,12 @@ def query(
     issue_limit: int | None = None,
     top_k: int | None = None,
     slug: str = "",
+    include_crm: bool = True,
 ) -> dict[str, Any]:
-    """主入口：理解意图 + 召回材料，不成文。
+    """主入口：理解意图 + 多源混检材料，不成文。
 
-    内部复用 ask_engine.prepare（planner + RAG），只把 contexts 打包返回。
+    - 周报侧：ask_engine.prepare（FTS / item_facts / 可选向量）
+    - CRM 侧：crm.search(mode=auto)（与飞书问答同组件；库空则跳过）
     """
     q = (question or "").strip()
     if not q:
@@ -349,8 +434,22 @@ def query(
     k = max(1, min(_MAX_TOP_K, int(top_k if top_k is not None else _DEFAULT_TOP_K)))
     scope, window = _open_scope(con, issue_limit=n_issues, slug=slug)
 
+    # 周报侧预算略多于 CRM，避免人脉条目淹没周报切片
+    weekly_budget = max(1, (k * 2 + 2) // 3)
+    crm_budget = max(0, k - weekly_budget) if include_crm else 0
+
     prepared = ask_engine.prepare(con, q, scope, history=None, use_vector=True)
-    materials = _pack_materials(list(prepared.get("contexts") or []), limit=k)
+    weekly = _pack_materials(
+        list(prepared.get("contexts") or []), limit=weekly_budget
+    )
+    crm_mats: list[dict[str, Any]] = []
+    crm_meta: dict[str, Any] = {"ok": False, "n_hits": 0, "skipped": True}
+    if include_crm and crm_budget > 0:
+        crm_mats, crm_meta = _recall_crm(con, q, limit=crm_budget)
+
+    materials = list(weekly) + list(crm_mats)
+    if len(materials) > k:
+        materials = materials[:k]
 
     intent_summary: dict[str, Any] = {}
     plan = prepared.get("retrieval_plan")
@@ -366,6 +465,12 @@ def query(
             key: query_intent.get(key)
             for key in ("type", "entity", "team", "date_from", "date_to")
             if query_intent.get(key) is not None
+        }
+    if include_crm:
+        intent_summary["crm"] = {
+            "mode": crm_meta.get("mode") or "",
+            "n_hits": int(crm_meta.get("n_hits") or 0),
+            "skipped": bool(crm_meta.get("skipped")),
         }
 
     issue_window = []
@@ -385,6 +490,11 @@ def query(
     da = prepared.get("direct_answer")
     if isinstance(da, str) and da.strip() and not materials:
         empty_hint = da.strip()[:500]
+    elif not materials and crm_meta.get("error") == "crm_empty":
+        empty_hint = "周报侧与硅谷 CRM 本轮均无可用材料（CRM 库可能尚未同步）。"
+
+    n_weekly = sum(1 for m in materials if m.get("source") == "weekly")
+    n_crm = sum(1 for m in materials if m.get("source") == "crm")
 
     return {
         "ok": True,
@@ -392,14 +502,23 @@ def query(
         "search_q": prepared.get("search_q") or q,
         "intent": intent_summary,
         "retrieval_mode": prepared.get("mode") or "",
+        "sources": {
+            "weekly": n_weekly,
+            "crm": n_crm,
+            "crm_meta": {
+                "mode": crm_meta.get("mode") or "",
+                "skipped": bool(crm_meta.get("skipped")),
+                "error": crm_meta.get("error") or "",
+            },
+        },
         "issue_window": issue_window,
         "n": len(materials),
         "materials": materials,
         "empty_hint": empty_hint,
         "latency_ms": int(prepared.get("latency_ms") or 0),
-        "mode": "intent_recall_only",
+        "mode": "intent_mixed_recall",
         "note": (
-            "Compose the answer yourself from materials; "
-            "Mesh does not write the final reply."
+            "Materials may mix weekly RAG chunks/items and CRM hits. "
+            "Compose the answer yourself; Mesh does not write the final reply."
         ),
     }

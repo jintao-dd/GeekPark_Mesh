@@ -46,8 +46,8 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "name": "mesh_query",
         "description": (
             "PRIMARY tool: pass the user's natural-language question. "
-            "Mesh understands intent, recalls published weekly materials, and returns a materials pack. "
-            "You must compose the final answer yourself from materials; do not invent facts."
+            "Mesh understands intent, runs mixed recall (weekly RAG chunks/items + CRM when available), "
+            "and returns a materials pack. Compose the final answer yourself; do not invent facts."
         ),
         "inputSchema": {
             "type": "object",
@@ -61,18 +61,23 @@ TOOL_DEFS: list[dict[str, Any]] = [
                     "minimum": 1,
                     "maximum": 8,
                     "default": 2,
-                    "description": "Recall within the latest N published issues.",
+                    "description": "Weekly recall within the latest N published issues.",
                 },
                 "top_k": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 40,
                     "default": 12,
-                    "description": "Max materials to return.",
+                    "description": "Max materials to return (weekly + CRM combined).",
                 },
                 "slug": {
                     "type": "string",
-                    "description": "Optional issue slug to restrict recall.",
+                    "description": "Optional issue slug to restrict weekly recall.",
+                },
+                "include_crm": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Include Silicon Valley CRM lane (default true).",
                 },
             },
             "required": ["question"],
@@ -173,6 +178,15 @@ def run_tool(con, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]
                 return _text_result(
                     {"ok": False, "error": "question_required"}, is_error=True
                 )
+            include_crm = args.get("include_crm")
+            include_crm_flag = True
+            if include_crm is not None:
+                include_crm_flag = str(include_crm).strip().lower() not in (
+                    "0",
+                    "false",
+                    "no",
+                    "off",
+                )
             out = recall.query(
                 con,
                 question,
@@ -181,6 +195,7 @@ def run_tool(con, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]
                 else None,
                 top_k=int(args["top_k"]) if args.get("top_k") is not None else None,
                 slug=str(args.get("slug") or "").strip(),
+                include_crm=include_crm_flag,
             )
             return _text_result(out, is_error=not out.get("ok"))
         if n == "mesh_search":
@@ -236,9 +251,10 @@ def handle_rpc(
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
                 "Primary: call mesh_query with the user's natural-language question. "
-                "Mesh does intent + recall and returns materials only. "
-                "Compose the final answer yourself; do not invent facts beyond materials. "
-                "Optional: mesh_fetch(id) for fuller text; mesh_search for keyword-only."
+                "Mesh does intent + mixed recall (weekly RAG + CRM) and returns materials only. "
+                "Each material has source=weekly|crm. Compose the final answer yourself; "
+                "do not invent facts beyond materials. "
+                "Optional: mesh_fetch(id) for fuller weekly text; mesh_search for keyword-only."
             ),
         }
         if principal_label:

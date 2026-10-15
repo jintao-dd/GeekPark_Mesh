@@ -218,12 +218,15 @@ def test_mcp_initialize_list_search_fetch(open_db):
 
     queried = _json.loads(content)
     assert queried["ok"] is True
-    assert queried["mode"] == "intent_recall_only"
+    assert queried["mode"] == "intent_mixed_recall"
     assert queried["n"] >= 1
     assert queried["materials"]
-    doc_id = queried["materials"][0]["id"]
-    assert "面壁" in (queried["materials"][0].get("body") or "") or "面壁" in (
-        queried["materials"][0].get("title") or ""
+    assert "sources" in queried
+    weekly_hits = [m for m in queried["materials"] if m.get("source") == "weekly"]
+    assert weekly_hits
+    doc_id = weekly_hits[0]["id"]
+    assert "面壁" in (weekly_hits[0].get("body") or "") or "面壁" in (
+        weekly_hits[0].get("title") or ""
     )
 
     r = client.post(
@@ -246,8 +249,40 @@ def test_mcp_initialize_list_search_fetch(open_db):
         json={"question": "公司最近发生了什么", "issue_limit": 2},
     )
     assert r.status_code == 200
-    assert r.json()["mode"] == "intent_recall_only"
+    assert r.json()["mode"] == "intent_mixed_recall"
 
     r = client.get("/api/v1/open/mcp/tools", headers=headers)
     assert r.status_code == 200
     assert r.json()["ok"] is True
+
+
+def test_query_merges_crm_materials(open_db, monkeypatch):
+    con = open_db
+
+    def fake_crm(con, *, query="", mode="auto", limit=10, **kwargs):
+        return {
+            "ok": True,
+            "empty": False,
+            "mode": "person",
+            "query": query,
+            "text": "CRM hit",
+            "source_tier": "crm_prior",
+            "owner_line": "思琪 · 硅谷 CRM",
+            "items": [
+                {
+                    "title": "Yu Su",
+                    "snippet": "近期沟通：Agent 议题",
+                    "kind": "take",
+                }
+            ],
+            "n_hits": 1,
+        }
+
+    monkeypatch.setattr("app.agent.crm_search.search_crm", fake_crm)
+    out = recall.query(con, "Yu Su 最近有什么", top_k=8, include_crm=True)
+    assert out["mode"] == "intent_mixed_recall"
+    assert out["sources"]["crm"] >= 1
+    crm_rows = [m for m in out["materials"] if m.get("source") == "crm"]
+    assert crm_rows
+    assert "Yu Su" in crm_rows[0]["title"]
+    assert crm_rows[0]["section"].startswith("CRM")

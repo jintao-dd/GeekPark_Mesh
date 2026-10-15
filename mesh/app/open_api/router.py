@@ -74,9 +74,9 @@ def open_query(
     authorization: str | None = Header(default=None),
     x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
 ):
-    """主入口：用户原话 → 意图 + 召回材料（不成文）。
+    """主入口：用户原话 → 意图 + 周报/CRM 混检材料（不成文）。
 
-    body: {question|q, issue_limit?, top_k?, slug?}
+    body: {question|q, issue_limit?, top_k?, slug?, include_crm?}
     """
     p = _principal(authorization, x_mesh_api_key)
     _rate_or_429(p)
@@ -89,6 +89,16 @@ def open_query(
     issue_limit = (payload or {}).get("issue_limit")
     top_k = (payload or {}).get("top_k")
     slug = str((payload or {}).get("slug") or "").strip()
+    include_crm = (payload or {}).get("include_crm")
+    if include_crm is None:
+        include_crm_flag = True
+    else:
+        include_crm_flag = str(include_crm).strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
     con = db.connect()
     try:
         out = recall.query(
@@ -97,6 +107,7 @@ def open_query(
             issue_limit=int(issue_limit) if issue_limit is not None else None,
             top_k=int(top_k) if top_k is not None else None,
             slug=slug,
+            include_crm=include_crm_flag,
         )
     finally:
         con.close()
