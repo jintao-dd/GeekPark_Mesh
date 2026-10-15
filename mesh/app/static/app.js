@@ -438,8 +438,26 @@
     mq.addEventListener('keydown',e=>{if(e.key==='Enter'&&tab==='ai'){e.preventDefault();ask();}});
     document.getElementById('mx').addEventListener('click',closeModal);
     modal.addEventListener('click',e=>{if(e.target===modal)closeModal();});
-    document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();document.querySelectorAll('.pop').forEach(p=>p.classList.remove('show'));} if(e.key==='/'&&document.activeElement.tagName!=='INPUT'&&document.activeElement.contentEditable!=='true'){e.preventDefault();openModal('','kw');}});
+    // 后台页（/admin、.adm）禁用「/ 开搜索」：点按钮后焦点在 BUTTON 上，按 / 或误触会弹周报搜索框。
+    // 读者周报页保留快捷键；输入框 / textarea / select / 可编辑区不触发。
+    const isAdminUi=!!(document.querySelector('.adm')||/^\/admin(?:\/|$)/.test(location.pathname||''));
+    function typingInField(el){
+      if(!el||el===document.body) return false;
+      const tag=(el.tagName||'').toUpperCase();
+      if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||tag==='BUTTON') return true;
+      if(el.isContentEditable||el.contentEditable==='true') return true;
+      return !!(el.closest&&el.closest('input,textarea,select,button,[contenteditable="true"]'));
+    }
+    document.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){closeModal();document.querySelectorAll('.pop').forEach(p=>p.classList.remove('show'));}
+      if(e.key!=='/') return;
+      if(isAdminUi||e.metaKey||e.ctrlKey||e.altKey||e.isComposing) return;
+      if(typingInField(document.activeElement)) return;
+      e.preventDefault();
+      openModal('','kw');
+    });
     // URL ?q= 打开搜索；?ask=1 则进 AI 问答并自动提问（EDM 预搜索链接）
+    // 后台也用 ?q=（问答质量筛选等），禁止在 /admin 自动弹搜索框。
     const urlParams=new URLSearchParams(location.search);
     const qp=urlParams.get('q');
     const askAuto=urlParams.get('ask')==='1';
@@ -450,7 +468,7 @@
       if(peekAt) target=idx.find(x=>x.title===peekAt)||idx.find(x=>x.title.includes(peekAt));
       if(!target) target=idx.find(x=>x.text.toLowerCase().includes(peek.toLowerCase()));
       if(target) setTimeout(()=>jumpToHit(target),150);
-    }else if(qp!==null){
+    }else if(qp!==null && !isAdminUi){
       if(askAuto){
         openModal(qp,'ai');
         setTimeout(()=>ask(),40);
