@@ -442,7 +442,7 @@ def _llm_intent_plan(q: str, win: dict) -> RetrievalPlan | None:
         raw = llm.call(
             _LLM_INTENT_SYSTEM,
             f"问句：{q}\n只输出 JSON：",
-            max_tokens=200,
+            max_tokens=2000,
             json_mode=True,
             task="semantic",
         )
