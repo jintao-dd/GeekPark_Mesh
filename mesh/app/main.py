@@ -4176,6 +4176,7 @@ def open_api_admin(
 @app.get("/admin/open/keys/revoke")
 @app.get("/admin/open/keys/enable")
 @app.get("/admin/open/keys/delete")
+@app.get("/admin/open/keys/note")
 def open_api_keys_get_fallback():
     """表单 POST 后若刷新会变成 GET；统一带回主页，避免 405。"""
     return RedirectResponse("/admin/open", status_code=302)
@@ -4277,6 +4278,28 @@ def open_api_delete_key(request: Request, key_id: int = Form(...)):
         con.close()
     return _open_api_key_action_redirect(
         ok=ok, ok_msg="已删除该 Key", err_msg=msg or "删除失败"
+    )
+
+
+@app.post("/admin/open/keys/note")
+def open_api_update_key_note(
+    request: Request,
+    key_id: int = Form(...),
+    note: str = Form(""),
+):
+    """仅 DB Key 可改备注；env Key 请改 MESH_OPEN_API_KEYS。"""
+    from .open_api import keys as open_keys
+
+    auth.require(request, "owner")
+    con = db.connect()
+    try:
+        ok, msg = open_keys.update_note(con, key_id, note)
+        if ok:
+            db.commit_retry(con)
+    finally:
+        con.close()
+    return _open_api_key_action_redirect(
+        ok=ok, ok_msg="已更新备注", err_msg=msg or "更新失败"
     )
 
 

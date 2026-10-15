@@ -173,7 +173,20 @@
               {% endif %}
             </td>
             <td class="mono fw-semibold">{{ k.label }}</td>
-            <td>{{ k.note or '—' }}</td>
+            <td style="min-width:180px">
+              {% if k.source == 'db' and k.id %}
+              <form method="post" action="/admin/open/keys/note" class="d-flex gap-1 align-items-center">
+                <input type="hidden" name="key_id" value="{{ k.id }}">
+                <input class="form-control form-control-sm" type="text" name="note"
+                       value="{{ k.note or '' }}" placeholder="公司 / 联系人"
+                       maxlength="200" autocomplete="off">
+                <button class="btn btn-sm btn-outline-secondary text-nowrap" type="submit">保存</button>
+              </form>
+              {% else %}
+              <div>{{ k.note or '—' }}</div>
+              <div class="small text-secondary mt-1">env 备注在 .env 的 <code>|备注</code>，改完需 recreate</div>
+              {% endif %}
+            </td>
             <td>
               <div class="mono text-secondary small" data-key-masked>{{ k.key_prefix }} · {{ k.key_id }}</div>
               {% if k.has_secret and k.secret %}

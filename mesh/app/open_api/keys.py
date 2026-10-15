@@ -5,7 +5,7 @@
   secret:label
   secret:label|备注
 
-后台「开放 API」页可新建 / 停用 Key（只存 sha256，明文仅创建时展示一次）。
+后台「开放 API」页可新建 / 停用 / 改备注 / 删除 Key（只存 sha256，明文创建时展示；env Key 备注仍改 .env）。
 未配置任何可用 key（env 空且 DB 无启用）→ 接口关闭（503）。
 """
 from __future__ import annotations
@@ -340,6 +340,23 @@ def delete_key(con, key_id: int) -> tuple[bool, str]:
     n = getattr(cur, "rowcount", None)
     if n == 0:
         return False, "未找到该 Key"
+    return True, ""
+
+
+def update_note(con, key_id: int, note: str = "") -> tuple[bool, str]:
+    """更新 DB Key 备注（env Key 不在本表，请改 MESH_OPEN_API_KEYS）。"""
+    ensure_schema(con)
+    kid = _parse_key_id(key_id)
+    if kid is None:
+        return False, "无效 id"
+    note_s = (note or "").strip()[:200]
+    cur = con.execute(
+        "UPDATE open_api_keys SET note=? WHERE id=?",
+        (note_s, kid),
+    )
+    n = getattr(cur, "rowcount", None)
+    if n == 0:
+        return False, "未找到该 Key（env Key 请改 .env）"
     return True, ""
 
 

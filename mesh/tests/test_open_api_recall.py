@@ -114,6 +114,11 @@ def test_db_key_create_resolve_revoke_enable_delete(open_db, monkeypatch):
     assert kid == int(kid_new)
     ok_r, sec_r, err_r = keys.reveal_secret(con, kid)
     assert ok_r and sec_r == secret and not err_r
+    ok_n, err_n = keys.update_note(con, kid, "更新后的备注")
+    assert ok_n and not err_n
+    con.commit()
+    p_n = keys.resolve_api_key(secret, con=con)
+    assert p_n is not None and p_n.note == "更新后的备注"
     ok2, err2 = keys.revoke_key(con, kid)
     assert ok2 and not err2
     con.commit()
