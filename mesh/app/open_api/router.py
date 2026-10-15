@@ -8,15 +8,47 @@ MCP： POST /mcp  （JSON-RPC 2.0：initialize / tools/list / tools/call）
 """
 from __future__ import annotations
 
+import logging
+import time
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import ask_rate, db
+from .. import ask_rate, db, qa_log
 from . import keys, mcp_protocol, recall
 
 router = APIRouter(prefix="/api/v1/open", tags=["open-recall"])
+_log = logging.getLogger("mesh.open_api")
+
+
+def _log_open_query(
+    *,
+    principal: keys.OpenApiPrincipal,
+    question: str,
+    result: dict[str, Any],
+    latency_ms: float,
+    tool: str = "query",
+    channel: str = "open_api",
+) -> None:
+    try:
+        con = db.connect()
+        try:
+            qa_log.ensure_schema(con)
+            qa_log.record_open_recall(
+                con,
+                principal_label=principal.label,
+                tool=tool,
+                question=question,
+                result=result,
+                latency_ms=latency_ms,
+                channel=channel,
+            )
+            con.commit()
+        finally:
+            con.close()
+    except Exception as e:
+        _log.debug("open qa_log skip: %s", e)
 
 
 def _principal(
@@ -99,6 +131,7 @@ def open_query(
             "no",
             "off",
         )
+    t0 = time.time()
     con = db.connect()
     try:
         out = recall.query(
@@ -111,9 +144,19 @@ def open_query(
         )
     finally:
         con.close()
+    latency_ms = (time.time() - t0) * 1000
     if not out.get("ok") and out.get("error") == "question_required":
         raise HTTPException(400, "question required")
     out["principal"] = p.label
+    if question:
+        _log_open_query(
+            principal=p,
+            question=question,
+            result=out,
+            latency_ms=latency_ms,
+            tool="query",
+            channel="open_api",
+        )
     return out
 
 

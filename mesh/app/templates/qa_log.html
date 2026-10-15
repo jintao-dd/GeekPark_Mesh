@@ -44,13 +44,14 @@
   <input type="text" name="q" value="{{ filters.q }}" placeholder="搜问题 / 答案 / 提问人" style="max-width:280px">
   <select name="source" style="max-width:150px">
     <option value="feishu"{% if filters.source == 'feishu' %} selected{% endif %}>真实飞书</option>
+    <option value="open"{% if filters.source == 'open' %} selected{% endif %}>Open API/MCP</option>
     <option value=""{% if filters.source == '' %} selected{% endif %}>全部来源</option>
     <option value="eval"{% if filters.source == 'eval' %} selected{% endif %}>评测</option>
     <option value="http"{% if filters.source == 'http' %} selected{% endif %}>HTTP</option>
   </select>
   <select name="channel" style="max-width:150px">
     <option value="">全部渠道</option>
-    {% for c in ['feishu_dm','feishu_group','harness','web'] %}
+    {% for c in ['feishu_dm','feishu_group','open_api','open_mcp','harness','web'] %}
     <option value="{{ c }}"{% if filters.channel == c %} selected{% endif %}>{{ c }}</option>
     {% endfor %}
   </select>

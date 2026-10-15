@@ -74,6 +74,47 @@ def test_record_and_read_back():
         con.close()
 
 
+def test_record_open_recall_defaults_on():
+    con = db.connect()
+    try:
+        qa_log.ensure_schema(con)
+        _reset(con)
+        assert qa_log.should_record("open_api") is True
+        assert qa_log.source_of("open_mcp") == qa_log.SOURCE_OPEN
+        rid = qa_log.record_open_recall(
+            con,
+            principal_label="mesh-try",
+            tool="query",
+            question="公司最近发生了什么",
+            result={
+                "ok": True,
+                "n": 2,
+                "scope_mode": "feishu_default",
+                "sources": {"weekly": 1, "crm": 1},
+                "materials": [
+                    {"source": "weekly", "title": "条目A"},
+                    {"source": "crm", "title": "TakeB"},
+                ],
+                "params": {"top_k": 100},
+            },
+            latency_ms=42,
+            channel="open_api",
+        )
+        con.commit()
+        assert rid
+        t = qa_log.get_turn(con, rid)
+        assert t["source"] == "open"
+        assert t["channel"] == "open_api"
+        assert t["asker_display"] == "mesh-try"
+        assert t["asker_team"] == "Open API"
+        assert "n=2" in (t["answer_text"] or "")
+        assert t["trace_json"].get("principal") == "mesh-try"
+        page = qa_log.list_turns(con, source="open", limit=10)
+        assert any(x["id"] == rid for x in page["turns"])
+    finally:
+        con.close()
+
+
 def test_list_turns_shows_asker_display():
     con = db.connect()
     try:

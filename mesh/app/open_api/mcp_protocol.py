@@ -273,12 +273,55 @@ def handle_rpc(
     if method == "tools/call":
         name = str(params.get("name") or "").strip()
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        import time
+
+        t0 = time.time()
         con = con_factory()
         try:
             result = run_tool(con, name, arguments)
         finally:
             try:
                 con.close()
+            except Exception:
+                pass
+        # 主入口 mesh_query：落质量摘要（不存整包 materials）
+        if name == "mesh_query":
+            try:
+                from .. import db as _db
+                from .. import qa_log as _qa
+
+                q = str(
+                    (arguments or {}).get("question")
+                    or (arguments or {}).get("q")
+                    or (arguments or {}).get("query")
+                    or ""
+                ).strip()
+                payload = {}
+                if isinstance(result, dict):
+                    blocks = result.get("content") or []
+                    if blocks and isinstance(blocks[0], dict):
+                        raw = blocks[0].get("text") or ""
+                        if isinstance(raw, str) and raw.strip().startswith("{"):
+                            payload = json.loads(raw)
+                if q:
+                    log_con = _db.connect()
+                    try:
+                        _qa.ensure_schema(log_con)
+                        _qa.record_open_recall(
+                            log_con,
+                            principal_label=principal_label or "",
+                            tool="mesh_query",
+                            question=q,
+                            result=payload if isinstance(payload, dict) else {},
+                            latency_ms=(time.time() - t0) * 1000,
+                            channel="open_mcp",
+                            error=""
+                            if not (isinstance(result, dict) and result.get("isError"))
+                            else str((payload or {}).get("error") or "tool_error")[:200],
+                        )
+                        log_con.commit()
+                    finally:
+                        log_con.close()
             except Exception:
                 pass
         return {"jsonrpc": "2.0", "id": mid, "result": result}

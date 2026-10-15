@@ -34,11 +34,14 @@ SOURCE_FEISHU = "feishu"  # 真实飞书私聊 / 群聊
 SOURCE_EVAL = "eval"  # 评测脚本 / 压测 / 本地 harness
 SOURCE_HTTP = "http"  # 外部 HTTP 调用
 SOURCE_PUSH = "push"  # 预设推送（飞书卡片）
+SOURCE_OPEN = "open"  # 对外 Open API / MCP
 
 # 真实飞书渠道：只有这些默认落库
 _FEISHU_CHANNELS = ("feishu_dm", "feishu_group")
 # 推送默认落库，便于回放假空 / 路径分叉
 _PUSH_CHANNELS = ("push",)
+# 对外 Open 召回默认落库（质量/计量；不存整包 materials）
+_OPEN_CHANNELS = ("open_api", "open_mcp")
 
 def _truthy(v: Any) -> bool:
     return str(v or "").strip().lower() in ("1", "true", "yes", "on")
@@ -60,11 +63,11 @@ def _eval_collect_enabled() -> bool:
 
 
 def should_record(channel: str) -> bool:
-    """判定该渠道是否应落库。真实飞书与推送默认落；其余需显式开。"""
+    """判定该渠道是否应落库。真实飞书 / 推送 / Open 默认落；其余需显式开。"""
     if not _collect_enabled():
         return False
     ch = (channel or "").strip()
-    if ch in _FEISHU_CHANNELS or ch in _PUSH_CHANNELS:
+    if ch in _FEISHU_CHANNELS or ch in _PUSH_CHANNELS or ch in _OPEN_CHANNELS:
         return True
     return _eval_collect_enabled()
 
@@ -75,6 +78,8 @@ def source_of(channel: str) -> str:
         return SOURCE_FEISHU
     if ch in _PUSH_CHANNELS:
         return SOURCE_PUSH
+    if ch in _OPEN_CHANNELS:
+        return SOURCE_OPEN
     if ch == "harness":
         return SOURCE_EVAL
     if ch == "web":
@@ -241,6 +246,12 @@ def _slim_trace(trace: Any) -> str:
         "ask_query",
         "refuse_reason",
         "deny_reason",
+        "principal",
+        "tool",
+        "scope_mode",
+        "sources",
+        "params",
+        "n",
     )
     out = {k: trace.get(k) for k in keep if k in trace}
     timings = trace.get("timings")
@@ -339,6 +350,78 @@ def record_answer(
         return None
 
 
+def record_open_recall(
+    con,
+    *,
+    principal_label: str,
+    tool: str,
+    question: str,
+    result: dict[str, Any] | None,
+    latency_ms: float | int | None = None,
+    channel: str = "open_api",
+    error: str = "",
+) -> int | None:
+    """对外 Open API / MCP 召回落库（只存摘要，不存整包 materials）。"""
+    ch = (channel or "open_api").strip() or "open_api"
+    if ch not in _OPEN_CHANNELS:
+        ch = "open_api"
+    res = result if isinstance(result, dict) else {}
+    sources = res.get("sources") if isinstance(res.get("sources"), dict) else {}
+    n = int(res.get("n") or 0)
+    titles: list[str] = []
+    for m in res.get("materials") or []:
+        if not isinstance(m, dict):
+            continue
+        t = str(m.get("title") or "").strip()
+        src = str(m.get("source") or "").strip()
+        if t:
+            titles.append(f"{src}:{t}" if src else t)
+        if len(titles) >= 8:
+            break
+    scope_mode = str(res.get("scope_mode") or "")
+    summary = (
+        f"[open/{tool}] n={n} weekly={sources.get('weekly', 0)} "
+        f"crm={sources.get('crm', 0)} scope={scope_mode or '-'} "
+        f"principal={principal_label or '-'}"
+    )
+    if titles:
+        summary += " | " + " · ".join(titles)
+    status = "has_evidence" if n > 0 else "empty"
+    if error or (res.get("ok") is False):
+        status = "error"
+        if not error:
+            error = str(res.get("error") or "open_recall_failed")[:500]
+    return record_answer(
+        con,
+        envelope={
+            "channel": ch,
+            "session_id": f"open:{(principal_label or 'anon')[:48]}",
+            "feishu_open_id": "",
+        },
+        answer={
+            "display_text": summary[:8000],
+            "intent": "open_recall",
+            "conversation_route": (tool or "query")[:64],
+            "tools_called": [tool or "query"],
+            "evidence_refs": [f"open_mat:{i}" for i in range(min(n, 24))],
+            "claim_bindings": [],
+            "trace": {
+                "principal": principal_label or "",
+                "tool": tool or "",
+                "scope_mode": scope_mode,
+                "sources": sources,
+                "params": res.get("params") if isinstance(res.get("params"), dict) else {},
+                "n": n,
+                "retrieval_mode": str(res.get("retrieval_mode") or ""),
+            },
+            "refused": False,
+        },
+        question=question,
+        latency_ms=latency_ms,
+        error=error,
+    )
+
+
 def _row_to_turn(row) -> dict[str, Any]:
     d = dict(row)
     for k in ("tools_called", "evidence_refs", "claim_bindings", "trace_json"):
@@ -393,6 +476,18 @@ def _enrich_asker(con, turns: list[dict[str, Any]]) -> None:
     """给回合补提问人姓名（历史记录也能显示）。"""
     if not turns:
         return
+    # Open API：session_id=open:<principal>
+    for t in turns:
+        sid = str(t.get("session_id") or "").strip()
+        ch = str(t.get("channel") or "").strip()
+        if ch in _OPEN_CHANNELS and sid.startswith("open:"):
+            label = sid[5:].strip()
+            t["asker_display"] = label or "open"
+            t["asker_username"] = ""
+            t["asker_team"] = "Open API"
+            trace = t.get("trace_json") if isinstance(t.get("trace_json"), dict) else {}
+            if not t["asker_display"] and isinstance(trace, dict):
+                t["asker_display"] = str(trace.get("principal") or "open")
     by_oid = _lookup_askers_by_open_id(
         con, [str(t.get("feishu_open_id") or "") for t in turns]
     )
@@ -424,6 +519,8 @@ def _enrich_asker(con, turns: list[dict[str, Any]]) -> None:
         except Exception:
             pass
     for t in turns:
+        if t.get("asker_display"):
+            continue
         oid = str(t.get("feishu_open_id") or "").strip()
         info = by_oid.get(oid) or {}
         t["asker_display"] = info.get("display") or ""
