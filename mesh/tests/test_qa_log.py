@@ -74,6 +74,47 @@ def test_record_and_read_back():
         con.close()
 
 
+def test_list_turns_shows_asker_display():
+    con = db.connect()
+    try:
+        qa_log.ensure_schema(con)
+        _reset(con)
+        con.execute(
+            "INSERT INTO users(username, display, pw_hash, role, team, feishu_open_id) "
+            "VALUES (?,?,?,?,?,?)",
+            ("siqi", "赵思琪", "x", "viewer", "硅谷 BD", "ou_asker_test_1"),
+        )
+        con.commit()
+        rid = qa_log.record_answer(
+            con,
+            envelope={
+                "channel": "feishu_dm",
+                "feishu_open_id": "ou_asker_test_1",
+                "chat_id": "oc_x",
+            },
+            answer=_answer(),
+            question="最近想做出海活动找谁",
+            latency_ms=100,
+        )
+        con.commit()
+        assert rid
+        page = qa_log.list_turns(con, source="feishu", limit=10)
+        hit = next((t for t in page["turns"] if t["id"] == rid), None)
+        assert hit is not None
+        assert hit["asker_display"] == "赵思琪"
+        assert hit["asker_team"] == "硅谷 BD"
+        # 搜提问人姓名也能命中
+        page2 = qa_log.list_turns(con, source="feishu", q="赵思琪", limit=10)
+        assert any(t["id"] == rid for t in page2["turns"])
+    finally:
+        try:
+            con.execute("DELETE FROM users WHERE feishu_open_id=?", ("ou_asker_test_1",))
+            con.commit()
+        except Exception:
+            pass
+        con.close()
+
+
 def test_no_evidence_flagged():
     con = db.connect()
     try:

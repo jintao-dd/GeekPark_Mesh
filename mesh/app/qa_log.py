@@ -351,7 +351,84 @@ def _row_to_turn(row) -> dict[str, Any]:
         elif raw is None:
             d[k] = [] if k != "trace_json" else {}
     d["flag"] = flag_of(d)
+    d.setdefault("asker_display", "")
+    d.setdefault("asker_username", "")
+    d.setdefault("asker_team", "")
     return d
+
+
+def _lookup_askers_by_open_id(con, open_ids: list[str]) -> dict[str, dict[str, str]]:
+    """批量用 users 表把 feishu_open_id → display / team。"""
+    ids = sorted({str(x or "").strip() for x in open_ids if str(x or "").strip()})
+    out: dict[str, dict[str, str]] = {}
+    if not ids:
+        return out
+    # 分批 IN，避免超长参数
+    chunk = 80
+    for i in range(0, len(ids), chunk):
+        part = ids[i : i + chunk]
+        placeholders = ",".join("?" for _ in part)
+        try:
+            rows = con.execute(
+                f"SELECT feishu_open_id, display, username, team FROM users "
+                f"WHERE feishu_open_id IN ({placeholders})",
+                part,
+            ).fetchall()
+        except Exception as e:
+            _log.debug("qa_log asker lookup skip: %s", e)
+            return out
+        for r in rows:
+            oid = str(r["feishu_open_id"] or "").strip()
+            if not oid:
+                continue
+            out[oid] = {
+                "display": str(r["display"] or "").strip(),
+                "username": str(r["username"] or "").strip(),
+                "team": str(r["team"] or "").strip(),
+            }
+    return out
+
+
+def _enrich_asker(con, turns: list[dict[str, Any]]) -> None:
+    """给回合补提问人姓名（历史记录也能显示）。"""
+    if not turns:
+        return
+    by_oid = _lookup_askers_by_open_id(
+        con, [str(t.get("feishu_open_id") or "") for t in turns]
+    )
+    # users 未绑定：尝试花名册 open_id
+    missing = [
+        str(t.get("feishu_open_id") or "").strip()
+        for t in turns
+        if str(t.get("feishu_open_id") or "").strip()
+        and str(t.get("feishu_open_id") or "").strip() not in by_oid
+    ]
+    if missing:
+        try:
+            from .agent.person_resolve import lookup_by_open_id
+
+            for oid in set(missing):
+                hit = lookup_by_open_id(oid) or {}
+                name = str(hit.get("name") or hit.get("display") or "").strip()
+                if name:
+                    by_oid[oid] = {
+                        "display": name,
+                        "username": "",
+                        "team": str(
+                            hit.get("teams")
+                            or hit.get("primary_team")
+                            or hit.get("team")
+                            or ""
+                        ).strip(),
+                    }
+        except Exception:
+            pass
+    for t in turns:
+        oid = str(t.get("feishu_open_id") or "").strip()
+        info = by_oid.get(oid) or {}
+        t["asker_display"] = info.get("display") or ""
+        t["asker_username"] = info.get("username") or ""
+        t["asker_team"] = info.get("team") or ""
 
 
 def flag_of(turn: dict[str, Any]) -> str:
@@ -403,9 +480,15 @@ def list_turns(
         where.append("answer_status = ?")
         params.append(answer_status)
     if q:
-        where.append("(question LIKE ? OR answer_text LIKE ?)")
         like = f"%{q}%"
-        params.extend([like, like])
+        where.append(
+            "(question LIKE ? OR answer_text LIKE ? OR feishu_open_id LIKE ?"
+            " OR feishu_open_id IN ("
+            "SELECT feishu_open_id FROM users WHERE feishu_open_id IS NOT NULL"
+            " AND (display LIKE ? OR username LIKE ? OR COALESCE(team,'') LIKE ?))"
+            ")"
+        )
+        params.extend([like, like, like, like, like, like])
     if only_bad:
         where.append("feedback = ?")
         params.append(FEEDBACK_BAD)
@@ -415,6 +498,7 @@ def list_turns(
         [*params, int(limit), int(offset)],
     ).fetchall()
     turns = [_row_to_turn(r) for r in rows]
+    _enrich_asker(con, turns)
     if flag:
         turns = [t for t in turns if t.get("flag") == flag]
     total = con.execute(
@@ -425,7 +509,11 @@ def list_turns(
 
 def get_turn(con, turn_id: int) -> dict[str, Any] | None:
     row = con.execute("SELECT * FROM agent_qa_log WHERE id=?", (int(turn_id),)).fetchone()
-    return _row_to_turn(row) if row else None
+    if not row:
+        return None
+    turn = _row_to_turn(row)
+    _enrich_asker(con, [turn])
+    return turn
 
 
 def stats(con, *, days: int = 7, source: str = SOURCE_FEISHU) -> dict[str, Any]:
