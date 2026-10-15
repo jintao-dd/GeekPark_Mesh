@@ -263,12 +263,12 @@ def create_key(
     label: str,
     note: str = "",
     created_by: str = "",
-) -> tuple[bool, str, str]:
-    """新建 DB Key。成功返回 (True, plaintext_secret, "")；失败 (False, "", err)。"""
+) -> tuple[bool, str, str, int | None]:
+    """新建 DB Key。成功 (True, secret, "", id)；失败 (False, "", err, None)。"""
     ensure_schema(con)
     lab = (label or "").strip()
     if not valid_label(lab):
-        return False, "", "label 仅限 1～64 位字母数字._-（可用中文备注写在 note）"
+        return False, "", "label 仅限 1～64 位字母数字._-（可用中文备注写在 note）", None
     note_s = (note or "").strip()[:200]
     secret = secrets.token_urlsafe(32)
     key_hash = _hash_secret(secret)
@@ -283,9 +283,13 @@ def create_key(
     except Exception as e:
         msg = str(e)
         if "unique" in msg.lower() or "duplicate" in msg.lower():
-            return False, "", "Key 冲突，请重试"
-        return False, "", f"写入失败：{msg[:200]}"
-    return True, secret, ""
+            return False, "", "Key 冲突，请重试", None
+        return False, "", f"写入失败：{msg[:200]}", None
+    row = con.execute(
+        "SELECT id FROM open_api_keys WHERE key_hash=?", (key_hash,)
+    ).fetchone()
+    kid = int(dict(row)["id"]) if row else None
+    return True, secret, "", kid
 
 
 def _parse_key_id(key_id: int | str) -> int | None:

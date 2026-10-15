@@ -95,10 +95,10 @@ def test_db_key_create_resolve_revoke_enable_delete(open_db, monkeypatch):
     monkeypatch.delenv("MESH_OPEN_API_KEYS", raising=False)
     con = open_db
     assert keys.open_api_enabled() is False
-    ok, secret, err = keys.create_key(
+    ok, secret, err, kid_new = keys.create_key(
         con, label="partner-acme", note="测试公司", created_by="tester"
     )
-    assert ok and secret and not err
+    assert ok and secret and not err and kid_new
     con.commit()
     assert keys.open_api_enabled() is True
     p = keys.resolve_api_key(secret, con=con)
@@ -111,6 +111,7 @@ def test_db_key_create_resolve_revoke_enable_delete(open_db, monkeypatch):
     assert db_rows[0]["has_secret"] is True
     assert db_rows[0]["secret"] == secret
     kid = int(db_rows[0]["id"])
+    assert kid == int(kid_new)
     ok_r, sec_r, err_r = keys.reveal_secret(con, kid)
     assert ok_r and sec_r == secret and not err_r
     ok2, err2 = keys.revoke_key(con, kid)

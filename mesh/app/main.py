@@ -4139,16 +4139,46 @@ def _open_api_admin_page(
 
 
 @app.get("/admin/open", response_class=HTMLResponse)
-def open_api_admin(request: Request, ok: str = "", err: str = "", days: int = 7):
+def open_api_admin(
+    request: Request,
+    ok: str = "",
+    err: str = "",
+    days: int = 7,
+    reveal: int = 0,
+):
     """开放 API Key 管理 + 按调用方用量（只读日志，不触发 Ask/Publish）。"""
     from urllib.parse import unquote
 
+    from .open_api import keys as open_keys
+
+    new_secret = ""
+    if reveal:
+        auth.require(request, "owner")
+        con = db.connect()
+        try:
+            rok, secret, rmsg = open_keys.reveal_secret(con, reveal)
+            if rok:
+                new_secret = secret
+            elif not err:
+                err = rmsg or "无法显示该 Key"
+        finally:
+            con.close()
     return _open_api_admin_page(
         request,
         ok=unquote(ok) if ok else "",
         err=unquote(err) if err else "",
         days=days,
+        new_secret=new_secret,
     )
+
+
+@app.get("/admin/open/keys")
+@app.get("/admin/open/keys/revoke")
+@app.get("/admin/open/keys/enable")
+@app.get("/admin/open/keys/delete")
+def open_api_keys_get_fallback():
+    """表单 POST 后若刷新会变成 GET；统一带回主页，避免 405。"""
+    return RedirectResponse("/admin/open", status_code=302)
 
 
 @app.post("/admin/open/keys")
@@ -4157,12 +4187,15 @@ def open_api_create_key(
     label: str = Form(...),
     note: str = Form(""),
 ):
+    """PRG：创建后 302 到 GET /admin/open?reveal=id，刷新不再 405。"""
+    from urllib.parse import quote
+
     from .open_api import keys as open_keys
 
     u = auth.require(request, "owner")
     con = db.connect()
     try:
-        ok, secret, msg = open_keys.create_key(
+        ok, _secret, msg, kid = open_keys.create_key(
             con,
             label=label,
             note=note,
@@ -4173,12 +4206,13 @@ def open_api_create_key(
     finally:
         con.close()
     if not ok:
-        return _open_api_admin_page(request, err=msg or "创建失败")
-    return _open_api_admin_page(
-        request,
-        ok=f"已创建 Key（label={label.strip()}），请立即复制明文",
-        new_secret=secret,
-    )
+        return RedirectResponse(
+            "/admin/open?err=" + quote(msg or "创建失败"),
+            status_code=302,
+        )
+    q = quote(f"已创建 Key（label={label.strip()}），请复制下方完整明文")
+    reveal_q = f"&reveal={int(kid)}" if kid else ""
+    return RedirectResponse(f"/admin/open?ok={q}{reveal_q}", status_code=302)
 
 
 def _open_api_key_action_redirect(*, ok: bool, ok_msg: str, err_msg: str):
