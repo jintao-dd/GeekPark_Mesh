@@ -87,12 +87,12 @@
 
 {% if new_secret %}
 <div class="alert alert-success" role="alert">
-  <div class="fw-bold mb-1">请立即复制并私发对方</div>
-  <div class="small text-secondary mb-2">只显示这一次，刷新后无法再看明文。对方配置：<code>Authorization: Bearer …</code></div>
-  <div class="input-group">
-    <input type="text" class="form-control mono" id="open-new-secret" value="{{ new_secret }}" readonly>
-    <button class="btn btn-primary" type="button" id="open-copy-secret">复制</button>
+  <div class="fw-bold mb-1">完整 API Key（请复制私发对方）</div>
+  <div class="small text-secondary mb-2">
+    下方为<strong>完整明文</strong>，也可随时在列表里点「显示」。对方配置：<code>Authorization: Bearer …</code>
   </div>
+  <pre class="mono mb-2 p-3 bg-white border rounded" id="open-new-secret" style="white-space:pre-wrap;word-break:break-all;user-select:all;font-size:14px;margin:0">{{ new_secret }}</pre>
+  <button class="btn btn-primary btn-sm" type="button" id="open-copy-secret">复制完整 Key</button>
 </div>
 {% endif %}
 
@@ -164,7 +164,7 @@
         </thead>
         <tbody>
         {% for k in keys %}
-          <tr class="{% if not k.enabled %}table-secondary{% endif %}">
+          <tr class="{% if not k.enabled %}table-secondary{% endif %}" data-key-row>
             <td>
               {% if k.source == 'env' %}
               <span class="badge text-bg-secondary">env</span>
@@ -174,7 +174,15 @@
             </td>
             <td class="mono fw-semibold">{{ k.label }}</td>
             <td>{{ k.note or '—' }}</td>
-            <td class="mono text-secondary">{{ k.key_prefix }} · {{ k.key_id }}</td>
+            <td>
+              <div class="mono text-secondary small" data-key-masked>{{ k.key_prefix }} · {{ k.key_id }}</div>
+              {% if k.has_secret and k.secret %}
+              <div class="mono small mt-1 d-none" data-key-full style="word-break:break-all;user-select:all">{{ k.secret }}</div>
+              <button type="button" class="btn btn-link btn-sm p-0 mt-1 js-toggle-secret">显示完整 Key</button>
+              {% elif k.source == 'db' %}
+              <div class="small text-warning mt-1">无存明文，无法再显示</div>
+              {% endif %}
+            </td>
             <td>
               {% if k.enabled %}
               <span class="badge text-bg-success">启用</span>
@@ -187,17 +195,29 @@
               {% if k.created_by %}<div>{{ k.created_by }}</div>{% endif %}
             </td>
             <td class="text-end">
+              <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
               {% if k.source == 'db' and k.enabled %}
               <form class="d-inline js-confirm" method="post" action="/admin/open/keys/revoke"
                     data-title="停用 Key" data-body="停用后该 Key 立即失效。确定停用「{{ k.label }}」？" data-ok="停用">
                 <input type="hidden" name="key_id" value="{{ k.id }}">
-                <button class="btn btn-sm btn-outline-danger" type="submit">停用</button>
+                <button class="btn btn-sm btn-outline-secondary" type="submit">停用</button>
               </form>
-              {% elif k.source == 'env' %}
-              <span class="small text-secondary">改 .env</span>
-              {% else %}
-              <span class="small text-secondary">—</span>
+              {% elif k.source == 'db' and not k.enabled %}
+              <form class="d-inline" method="post" action="/admin/open/keys/enable">
+                <input type="hidden" name="key_id" value="{{ k.id }}">
+                <button class="btn btn-sm btn-primary" type="submit">启用</button>
+              </form>
               {% endif %}
+              {% if k.source == 'db' %}
+              <form class="d-inline js-confirm" method="post" action="/admin/open/keys/delete"
+                    data-title="删除 Key" data-body="将永久删除「{{ k.label }}」，不可恢复。确定删除？" data-ok="删除">
+                <input type="hidden" name="key_id" value="{{ k.id }}">
+                <button class="btn btn-sm btn-outline-danger" type="submit">删除</button>
+              </form>
+              {% else %}
+              <span class="small text-secondary align-self-center">改 .env</span>
+              {% endif %}
+              </div>
             </td>
           </tr>
         {% endfor %}
@@ -237,31 +257,59 @@
   · 合作方文档 <code>docs/MESH_OPEN_MCP_USAGE.md</code>
 </p>
 </div>
-{% if new_secret %}
 <script>
 (function () {
-  var btn = document.getElementById("open-copy-secret");
-  var inp = document.getElementById("open-new-secret");
-  if (!btn || !inp) return;
-  btn.addEventListener("click", function () {
-    var t = inp.value || "";
+  function copyText(t, btn, label) {
     function ok() {
+      if (!btn) return;
+      var old = btn.textContent;
       btn.textContent = "已复制";
-      setTimeout(function () { btn.textContent = "复制"; }, 1600);
+      setTimeout(function () { btn.textContent = label || old; }, 1600);
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(t).then(ok).catch(function () {
-        inp.select();
-        document.execCommand("copy");
         ok();
       });
     } else {
-      inp.select();
-      document.execCommand("copy");
       ok();
     }
+  }
+  var btn = document.getElementById("open-copy-secret");
+  var pre = document.getElementById("open-new-secret");
+  if (btn && pre) {
+    btn.addEventListener("click", function () {
+      copyText(pre.textContent || "", btn, "复制完整 Key");
+    });
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) {}
+  }
+  document.querySelectorAll(".js-toggle-secret").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var row = b.closest("[data-key-row]");
+      if (!row) return;
+      var full = row.querySelector("[data-key-full]");
+      var masked = row.querySelector("[data-key-masked]");
+      if (!full) return;
+      var show = full.classList.contains("d-none");
+      full.classList.toggle("d-none", !show);
+      if (masked) masked.classList.toggle("d-none", show);
+      b.textContent = show ? "隐藏" : "显示完整 Key";
+      if (show) {
+        try {
+          var r = document.createRange();
+          r.selectNodeContents(full);
+          var s = window.getSelection();
+          s.removeAllRanges();
+          s.addRange(r);
+        } catch (e) {}
+      }
+    });
   });
 })();
 </script>
-{% endif %}
 {% endblock %}

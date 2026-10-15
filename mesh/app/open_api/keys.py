@@ -94,13 +94,65 @@ def _key_id_from_hash(key_hash: str) -> str:
     return (key_hash or "")[:12]
 
 
+def _safe_ddl(con, sql: str, *, pg: bool) -> None:
+    if pg:
+        try:
+            con.execute("SAVEPOINT open_api_keys_ddl")
+        except Exception:
+            pass
+    try:
+        con.execute(sql)
+        if pg:
+            con.execute("RELEASE SAVEPOINT open_api_keys_ddl")
+    except Exception as e:
+        _log.debug("open_api_keys ddl: %s | %s", e, sql[:80])
+        if pg:
+            try:
+                con.execute("ROLLBACK TO SAVEPOINT open_api_keys_ddl")
+            except Exception:
+                pass
+
+
+def _add_column_if_missing(con, table: str, col: str, decl: str, *, pg: bool) -> None:
+    if pg:
+        try:
+            exists = bool(
+                con.execute(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name=%s AND column_name=%s",
+                    (table, col),
+                ).fetchone()
+            )
+        except Exception:
+            exists = False
+        if not exists:
+            _safe_ddl(
+                con,
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {decl}",
+                pg=pg,
+            )
+        return
+    try:
+        cols = {
+            (r["name"] if hasattr(r, "keys") else r[1])
+            for r in con.execute(f"PRAGMA table_info({table})")
+        }
+    except Exception:
+        return
+    if col in cols:
+        return
+    _safe_ddl(con, f"ALTER TABLE {table} ADD COLUMN {col} {decl}", pg=pg)
+
+
 def ensure_schema(con) -> None:
     pg = getattr(con, "dialect", "sqlite") == "postgresql"
     pk = "SERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY"
+    # secret：后台可再显示的明文（仅 owner 页；内部运维工具）
     ddl = f"""CREATE TABLE IF NOT EXISTS open_api_keys(
       id {pk},
       key_hash TEXT UNIQUE NOT NULL,
       key_prefix TEXT NOT NULL,
+      secret TEXT DEFAULT '',
       label TEXT NOT NULL,
       note TEXT DEFAULT '',
       enabled INTEGER DEFAULT 1,
@@ -108,25 +160,18 @@ def ensure_schema(con) -> None:
       created_by TEXT DEFAULT '',
       revoked_at TEXT DEFAULT ''
     )"""
-    try:
-        if pg:
-            con.execute("SAVEPOINT open_api_keys_ddl")
-            try:
-                con.execute(ddl)
-                con.execute("RELEASE SAVEPOINT open_api_keys_ddl")
-            except Exception:
-                con.execute("ROLLBACK TO SAVEPOINT open_api_keys_ddl")
-                raise
-        else:
-            con.execute(ddl)
-        con.execute(
-            "CREATE INDEX IF NOT EXISTS idx_open_api_keys_enabled ON open_api_keys(enabled)"
-        )
-        con.execute(
-            "CREATE INDEX IF NOT EXISTS idx_open_api_keys_label ON open_api_keys(label)"
-        )
-    except Exception as e:
-        _log.debug("open_api_keys ensure_schema: %s", e)
+    _safe_ddl(con, ddl, pg=pg)
+    _add_column_if_missing(con, "open_api_keys", "secret", "TEXT DEFAULT ''", pg=pg)
+    _safe_ddl(
+        con,
+        "CREATE INDEX IF NOT EXISTS idx_open_api_keys_enabled ON open_api_keys(enabled)",
+        pg=pg,
+    )
+    _safe_ddl(
+        con,
+        "CREATE INDEX IF NOT EXISTS idx_open_api_keys_label ON open_api_keys(label)",
+        pg=pg,
+    )
 
 
 def _db_enabled_rows(con) -> list[dict[str, Any]]:
@@ -231,9 +276,9 @@ def create_key(
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
         con.execute(
-            "INSERT INTO open_api_keys(key_hash, key_prefix, label, note, enabled, "
-            "created_at, created_by, revoked_at) VALUES (?,?,?,?,1,?,?, '')",
-            (key_hash, prefix, lab, note_s, now, (created_by or "")[:80]),
+            "INSERT INTO open_api_keys(key_hash, key_prefix, secret, label, note, enabled, "
+            "created_at, created_by, revoked_at) VALUES (?,?,?,?,?,1,?,?, '')",
+            (key_hash, prefix, secret, lab, note_s, now, (created_by or "")[:80]),
         )
     except Exception as e:
         msg = str(e)
@@ -243,11 +288,17 @@ def create_key(
     return True, secret, ""
 
 
+def _parse_key_id(key_id: int | str) -> int | None:
+    try:
+        return int(key_id)
+    except (TypeError, ValueError):
+        return None
+
+
 def revoke_key(con, key_id: int) -> tuple[bool, str]:
     ensure_schema(con)
-    try:
-        kid = int(key_id)
-    except (TypeError, ValueError):
+    kid = _parse_key_id(key_id)
+    if kid is None:
         return False, "无效 id"
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     cur = con.execute(
@@ -260,8 +311,53 @@ def revoke_key(con, key_id: int) -> tuple[bool, str]:
     return True, ""
 
 
+def enable_key(con, key_id: int) -> tuple[bool, str]:
+    ensure_schema(con)
+    kid = _parse_key_id(key_id)
+    if kid is None:
+        return False, "无效 id"
+    cur = con.execute(
+        "UPDATE open_api_keys SET enabled=1, revoked_at='' WHERE id=? AND enabled=0",
+        (kid,),
+    )
+    n = getattr(cur, "rowcount", None)
+    if n == 0:
+        return False, "未找到可启用的 Key（可能已是启用）"
+    return True, ""
+
+
+def delete_key(con, key_id: int) -> tuple[bool, str]:
+    """物理删除 DB Key（不可恢复）。"""
+    ensure_schema(con)
+    kid = _parse_key_id(key_id)
+    if kid is None:
+        return False, "无效 id"
+    cur = con.execute("DELETE FROM open_api_keys WHERE id=?", (kid,))
+    n = getattr(cur, "rowcount", None)
+    if n == 0:
+        return False, "未找到该 Key"
+    return True, ""
+
+
+def reveal_secret(con, key_id: int) -> tuple[bool, str, str]:
+    """取回明文。成功 (True, secret, "")；失败 (False, "", err)。"""
+    ensure_schema(con)
+    kid = _parse_key_id(key_id)
+    if kid is None:
+        return False, "", "无效 id"
+    row = con.execute(
+        "SELECT secret FROM open_api_keys WHERE id=?", (kid,)
+    ).fetchone()
+    if not row:
+        return False, "", "未找到该 Key"
+    secret = str(dict(row).get("secret") or "").strip()
+    if not secret:
+        return False, "", "该 Key 创建时未保存明文，无法再显示（请删掉重建）"
+    return True, secret, ""
+
+
 def list_keys_for_admin(con) -> list[dict[str, Any]]:
-    """env + DB 合并列表（供后台展示；不含明文）。"""
+    """env + DB 合并列表。DB 行带 has_secret；明文不默认下发。"""
     out: list[dict[str, Any]] = []
     for secret, row in configured_key_rows().items():
         out.append(
@@ -276,12 +372,14 @@ def list_keys_for_admin(con) -> list[dict[str, Any]]:
                 "created_at": "",
                 "created_by": ".env",
                 "revoked_at": "",
+                "has_secret": True,
+                "secret": secret,  # env 本身就在服务器明文；页面按需展示
             }
         )
     ensure_schema(con)
     try:
         rows = con.execute(
-            "SELECT id, key_hash, key_prefix, label, note, enabled, created_at, "
+            "SELECT id, key_hash, key_prefix, secret, label, note, enabled, created_at, "
             "created_by, revoked_at FROM open_api_keys ORDER BY id DESC"
         ).fetchall()
     except Exception as e:
@@ -289,6 +387,7 @@ def list_keys_for_admin(con) -> list[dict[str, Any]]:
         rows = []
     for r in rows:
         d = dict(r)
+        sec = str(d.get("secret") or "").strip()
         out.append(
             {
                 "id": d.get("id"),
@@ -301,6 +400,8 @@ def list_keys_for_admin(con) -> list[dict[str, Any]]:
                 "created_at": d.get("created_at") or "",
                 "created_by": d.get("created_by") or "",
                 "revoked_at": d.get("revoked_at") or "",
+                "has_secret": bool(sec),
+                "secret": sec,
             }
         )
     return out

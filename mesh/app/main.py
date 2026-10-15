@@ -4181,10 +4181,23 @@ def open_api_create_key(
     )
 
 
+def _open_api_key_action_redirect(*, ok: bool, ok_msg: str, err_msg: str):
+    from urllib.parse import quote
+
+    if ok:
+        return RedirectResponse(
+            "/admin/open?ok=" + quote(ok_msg),
+            status_code=302,
+        )
+    return RedirectResponse(
+        "/admin/open?err=" + quote(err_msg or "操作失败"),
+        status_code=302,
+    )
+
+
 @app.post("/admin/open/keys/revoke")
 def open_api_revoke_key(request: Request, key_id: int = Form(...)):
     from .open_api import keys as open_keys
-    from urllib.parse import quote
 
     auth.require(request, "owner")
     con = db.connect()
@@ -4194,14 +4207,42 @@ def open_api_revoke_key(request: Request, key_id: int = Form(...)):
             db.commit_retry(con)
     finally:
         con.close()
-    if ok:
-        return RedirectResponse(
-            "/admin/open?ok=" + quote("已停用该 Key"),
-            status_code=302,
-        )
-    return RedirectResponse(
-        "/admin/open?err=" + quote(msg or "停用失败"),
-        status_code=302,
+    return _open_api_key_action_redirect(
+        ok=ok, ok_msg="已停用该 Key", err_msg=msg or "停用失败"
+    )
+
+
+@app.post("/admin/open/keys/enable")
+def open_api_enable_key(request: Request, key_id: int = Form(...)):
+    from .open_api import keys as open_keys
+
+    auth.require(request, "owner")
+    con = db.connect()
+    try:
+        ok, msg = open_keys.enable_key(con, key_id)
+        if ok:
+            db.commit_retry(con)
+    finally:
+        con.close()
+    return _open_api_key_action_redirect(
+        ok=ok, ok_msg="已重新启用该 Key", err_msg=msg or "启用失败"
+    )
+
+
+@app.post("/admin/open/keys/delete")
+def open_api_delete_key(request: Request, key_id: int = Form(...)):
+    from .open_api import keys as open_keys
+
+    auth.require(request, "owner")
+    con = db.connect()
+    try:
+        ok, msg = open_keys.delete_key(con, key_id)
+        if ok:
+            db.commit_retry(con)
+    finally:
+        con.close()
+    return _open_api_key_action_redirect(
+        ok=ok, ok_msg="已删除该 Key", err_msg=msg or "删除失败"
     )
 
 

@@ -90,8 +90,8 @@ def test_key_label_with_note(monkeypatch):
     assert p2 is not None and p2.note == "Acme对接"
 
 
-def test_db_key_create_resolve_revoke(open_db, monkeypatch):
-    """后台 DB Key：创建 → 鉴权 → 停用失效；可与空 env 并存。"""
+def test_db_key_create_resolve_revoke_enable_delete(open_db, monkeypatch):
+    """后台 DB Key：创建 → 鉴权 → 停用 → 启用 → 删；明文可回看。"""
     monkeypatch.delenv("MESH_OPEN_API_KEYS", raising=False)
     con = open_db
     assert keys.open_api_enabled() is False
@@ -108,11 +108,24 @@ def test_db_key_create_resolve_revoke(open_db, monkeypatch):
     rows = keys.list_keys_for_admin(con)
     db_rows = [r for r in rows if r["source"] == "db" and r["label"] == "partner-acme"]
     assert len(db_rows) == 1 and db_rows[0]["enabled"] is True
+    assert db_rows[0]["has_secret"] is True
+    assert db_rows[0]["secret"] == secret
     kid = int(db_rows[0]["id"])
+    ok_r, sec_r, err_r = keys.reveal_secret(con, kid)
+    assert ok_r and sec_r == secret and not err_r
     ok2, err2 = keys.revoke_key(con, kid)
     assert ok2 and not err2
     con.commit()
     assert keys.resolve_api_key(secret, con=con) is None
+    ok3, err3 = keys.enable_key(con, kid)
+    assert ok3 and not err3
+    con.commit()
+    assert keys.resolve_api_key(secret, con=con) is not None
+    ok4, err4 = keys.delete_key(con, kid)
+    assert ok4 and not err4
+    con.commit()
+    assert keys.resolve_api_key(secret, con=con) is None
+    assert keys.open_api_enabled() is False
 
 
 def test_usage_by_principal(open_db):
