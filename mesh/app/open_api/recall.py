@@ -27,8 +27,8 @@ from ..issue_period import (
 _RE_TAGS = re.compile(r"<[^>]+>")
 _BODY_MAX = 8000
 _SNIPPET_MAX = 400
-_DEFAULT_ISSUE_LIMIT = 2
-_DEFAULT_TOP_K = 12
+_DEFAULT_ISSUE_LIMIT = 8
+_DEFAULT_TOP_K = 40
 _MAX_TOP_K = 40
 _MAX_ISSUE_LIMIT = 8
 

@@ -60,14 +60,14 @@ TOOL_DEFS: list[dict[str, Any]] = [
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 8,
-                    "default": 2,
+                    "default": 8,
                     "description": "Weekly recall within the latest N published issues.",
                 },
                 "top_k": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 40,
-                    "default": 12,
+                    "default": 40,
                     "description": "Max materials to return (weekly + CRM combined).",
                 },
                 "slug": {
@@ -101,14 +101,14 @@ TOOL_DEFS: list[dict[str, Any]] = [
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 8,
-                    "default": 2,
+                    "default": 8,
                     "description": "Search within the latest N published issues.",
                 },
                 "top_k": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 40,
-                    "default": 12,
+                    "default": 40,
                     "description": "Max hits to return.",
                 },
                 "slug": {
