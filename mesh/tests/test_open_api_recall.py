@@ -191,7 +191,13 @@ def test_mcp_initialize_list_search_fetch(open_db):
         json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     )
     names = {t["name"] for t in r.json()["result"]["tools"]}
-    assert names >= {"mesh_search", "mesh_fetch", "mesh_list_issues", "mesh_health"}
+    assert names >= {
+        "mesh_query",
+        "mesh_search",
+        "mesh_fetch",
+        "mesh_list_issues",
+        "mesh_health",
+    }
 
     r = client.post(
         "/api/v1/open/mcp",
@@ -200,17 +206,25 @@ def test_mcp_initialize_list_search_fetch(open_db):
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "mesh_search", "arguments": {"query": "面壁", "top_k": 5}},
+            "params": {
+                "name": "mesh_query",
+                "arguments": {"question": "面壁智能最近有什么进展", "top_k": 5},
+            },
         },
     )
     assert r.status_code == 200
     content = r.json()["result"]["content"][0]["text"]
     import json as _json
 
-    searched = _json.loads(content)
-    assert searched["ok"] is True
-    assert searched["n"] >= 1
-    doc_id = searched["results"][0]["id"]
+    queried = _json.loads(content)
+    assert queried["ok"] is True
+    assert queried["mode"] == "intent_recall_only"
+    assert queried["n"] >= 1
+    assert queried["materials"]
+    doc_id = queried["materials"][0]["id"]
+    assert "面壁" in (queried["materials"][0].get("body") or "") or "面壁" in (
+        queried["materials"][0].get("title") or ""
+    )
 
     r = client.post(
         "/api/v1/open/mcp",
@@ -225,6 +239,14 @@ def test_mcp_initialize_list_search_fetch(open_db):
     fetched = _json.loads(r.json()["result"]["content"][0]["text"])
     assert fetched["ok"] is True
     assert "面壁" in fetched["body"]
+
+    r = client.post(
+        "/api/v1/open/query",
+        headers=headers,
+        json={"question": "公司最近发生了什么", "issue_limit": 2},
+    )
+    assert r.status_code == 200
+    assert r.json()["mode"] == "intent_recall_only"
 
     r = client.get("/api/v1/open/mcp/tools", headers=headers)
     assert r.status_code == 200

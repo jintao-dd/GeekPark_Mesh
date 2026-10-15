@@ -1,7 +1,7 @@
 """Mesh 对外只读召回 → MCP tools 协议层（不依赖 mcp SDK）。
 
 工具与 REST 对齐：
-  mesh_list_issues / mesh_search / mesh_fetch / mesh_health
+  mesh_query（主入口：意图+召回）/ mesh_list_issues / mesh_search / mesh_fetch / mesh_health
 
 JSON-RPC 2.0：initialize / tools/list / tools/call / ping
 """
@@ -14,7 +14,7 @@ from . import recall
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "mesh-open-recall"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 TOOL_DEFS: list[dict[str, Any]] = [
     {
@@ -43,11 +43,47 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "mesh_query",
+        "description": (
+            "PRIMARY tool: pass the user's natural-language question. "
+            "Mesh understands intent, recalls published weekly materials, and returns a materials pack. "
+            "You must compose the final answer yourself from materials; do not invent facts."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "User question in natural language (Chinese or English).",
+                },
+                "issue_limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "default": 2,
+                    "description": "Recall within the latest N published issues.",
+                },
+                "top_k": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 40,
+                    "default": 12,
+                    "description": "Max materials to return.",
+                },
+                "slug": {
+                    "type": "string",
+                    "description": "Optional issue slug to restrict recall.",
+                },
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "mesh_search",
         "description": (
-            "Search Mesh published weekly-report materials (read-only recall). "
-            "Returns ranked snippets with ids; call mesh_fetch for full body. "
-            "Do NOT invent facts beyond returned materials."
+            "Low-level keyword search over published materials. "
+            "Prefer mesh_query for user questions. Returns snippets with ids."
         ),
         "inputSchema": {
             "type": "object",
@@ -82,15 +118,15 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "name": "mesh_fetch",
         "description": (
-            "Fetch one Mesh material body by id returned from mesh_search. "
-            "Use for details before answering."
+            "Fetch one Mesh material body by id from mesh_query / mesh_search. "
+            "Use when you need fuller text for a hit."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "Document id from mesh_search results.",
+                    "description": "Document id from mesh_query or mesh_search results.",
                 }
             },
             "required": ["id"],
@@ -121,13 +157,32 @@ def run_tool(con, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]
                 {
                     "ok": True,
                     "service": SERVER_NAME,
-                    "mode": "recall_only",
+                    "mode": "intent_recall_only",
+                    "primary_tool": "mesh_query",
                     "tools": [t["name"] for t in TOOL_DEFS],
                 }
             )
         if n == "mesh_list_issues":
             limit = args.get("limit", 5)
             return _text_result(recall.list_issues(con, limit=int(limit)))
+        if n == "mesh_query":
+            question = str(
+                args.get("question") or args.get("q") or args.get("query") or ""
+            ).strip()
+            if not question:
+                return _text_result(
+                    {"ok": False, "error": "question_required"}, is_error=True
+                )
+            out = recall.query(
+                con,
+                question,
+                issue_limit=int(args["issue_limit"])
+                if args.get("issue_limit") is not None
+                else None,
+                top_k=int(args["top_k"]) if args.get("top_k") is not None else None,
+                slug=str(args.get("slug") or "").strip(),
+            )
+            return _text_result(out, is_error=not out.get("ok"))
         if n == "mesh_search":
             query = str(args.get("query") or args.get("q") or "").strip()
             if not query:
@@ -180,8 +235,10 @@ def handle_rpc(
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "Mesh open recall: search published weekly materials, then fetch by id. "
-                "Compose answers yourself; do not claim facts absent from tool results."
+                "Primary: call mesh_query with the user's natural-language question. "
+                "Mesh does intent + recall and returns materials only. "
+                "Compose the final answer yourself; do not invent facts beyond materials. "
+                "Optional: mesh_fetch(id) for fuller text; mesh_search for keyword-only."
             ),
         }
         if principal_label:

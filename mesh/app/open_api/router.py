@@ -68,15 +68,54 @@ def open_list_issues(
     return out
 
 
+@router.post("/query")
+def open_query(
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+    x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
+):
+    """主入口：用户原话 → 意图 + 召回材料（不成文）。
+
+    body: {question|q, issue_limit?, top_k?, slug?}
+    """
+    p = _principal(authorization, x_mesh_api_key)
+    _rate_or_429(p)
+    question = str(
+        (payload or {}).get("question")
+        or (payload or {}).get("q")
+        or (payload or {}).get("query")
+        or ""
+    ).strip()
+    issue_limit = (payload or {}).get("issue_limit")
+    top_k = (payload or {}).get("top_k")
+    slug = str((payload or {}).get("slug") or "").strip()
+    con = db.connect()
+    try:
+        out = recall.query(
+            con,
+            question,
+            issue_limit=int(issue_limit) if issue_limit is not None else None,
+            top_k=int(top_k) if top_k is not None else None,
+            slug=slug,
+        )
+    finally:
+        con.close()
+    if not out.get("ok") and out.get("error") == "question_required":
+        raise HTTPException(400, "question required")
+    out["principal"] = p.label
+    return out
+
+
 @router.post("/search")
 def open_search(
     payload: dict[str, Any],
     authorization: str | None = Header(default=None),
     x_mesh_api_key: str | None = Header(default=None, alias="X-Mesh-Api-Key"),
 ):
-    """召回命中列表。成文由调用方 AI 完成。
+    """底层关键词召回。成文由调用方 AI 完成。
 
     body: {query, issue_limit?, top_k?, slug?}
+    主入口请用 POST /query。
     """
     p = _principal(authorization, x_mesh_api_key)
     _rate_or_429(p)

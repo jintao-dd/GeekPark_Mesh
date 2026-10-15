@@ -1,6 +1,8 @@
-"""Published 只读召回：search / fetch / list_issues。
+"""Published 只读召回：query / search / fetch / list_issues。
 
-给对方 AI 的材料包；不做成文、不跑 Agent/Mouth。
+- query：用户原话 → 意图规划 + 召回 → 只返回材料（主入口）
+- search/fetch：底层关键词召回 / 按 id 取条
+不做成文、不跑 Agent/Mouth。
 """
 from __future__ import annotations
 
@@ -11,7 +13,8 @@ import os
 import re
 from typing import Any
 
-from .. import search as searchmod
+from .. import ask_engine, search as searchmod
+from ..ask_scope import AskScope
 from ..issue_period import (
     display_period_for_slug,
     issue_display_date,
@@ -241,4 +244,162 @@ def fetch(con, doc_id: str) -> dict[str, Any]:
         "body": body,
         "url": issue_url(iss_slug),
         "mode": "recall_only",
+    }
+
+
+_META_SECTIONS = frozenset({"检索范围", "查询说明", "检索说明"})
+
+
+def _open_scope(
+    con, *, issue_limit: int, slug: str = ""
+) -> tuple[AskScope, list[dict[str, Any]]]:
+    want_slug = normalize_issue_slug(slug) or (slug or "").strip()
+    n = max(1, min(_MAX_ISSUE_LIMIT, int(issue_limit or _DEFAULT_ISSUE_LIMIT)))
+    if want_slug:
+        window = [
+            iss
+            for iss in list_latest_published(con, limit=50)
+            if iss.get("slug") == want_slug
+        ]
+        if not window:
+            window = [
+                {
+                    "slug": want_slug,
+                    "date_end": "",
+                    "date_start": "",
+                    "period_label": want_slug,
+                }
+            ]
+        scope = AskScope(
+            channel="open_api",
+            slug=want_slug,
+            role="viewer",
+            date_all=False,
+        )
+        return scope, window
+    date_from, date_to, window = published_window_for_latest(con, limit=n)
+    scope = AskScope(
+        channel="open_api",
+        role="viewer",
+        date_from=date_from,
+        date_to=date_to,
+        date_all=False,
+    )
+    return scope, list(window or [])
+
+
+def _pack_materials(contexts: list[dict], *, limit: int) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for c in contexts or []:
+        if not isinstance(c, dict):
+            continue
+        section = str(c.get("章节") or "").strip()
+        if section in _META_SECTIONS:
+            continue
+        title = str(c.get("标题") or "").strip()
+        body = _plain(str(c.get("内容") or ""), limit=_BODY_MAX)
+        if not title and not body:
+            continue
+        iss_slug = normalize_issue_slug(c.get("issue_slug") or "") or str(
+            c.get("issue_slug") or ""
+        ).strip()
+        issue_label = str(c.get("期号") or "").strip() or iss_slug
+        doc_id = ""
+        if iss_slug and title:
+            doc_id = encode_doc_id(iss_slug, section, title)
+        out.append(
+            {
+                "id": doc_id,
+                "title": title,
+                "section": section,
+                "issue_slug": iss_slug,
+                "issue_label": issue_label,
+                "body": body,
+                "url": issue_url(iss_slug) if iss_slug else "",
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def query(
+    con,
+    question: str,
+    *,
+    issue_limit: int | None = None,
+    top_k: int | None = None,
+    slug: str = "",
+) -> dict[str, Any]:
+    """主入口：理解意图 + 召回材料，不成文。
+
+    内部复用 ask_engine.prepare（planner + RAG），只把 contexts 打包返回。
+    """
+    q = (question or "").strip()
+    if not q:
+        return {"ok": False, "error": "question_required", "materials": []}
+
+    n_issues = max(
+        1,
+        min(
+            _MAX_ISSUE_LIMIT,
+            int(issue_limit if issue_limit is not None else _DEFAULT_ISSUE_LIMIT),
+        ),
+    )
+    k = max(1, min(_MAX_TOP_K, int(top_k if top_k is not None else _DEFAULT_TOP_K)))
+    scope, window = _open_scope(con, issue_limit=n_issues, slug=slug)
+
+    prepared = ask_engine.prepare(con, q, scope, history=None, use_vector=True)
+    materials = _pack_materials(list(prepared.get("contexts") or []), limit=k)
+
+    intent_summary: dict[str, Any] = {}
+    plan = prepared.get("retrieval_plan")
+    if isinstance(plan, dict):
+        intent_summary = {
+            "path": plan.get("path"),
+            "set_op": plan.get("set_op"),
+            "confidence": plan.get("confidence"),
+        }
+    query_intent = prepared.get("query")
+    if isinstance(query_intent, dict) and query_intent:
+        intent_summary["structured"] = {
+            key: query_intent.get(key)
+            for key in ("type", "entity", "team", "date_from", "date_to")
+            if query_intent.get(key) is not None
+        }
+
+    issue_window = []
+    for iss in window:
+        s = str(iss.get("slug") or "").strip()
+        if not s:
+            continue
+        issue_window.append(
+            {
+                "slug": s,
+                "label": issue_display_date(iss) or s,
+                "url": issue_url(s),
+            }
+        )
+
+    empty_hint = ""
+    da = prepared.get("direct_answer")
+    if isinstance(da, str) and da.strip() and not materials:
+        empty_hint = da.strip()[:500]
+
+    return {
+        "ok": True,
+        "question": q,
+        "search_q": prepared.get("search_q") or q,
+        "intent": intent_summary,
+        "retrieval_mode": prepared.get("mode") or "",
+        "issue_window": issue_window,
+        "n": len(materials),
+        "materials": materials,
+        "empty_hint": empty_hint,
+        "latency_ms": int(prepared.get("latency_ms") or 0),
+        "mode": "intent_recall_only",
+        "note": (
+            "Compose the answer yourself from materials; "
+            "Mesh does not write the final reply."
+        ),
     }
