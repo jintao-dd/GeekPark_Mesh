@@ -182,6 +182,120 @@ def test_parse_im_message_mentions():
     assert "@_user_1" not in p["text"]
 
 
+def test_group_requires_at_bot(monkeypatch):
+    from app.agent import feishu_bot
+
+    monkeypatch.setenv("MESH_FEISHU_GROUP_REQUIRE_AT", "1")
+    monkeypatch.setenv("FEISHU_BOT_OPEN_ID", "ou_mesh_bot")
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+
+    # 群聊未 @ → 跳过
+    no_at = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_no_at_1",
+                "chat_id": "oc_g1",
+                "chat_type": "group",
+                "message_type": "text",
+                "content": '{"text":"公司最近发生了什么"}',
+                "mentions": [],
+            },
+        },
+    }
+    out = handle_feishu_event(None, no_at)
+    assert out.get("skipped") is True
+    assert out.get("reason") == "group_no_at_bot"
+
+    # 只 @ 别人 → 跳过
+    at_other = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_at_other_1",
+                "chat_id": "oc_g1",
+                "chat_type": "group",
+                "message_type": "text",
+                "content": '{"text":"@_user_1 你好"}',
+                "mentions": [
+                    {"key": "@_user_1", "id": {"open_id": "ou_other"}, "name": "同事"}
+                ],
+            },
+        },
+    }
+    out2 = handle_feishu_event(None, at_other)
+    assert out2.get("reason") == "group_no_at_bot"
+
+    # @ 本 bot → 受理
+    at_bot = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_at_bot_1",
+                "chat_id": "oc_g1",
+                "chat_type": "group",
+                "message_type": "text",
+                "content": '{"text":"@_user_1 公司最近怎样"}',
+                "mentions": [
+                    {
+                        "key": "@_user_1",
+                        "id": {"open_id": "ou_mesh_bot"},
+                        "name": "Mesh",
+                    }
+                ],
+            },
+        },
+    }
+    out3 = handle_feishu_event(None, at_bot)
+    assert out3.get("accepted") is True
+    assert out3.get("skipped") is not True
+
+    # 私聊不需 @
+    dm = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_dm_1",
+                "chat_id": "oc_dm",
+                "chat_type": "p2p",
+                "message_type": "text",
+                "content": '{"text":"你好"}',
+                "mentions": [],
+            },
+        },
+    }
+    out4 = handle_feishu_event(None, dm)
+    assert out4.get("accepted") is True
+
+
+def test_group_at_gate_can_disable(monkeypatch):
+    from app.agent import feishu_bot
+
+    monkeypatch.setenv("MESH_FEISHU_GROUP_REQUIRE_AT", "0")
+    monkeypatch.setenv("FEISHU_BOT_OPEN_ID", "ou_mesh_bot")
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+    body = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_gate_off_1",
+                "chat_id": "oc_g2",
+                "chat_type": "group",
+                "message_type": "text",
+                "content": '{"text":"不@也行"}',
+                "mentions": [],
+            },
+        },
+    }
+    out = handle_feishu_event(None, body)
+    assert out.get("accepted") is True
+
+
 def test_url_verification_challenge():
     out = handle_feishu_event(None, {"type": "url_verification", "challenge": "abc", "token": ""})
     assert out.get("challenge") == "abc"

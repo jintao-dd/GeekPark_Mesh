@@ -46,6 +46,48 @@ def bot_reply_enabled() -> bool:
     app_id, app_secret = feishu_app_credentials()
     return bool(app_id and app_secret)
 
+
+_BOT_OID_LOCK = threading.Lock()
+_BOT_OPEN_ID_CACHE = ""
+
+
+def get_bot_open_id(*, force: bool = False) -> str:
+    """本应用机器人 open_id（群聊判断是否 @ 本 bot）。
+
+    优先环境变量 FEISHU_BOT_OPEN_ID / MESH_FEISHU_BOT_OPEN_ID；
+    否则 GET /open-apis/bot/v3/info/ 并缓存。
+    """
+    global _BOT_OPEN_ID_CACHE
+    env = (
+        (os.environ.get("FEISHU_BOT_OPEN_ID") or "").strip()
+        or (os.environ.get("MESH_FEISHU_BOT_OPEN_ID") or "").strip()
+    )
+    if env:
+        return env
+    with _BOT_OID_LOCK:
+        if not force and _BOT_OPEN_ID_CACHE:
+            return _BOT_OPEN_ID_CACHE
+    try:
+        r = _feishu_session().get(
+            "https://open.feishu.cn/open-apis/bot/v3/info/",
+            headers=_auth_headers(),
+            timeout=10,
+        )
+        data = r.json() if r.content else {}
+        if int(data.get("code") or 0) != 0:
+            log.warning("feishu bot/v3/info failed: %s", str(data)[:300])
+            return ""
+        bot = data.get("bot") if isinstance(data.get("bot"), dict) else {}
+        oid = str((bot or {}).get("open_id") or data.get("open_id") or "").strip()
+        if oid:
+            with _BOT_OID_LOCK:
+                _BOT_OPEN_ID_CACHE = oid
+        return oid
+    except Exception as e:
+        log.warning("feishu get_bot_open_id error: %s", e)
+        return ""
+
+
 def get_tenant_access_token(*, force: bool = False) -> str:
     app_id, app_secret = feishu_app_credentials()
     if not app_id or not app_secret:

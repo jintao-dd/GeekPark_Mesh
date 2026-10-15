@@ -383,6 +383,52 @@ def _parse_mentions(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def group_require_at_enabled() -> bool:
+    """群聊是否必须 @ 本机器人才答。默认开；MESH_FEISHU_GROUP_REQUIRE_AT=0 可关。"""
+    flag = (os.environ.get("MESH_FEISHU_GROUP_REQUIRE_AT") or "1").strip().lower()
+    return flag not in ("0", "false", "no", "off")
+
+
+def mentions_include_bot(
+    mentions: list[dict[str, Any]] | None, *, bot_open_id: str
+) -> bool:
+    """mentions 里是否包含本机器人 open_id。"""
+    want = (bot_open_id or "").strip()
+    if not want:
+        return False
+    for m in mentions or []:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("open_id") or "").strip() == want:
+            return True
+    return False
+
+
+def group_message_addressed_to_bot(payload: dict[str, Any]) -> bool:
+    """群聊消息是否 @ 了本 bot。私聊恒为 True。"""
+    if str(payload.get("channel") or "") != "feishu_group":
+        return True
+    if not group_require_at_enabled():
+        return True
+    bot_oid = ""
+    try:
+        bot_oid = feishu_api.get_bot_open_id()
+    except Exception as e:
+        log.warning("feishu group @-gate: bot open_id unavailable: %s", e)
+    if not bot_oid:
+        # 拿不到 bot id 时宁可不答，避免群聊刷屏
+        log.warning("feishu group @-gate: empty bot open_id; skip group message")
+        return False
+    ok = mentions_include_bot(payload.get("mentions"), bot_open_id=bot_oid)
+    if not ok:
+        log.info(
+            "feishu group skip (no @bot) chat=%s mentions=%s",
+            str(payload.get("chat_id") or "")[:16],
+            len(payload.get("mentions") or []),
+        )
+    return ok
+
+
 def _dedup_seen(message_id: str) -> bool:
     """True = 已处理过，应跳过。
 
@@ -1489,6 +1535,19 @@ def handle_feishu_event(
             except Exception:
                 pass
             return {"ok": True, "skipped": True, "reason": "unsupported_or_empty"}
+        # 群聊默认必须 @ 本机器人；私聊不受影响
+        if not group_message_addressed_to_bot(payload):
+            _elog(
+                "group_no_at_bot chat=%s open_id=%s",
+                payload.get("chat_id"),
+                payload.get("feishu_open_id"),
+            )
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "group_no_at_bot",
+                "inbound_message_id": str(payload.get("inbound_message_id") or ""),
+            }
         inbound_id = str(payload.get("inbound_message_id") or "")
         if _dedup_seen(inbound_id):
             _elog("dedup skip message_id=%s", inbound_id)
