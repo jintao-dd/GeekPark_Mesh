@@ -4119,6 +4119,8 @@ def _open_api_admin_page(
             err = f"加载失败：{str(e)[:200]}"
     finally:
         con.close()
+    keys_on = sum(1 for k in key_rows if k.get("enabled"))
+    usage_calls = sum(int(u.get("n") or 0) for u in usage)
     return templates.TemplateResponse(
         "open_api_admin.html",
         ctx(
@@ -4126,6 +4128,8 @@ def _open_api_admin_page(
             nav="open",
             keys=key_rows,
             usage=usage,
+            keys_on=keys_on,
+            usage_calls=usage_calls,
             days=max(1, min(90, int(days or 7))),
             flash_ok=ok or None,
             flash_err=err or None,
