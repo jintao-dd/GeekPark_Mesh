@@ -25,7 +25,8 @@ from ..issue_period import (
 )
 
 _RE_TAGS = re.compile(r"<[^>]+>")
-_BODY_MAX = 8000
+# 材料 / fetch 正文：0 = 不截断（只去 HTML 与空白折叠）
+_BODY_MAX = 0
 _SNIPPET_MAX = 400
 # 默认对齐飞书问答：不硬锁最近 N 期（由问句词法时间窗决定）；条数对齐 retriever 成文预算
 _DEFAULT_TOP_K = 100
@@ -78,10 +79,10 @@ def decode_doc_id(doc_id: str) -> tuple[str, str, str] | None:
         return None
 
 
-def _plain(text: str, *, limit: int) -> str:
+def _plain(text: str, *, limit: int = 0) -> str:
     t = _RE_TAGS.sub("", html.unescape(text or ""))
     t = re.sub(r"\s+", " ", t).strip()
-    if len(t) > limit:
+    if limit and len(t) > limit:
         return t[: limit - 1] + "…"
     return t
 
@@ -537,7 +538,7 @@ def query(
                 "error": crm_meta.get("error") or "",
             },
         },
-        "issue_window": issue_window,
+        "issue_window": issue_window,   
         "n": len(materials),
         "materials": materials,
         "empty_hint": empty_hint,
