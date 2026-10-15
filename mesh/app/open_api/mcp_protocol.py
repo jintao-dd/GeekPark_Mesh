@@ -59,16 +59,19 @@ TOOL_DEFS: list[dict[str, Any]] = [
                 "issue_limit": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 8,
-                    "default": 8,
-                    "description": "Weekly recall within the latest N published issues.",
+                    "maximum": 52,
+                    "description": (
+                        "Optional. Restrict weekly recall to the latest N published issues. "
+                        "Omit to use Feishu-like defaults (no hard latest-N lock; time from the question)."
+                    ),
                 },
                 "top_k": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 40,
-                    "default": 40,
-                    "description": "Max materials to return (weekly + CRM combined).",
+                    "maximum": 200,
+                    "description": (
+                        "Optional. Max materials (weekly + CRM). Default 100 (Feishu-like). Max 200."
+                    ),
                 },
                 "slug": {
                     "type": "string",
@@ -100,16 +103,17 @@ TOOL_DEFS: list[dict[str, Any]] = [
                 "issue_limit": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 8,
-                    "default": 8,
-                    "description": "Search within the latest N published issues.",
+                    "maximum": 52,
+                    "description": (
+                        "Optional. Latest N published issues only. "
+                        "Omit for Feishu-like (no hard latest-N lock)."
+                    ),
                 },
                 "top_k": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 40,
-                    "default": 40,
-                    "description": "Max hits to return.",
+                    "maximum": 200,
+                    "description": "Optional. Max hits. Default 100. Max 200.",
                 },
                 "slug": {
                     "type": "string",
@@ -250,10 +254,10 @@ def handle_rpc(
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "Primary: call mesh_query with the user's natural-language question. "
-                "Mesh does intent + mixed recall (weekly RAG + CRM) and returns materials only. "
-                "Each material has source=weekly|crm. Compose the final answer yourself; "
-                "do not invent facts beyond materials. "
+                "Primary: call mesh_query with the user's natural-language question only. "
+                "Defaults match Feishu Q&A (no hard latest-N lock; top_k≈100). "
+                "Pass issue_limit / top_k only when you need to override. "
+                "Mesh returns materials only (source=weekly|crm); compose the answer yourself. "
                 "Optional: mesh_fetch(id) for fuller weekly text; mesh_search for keyword-only."
             ),
         }

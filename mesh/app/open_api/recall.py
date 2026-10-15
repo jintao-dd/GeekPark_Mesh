@@ -27,10 +27,11 @@ from ..issue_period import (
 _RE_TAGS = re.compile(r"<[^>]+>")
 _BODY_MAX = 8000
 _SNIPPET_MAX = 400
-_DEFAULT_ISSUE_LIMIT = 8
-_DEFAULT_TOP_K = 40
-_MAX_TOP_K = 40
-_MAX_ISSUE_LIMIT = 8
+# 默认对齐飞书问答：不硬锁最近 N 期（由问句词法时间窗决定）；条数对齐 retriever 成文预算
+_DEFAULT_TOP_K = 100
+_MAX_TOP_K = 200
+_MAX_ISSUE_LIMIT = 52
+_META_WINDOW = 8  # 响应里展示的「最近期次」参考条数（非硬过滤）
 
 
 def _public_base_url() -> str:
@@ -115,25 +116,34 @@ def search(
     if not q:
         return {"ok": False, "error": "query_required", "results": []}
 
-    n_issues = max(
-        1,
-        min(
-            _MAX_ISSUE_LIMIT,
-            int(issue_limit if issue_limit is not None else _DEFAULT_ISSUE_LIMIT),
-        ),
-    )
     k = max(1, min(_MAX_TOP_K, int(top_k if top_k is not None else _DEFAULT_TOP_K)))
     want_slug = normalize_issue_slug(slug) or (slug or "").strip()
 
-    date_from, date_to, window = published_window_for_latest(con, limit=n_issues)
+    date_from, date_to = None, None
+    window: list[dict[str, Any]] = []
     if want_slug:
-        date_from, date_to = None, None
-        window = [iss for iss in list_latest_published(con, limit=50) if iss.get("slug") == want_slug]
+        window = [
+            iss
+            for iss in list_latest_published(con, limit=50)
+            if iss.get("slug") == want_slug
+        ]
         if not window:
-            # 仍允许按 slug 搜（可能不在「最新 N」内）
-            window = [{"slug": want_slug, "date_end": "", "date_start": "", "period_label": want_slug}]
+            window = [
+                {
+                    "slug": want_slug,
+                    "date_end": "",
+                    "date_start": "",
+                    "period_label": want_slug,
+                }
+            ]
+    elif issue_limit is not None:
+        n_issues = max(1, min(_MAX_ISSUE_LIMIT, int(issue_limit)))
+        date_from, date_to, window = published_window_for_latest(con, limit=n_issues)
+    else:
+        # 与飞书一致：不硬锁期次，仅返回最近几期作参考
+        window = list(list_latest_published(con, limit=_META_WINDOW) or [])
 
-    if not window and not want_slug:
+    if not window and not want_slug and issue_limit is not None:
         return {
             "ok": True,
             "query": q,
@@ -251,10 +261,20 @@ _META_SECTIONS = frozenset({"检索范围", "查询说明", "检索说明"})
 
 
 def _open_scope(
-    con, *, issue_limit: int, slug: str = ""
-) -> tuple[AskScope, list[dict[str, Any]]]:
+    con,
+    *,
+    issue_limit: int | None = None,
+    slug: str = "",
+) -> tuple[AskScope, list[dict[str, Any]], str]:
+    """构建 Open 召回范围。
+
+    - 默认（不传 issue_limit）：与飞书问答同口径——不硬锁最近 N 期，
+      时间窗交给 retriever 词法解析（问句里的「最近/本周」等）。
+    - 传 issue_limit：显式收窄为最近 N 期 Published。
+    - 传 slug：钉单期。
+    返回 (scope, issue_window_meta, scope_mode)。
+    """
     want_slug = normalize_issue_slug(slug) or (slug or "").strip()
-    n = max(1, min(_MAX_ISSUE_LIMIT, int(issue_limit or _DEFAULT_ISSUE_LIMIT)))
     if want_slug:
         window = [
             iss
@@ -276,16 +296,22 @@ def _open_scope(
             role="viewer",
             date_all=False,
         )
-        return scope, window
-    date_from, date_to, window = published_window_for_latest(con, limit=n)
-    scope = AskScope(
-        channel="open_api",
-        role="viewer",
-        date_from=date_from,
-        date_to=date_to,
-        date_all=False,
-    )
-    return scope, list(window or [])
+        return scope, window, "slug"
+    if issue_limit is not None:
+        n = max(1, min(_MAX_ISSUE_LIMIT, int(issue_limit)))
+        date_from, date_to, window = published_window_for_latest(con, limit=n)
+        scope = AskScope(
+            channel="open_api",
+            role="viewer",
+            date_from=date_from,
+            date_to=date_to,
+            date_all=False,
+        )
+        return scope, list(window or []), "latest_n"
+    # 飞书默认：不设 date_from/date_to，由问句词法时间窗决定
+    meta_window = list(list_latest_published(con, limit=_META_WINDOW) or [])
+    scope = AskScope(channel="open_api", role="viewer", date_all=False)
+    return scope, meta_window, "feishu_default"
 
 
 def _pack_materials(contexts: list[dict], *, limit: int) -> list[dict[str, Any]]:
@@ -424,15 +450,8 @@ def query(
     if not q:
         return {"ok": False, "error": "question_required", "materials": []}
 
-    n_issues = max(
-        1,
-        min(
-            _MAX_ISSUE_LIMIT,
-            int(issue_limit if issue_limit is not None else _DEFAULT_ISSUE_LIMIT),
-        ),
-    )
     k = max(1, min(_MAX_TOP_K, int(top_k if top_k is not None else _DEFAULT_TOP_K)))
-    scope, window = _open_scope(con, issue_limit=n_issues, slug=slug)
+    scope, window, scope_mode = _open_scope(con, issue_limit=issue_limit, slug=slug)
 
     # 周报侧预算略多于 CRM，避免人脉条目淹没周报切片
     weekly_budget = max(1, (k * 2 + 2) // 3)
@@ -502,6 +521,13 @@ def query(
         "search_q": prepared.get("search_q") or q,
         "intent": intent_summary,
         "retrieval_mode": prepared.get("mode") or "",
+        "scope_mode": scope_mode,
+        "params": {
+            "issue_limit": issue_limit,
+            "top_k": k,
+            "include_crm": bool(include_crm),
+            "slug": (normalize_issue_slug(slug) or slug or "").strip(),
+        },
         "sources": {
             "weekly": n_weekly,
             "crm": n_crm,
@@ -519,6 +545,7 @@ def query(
         "mode": "intent_mixed_recall",
         "note": (
             "Materials may mix weekly RAG chunks/items and CRM hits. "
-            "Compose the answer yourself; Mesh does not write the final reply."
+            "Compose the answer yourself; Mesh does not write the final reply. "
+            "Omit issue_limit/top_k for Feishu-like defaults; pass them to override."
         ),
     }

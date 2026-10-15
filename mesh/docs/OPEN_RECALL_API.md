@@ -3,7 +3,8 @@
 > 更新：2026-10-15  
 > 给**对方自己的 AI**（Cursor / Claude / ChatGPT / 自建 Agent）用。  
 > Mesh：**意图理解 + 混检召回（周报 RAG + CRM）→ 材料包**。  
-> 对方 AI：**分析与成文**。
+> 对方 AI：**分析与成文**。  
+> **发给合作方的使用说明：** [`MESH_OPEN_MCP_USAGE.md`](./MESH_OPEN_MCP_USAGE.md)
 
 ---
 
@@ -57,7 +58,8 @@ curl -s https://mesh.geekpark.ai/api/v1/open/health \
 | 成文 | Mouth | **无** |
 
 `materials[]` 每条带 `source`：`weekly` | `crm`。  
-预算约 **周报 2/3 + CRM 1/3**，总条数 ≤ `top_k`。
+预算约 **周报 2/3 + CRM 1/3**，总条数 ≤ `top_k`（默认 100）。  
+限流：Open Key 默认约 **120/分钟**（`MESH_OPEN_API_RATE_PER_MIN`，与站内 Ask 的 40 分开）。
 
 ---
 
@@ -87,16 +89,18 @@ MESH_BASE_URL=https://mesh.geekpark.ai
 curl -s https://mesh.geekpark.ai/api/v1/open/query \
   -H "Authorization: Bearer <key>" \
   -H "Content-Type: application/json" \
-  -d '{"question":"公司最近发生了什么","issue_limit":8,"top_k":40,"include_crm":true}'
+  -d '{"question":"公司最近发生了什么","include_crm":true}'
 ```
 
 | 请求字段 | 说明 |
 |----------|------|
 | `question` / `q` / `query` | 用户原话（必填） |
-| `issue_limit` | 周报：最近 N 期，默认 `8`，最大 `8` |
-| `top_k` | 材料总上限（周报+CRM），默认 `40`，最大 `40` |
+| `issue_limit` | **可选**；不传 = 飞书默认（不硬锁最近 N 期）。传入则最近 N 期 Published（1～52） |
+| `top_k` | **可选**；默认 `100`（飞书侧预算接近），最大 `200` |
 | `slug` | 可选，锁周报单期 |
 | `include_crm` | 默认 `true`；`false` 只跑周报侧 |
+
+响应含 `scope_mode`：`feishu_default` | `latest_n` | `slug`，以及实际 `params`。
 
 ### 3.2 成功响应（形状）
 
@@ -176,8 +180,6 @@ curl -s https://mesh.geekpark.ai/api/v1/open/query \
     "name": "mesh_query",
     "arguments": {
       "question": "公司最近发生了什么",
-      "issue_limit": 8,
-      "top_k": 40,
       "include_crm": true
     }
   }

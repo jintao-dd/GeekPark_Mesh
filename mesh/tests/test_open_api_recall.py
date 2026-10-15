@@ -286,3 +286,18 @@ def test_query_merges_crm_materials(open_db, monkeypatch):
     assert crm_rows
     assert "Yu Su" in crm_rows[0]["title"]
     assert crm_rows[0]["section"].startswith("CRM")
+
+
+def test_query_default_scope_matches_feishu_mode(open_db):
+    """不传 issue_limit → feishu_default；传了 → latest_n。"""
+    con = open_db
+    out = recall.query(con, "公司最近发生了什么")
+    assert out["ok"] is True
+    assert out["scope_mode"] == "feishu_default"
+    assert out["params"]["issue_limit"] is None
+    assert out["params"]["top_k"] == 100
+
+    out2 = recall.query(con, "公司最近发生了什么", issue_limit=2, top_k=5)
+    assert out2["scope_mode"] == "latest_n"
+    assert out2["params"]["issue_limit"] == 2
+    assert out2["params"]["top_k"] == 5
