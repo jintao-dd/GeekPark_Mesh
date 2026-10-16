@@ -806,12 +806,6 @@ def _plain_text(issue: dict, data: dict, base_url: str) -> str:
         t.append(f"  {url}{sec['anchor']}")
     t += [
         "",
-        "在 Mesh 里搜问查：",
-    ]
-    for s in hooks["search_links"]:
-        t.append(f"  · {s['label']}")
-    t += [
-        "",
         f"访问 Mesh：{url}",
         f"往期：{base_url.rstrip('/')}/archive",
         "",

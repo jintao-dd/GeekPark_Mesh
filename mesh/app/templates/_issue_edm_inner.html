@@ -50,7 +50,7 @@
   </section>
 
   <section id="more">
-    <div class="sec-h"><div class="hrow"><img class="num" src="{{ sp() }}/assets/num_2.png" alt="2"><h2>其余四节，在 Mesh 里看</h2></div><p>邮件为摘要；完整内容与搜索问答请打开读者页。</p></div>
+    <div class="sec-h"><div class="hrow"><img class="num" src="{{ sp() }}/assets/num_2.png" alt="2"><h2>其余四节，在 Mesh 里看</h2></div><p>邮件为摘要；完整内容请打开读者页。</p></div>
     <div class="list">
       <div class="row"><div class="l">接触过的人和公司</div><div class="r">这段时间接触的人和公司。人名实名、公司实名；融资条款、金额、谈判立场不在此处。 <a href="{{ open_url('#who') }}">打开</a></div></div>
       <div class="row"><div class="l">关注了什么</div><div class="r">关注的领域、公司与人、技术、类型。 <a href="{{ open_url('#what') }}">打开</a></div></div>
@@ -61,9 +61,9 @@
 
   <section class="tail">
     <div class="card">
-      <p class="t edm-search-title">在 Mesh 里搜人、搜公司、搜关键词，或直接问一句话</p>
+      <p class="t edm-search-title">完整内容请在浏览器中打开本期周报</p>
       <div class="edm-cta">
-        <div class="search"><a class="calbtn pri" href="{{ open_url('?q=') }}">打开 Mesh 搜索</a></div>
+        <div class="search"><a class="calbtn pri" href="{{ open_url('') }}">打开本期</a></div>
         <div class="search"><a class="calbtn" href="{% if email_mode %}{{ base_url }}/archive{% else %}/archive{% endif %}">往期周报</a></div>
       </div>
     </div>

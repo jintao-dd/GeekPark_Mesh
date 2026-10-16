@@ -101,16 +101,6 @@
 </div>
 {% endfor %}
 
-{# —— 预搜索 —— #}
-<div style="font-size:34px;line-height:1.25;font-weight:800;color:#14382F;border-left:4px solid #0AA79F;padding-left:10px;margin-bottom:12px;">在 Mesh 里搜问查</div>
-<div style="margin-bottom:56px;font-size:15px;line-height:1.85;color:#3F4650;">
-{% for s in hooks.search_links %}
-<div style="margin:0 0 8px 0;">
-<a href="{{ base_url }}/{{ issue.slug }}?ask=1&amp;q={{ s.q }}" style="color:#0AA79F;font-weight:600;text-decoration:underline;word-wrap:break-word;">{{ s.label }}</a>
-</div>
-{% endfor %}
-</div>
-
 {# —— 主 CTA —— #}
 <div style="margin-bottom:24px;">
   <a href="{{ base_url }}/{{ issue.slug }}" style="display:block;padding:18px 20px;font-size:18px;line-height:1.35;font-weight:800;color:#ffffff;text-decoration:none;background-color:#14382F;text-align:center;word-wrap:break-word;">访问 Mesh →</a>

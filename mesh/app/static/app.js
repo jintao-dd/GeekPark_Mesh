@@ -53,7 +53,7 @@
     bar.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{bar.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');applyMode(sec,b.dataset.mode);}));
     applyMode(sec,'attn');});
 
-  // ===== 搜索弹窗：关键词（本期页内 + 跨期 FTS）/ AI 问答（真实调用）=====
+  // ===== 搜索弹窗：关键词（本期页内 + 跨期 FTS）；读者页已下线 AI 问答 Tab =====
   (function(){
     const modal=document.getElementById('modal');if(!modal)return;
     const mq=document.getElementById('mq'),mbody=document.getElementById('mbody');let tab='kw',timer=null;
@@ -74,19 +74,11 @@
       if(askAbort){try{askAbort.abort();}catch(_){ }askAbort=null;}
       ask._busy=false;
     }
-    function openModal(prefill,t){tab=t||tab;document.querySelectorAll('.mtabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));modal.classList.add('show');if(prefill!==undefined)mq.value=prefill;render();setTimeout(()=>mq.focus(),30);}
+    function openModal(prefill,_t){tab='kw';modal.classList.add('show');if(prefill!==undefined)mq.value=prefill;render();setTimeout(()=>mq.focus(),30);}
     function closeModal(){cancelAsk();modal.classList.remove('show');}
     async function render(){
       const q=mq.value.trim();
-      if(tab==='ai'){
-        let h='<div class="grp2" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>试试这样问</span><button type="button" id="aiNewChat" class="ghost" style="font-size:12px;padding:4px 10px">新对话</button></div><div class="ai-ex">'+AI_EX.map(x=>'<button data-q="'+esc(x)+'">'+esc(x)+'</button>').join('')+'</div>';
-        h+='<div class="grp2">输入问题后按回车提问；回答的每一句都会给出来源。追问会自动带上文。</div><div id="aiOut"></div>';
-        mbody.innerHTML=h;
-        mbody.querySelectorAll('.ai-ex button').forEach(b=>b.addEventListener('click',()=>{mq.value=b.dataset.q;ask();}));
-        const nb=document.getElementById('aiNewChat');
-        if(nb) nb.addEventListener('click',()=>meshAskNewSession().then(()=>{document.getElementById('aiOut').innerHTML='';mq.value='';mq.focus();}));
-        return;
-      }
+      // AI 问答 Tab 已下线；旧书签 ?ask=1 也只走关键词搜
       if(!q){mbody.innerHTML='<div class="grp2">输入即搜。本期结果可直接跳转；往期结果跳到对应期。</div>';return;}
       const hits=idx.filter(x=>x.text.toLowerCase().includes(q.toLowerCase())).slice(0,12);
       let h='<div class="grp2">本期 · '+hits.length+' 条</div><div class="res">'+(hits.map(x=>'<a class="it" href="#" data-i="'+x.i+'"><span class="k">'+esc(x.type)+'</span><span class="t">'+esc(x.title)+'</span><div class="sn">'+hl(x.text,q)+'</div></a>').join('')||'<div class="empty">本期无匹配</div>')+'</div>';
@@ -427,15 +419,7 @@
     }
     document.querySelectorAll('.search.big,.nav .search').forEach(bindSearchOpen);
     const nb=document.getElementById('navSbtn'); if(nb) nb.addEventListener('click',()=>openModal('','kw'));
-    document.querySelectorAll('.mtabs button').forEach(b=>b.addEventListener('click',()=>{
-      tab=b.dataset.tab;
-      document.querySelectorAll('.mtabs button').forEach(x=>x.classList.toggle('on',x===b));
-      if(tab!=='ai') cancelAsk();
-      render();
-      mq.focus();
-    }));
-    mq.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{if(tab==='kw')render();},180);});
-    mq.addEventListener('keydown',e=>{if(e.key==='Enter'&&tab==='ai'){e.preventDefault();ask();}});
+    mq.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{render();},180);});
     document.getElementById('mx').addEventListener('click',closeModal);
     modal.addEventListener('click',e=>{if(e.target===modal)closeModal();});
     // 后台页（/admin、.adm）禁用「/ 开搜索」：点按钮后焦点在 BUTTON 上，按 / 或误触会弹周报搜索框。
@@ -456,11 +440,10 @@
       e.preventDefault();
       openModal('','kw');
     });
-    // URL ?q= 打开搜索；?ask=1 则进 AI 问答并自动提问（EDM 预搜索链接）
+    // URL ?q= 打开关键词搜索（不再支持 ?ask=1 自动 AI 问答）
     // 后台也用 ?q=（问答质量筛选等），禁止在 /admin 自动弹搜索框。
     const urlParams=new URLSearchParams(location.search);
     const qp=urlParams.get('q');
-    const askAuto=urlParams.get('ask')==='1';
     const peek=urlParams.get('peek');
     const peekAt=urlParams.get('at')||'';
     if(peek){
@@ -469,21 +452,16 @@
       if(!target) target=idx.find(x=>x.text.toLowerCase().includes(peek.toLowerCase()));
       if(target) setTimeout(()=>jumpToHit(target),150);
     }else if(qp!==null && !isAdminUi){
-      if(askAuto){
-        openModal(qp,'ai');
-        setTimeout(()=>ask(),40);
-      }else{
-        openModal(qp,'kw');
-      }
+      openModal(qp,'kw');
     }
     // 往期弹层
     document.querySelectorAll('.calbtn[data-pop]').forEach(b=>{const pop=b.parentElement.querySelector('.pop');b.addEventListener('click',e=>{e.stopPropagation();const on=pop.classList.contains('show');document.querySelectorAll('.pop').forEach(p=>p.classList.remove('show'));document.querySelectorAll('.calbtn').forEach(x=>x.classList.remove('on'));if(!on){pop.classList.add('show');b.classList.add('on');}});});
     document.addEventListener('click',e=>{if(!e.target.closest('.search')){document.querySelectorAll('.pop').forEach(p=>p.classList.remove('show'));document.querySelectorAll('.calbtn').forEach(x=>x.classList.remove('on'));}});
   })();
 
-  // ===== 智能搜索入口：占位文案轮播 =====
+  // ===== 搜索入口：占位文案轮播（仅关键词，无 AI 问答）=====
   (function(){const inp=document.querySelector('.hero .search.big input');if(!inp)return;
-    const P=CFG.placeholders||['搜人：韩乾源、Lilyann、王小川…','搜公司：破壳创智、vivo、Armaro Capital…','搜关键词：具身智能、AI 助听器、峰谷定价…','问一句：哪些硬件公司编辑部接触过、Founder Park 还没接触？','问一句：最近哪些海外接触国内还没有部门跟进？'];
+    const P=CFG.placeholders||['搜人：韩乾源、Lilyann、王小川…','搜公司：破壳创智、vivo、Armaro Capital…','搜关键词：具身智能、AI 助听器、峰谷定价…'];
     let i=0,c=0,dir=1,t;const mm=window.matchMedia('(prefers-reduced-motion: reduce)');
     if(mm.matches){inp.placeholder=P[3];return;}
     function step(){if(document.activeElement===inp||inp.value){t=setTimeout(step,800);return;}
