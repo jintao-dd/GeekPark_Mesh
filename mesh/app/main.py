@@ -900,19 +900,24 @@ def archive(request: Request):
 
 @app.get("/api/search")
 def api_search(request: Request, q: str = "", slug: str = ""):
+    """读者页关键词搜索：跨已索引各期。
+
+    前端「本期」走页内 DOM；「往期」用本接口。勿走 Ask retrieve+slug，
+    否则 FTS 会被锁成当期，往期永远为空。
+    """
     auth.require(request, "viewer")
     q = (q or "").strip()
     if not q:
         return {"hits": []}
+    cur = (slug or "").strip()
     con = db.connect()
     try:
-        cookie = auth.current_user(request)
-        user = auth.ask_user(con, cookie) if cookie else None
-        scope = ask_scope.resolve(con, user, {"slug": slug})
-        search_q = ask_query.retrieval_query(q, [])
-        _, rows, _ = retriever.retrieve(con, search_q, scope)
+        # 不锁期号；cur 只用于把当期结果略排前（前端仍会剔出「往期」区）
+        rows = search.fts_search(con, q, slug="", limit=40)
     finally:
         con.close()
+    if cur:
+        rows.sort(key=lambda h: (0 if (h.get("issue_slug") or "") == cur else 1,))
     for h in rows:
         h.pop("body", None)
     return {"hits": rows}
