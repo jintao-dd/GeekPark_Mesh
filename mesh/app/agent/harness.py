@@ -7,7 +7,6 @@ from .models import AgentEnvelope
 from .observability import attach_observability, new_request_id, timed_run
 from .runtime import handle_message
 
-
 def envelope_from_payload(payload: dict[str, Any]) -> AgentEnvelope:
     p = payload or {}
     return AgentEnvelope(
@@ -37,8 +36,10 @@ def run_harness(con, payload: dict[str, Any]) -> dict[str, Any]:
     answer, latency_ms = timed_run(handle_message, con, env)
     d = answer.to_dict()
     # 质量采集：只记真实飞书流量；harness/评测默认不落（防污染），需 MESH_QA_LOG_EVAL=1
+    # 使用偏好：MESH_USAGE_PREF=1 时 harness 也可沉淀（不写 qa_log，避免污染）
     try:
         from .. import qa_log
+        from . import usage_prefs as upref
 
         if qa_log.should_record(env.channel):
             qa_log.record_answer(
@@ -50,6 +51,9 @@ def run_harness(con, payload: dict[str, Any]) -> dict[str, Any]:
                 request_id=request_id,
             )
             con.commit()
+        elif upref.enabled() and not d.get("refused"):
+            if upref.observe_from_envelope(con, envelope=p, question=env.text):
+                con.commit()
     except Exception:
         pass
     # 透传检索命中到 observability（若 adapter 写入 trace）
