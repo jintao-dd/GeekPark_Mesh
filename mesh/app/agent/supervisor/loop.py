@@ -310,6 +310,16 @@ def handle_turn(
     except Exception:
         pass
 
+    # 个人使用偏好（跨 session；MESH_USAGE_PREF 默认关 → 空块，零影响）
+    try:
+        from .. import usage_prefs as upref
+
+        usage_block = upref.prompt_block_for(identity)
+        if usage_block:
+            company_block += "\n\n" + usage_block
+    except Exception:
+        pass
+
     # 用户会话偏好（说短点 / 像同事）：进成文上下文
     try:
         pref = str(getattr(session, "colleague_pref", "") or "").strip()

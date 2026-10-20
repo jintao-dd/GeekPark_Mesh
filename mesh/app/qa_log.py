@@ -311,7 +311,7 @@ def record_answer(
         intent = str(ans.get("intent") or "")
         from .db_conn import insert_id
 
-        return insert_id(
+        rid = insert_id(
             con,
             """INSERT INTO agent_qa_log(
                  request_id, source, channel, feishu_open_id, mesh_user_id, session_id, chat_id,
@@ -342,6 +342,17 @@ def record_answer(
                 _slim_trace(trace),
             ),
         )
+        # 个人使用偏好：默认 MESH_USAGE_PREF=0 → 立即返回，不写 prefs
+        try:
+            from .agent import usage_prefs as upref
+
+            if upref.enabled() and channel in _FEISHU_CHANNELS and not ans.get("refused"):
+                upref.observe_from_envelope(
+                    con, envelope=env, question=question or ""
+                )
+        except Exception as pref_err:
+            _log.debug("usage_prefs observe skipped: %s", pref_err)
+        return rid
     except Exception as e:
         _log.warning("qa_log record failed: %s", e)
         try:
@@ -678,7 +689,10 @@ def set_feedback(
     note: str = "",
     by: str = "",
 ) -> bool:
-    """人工标注 good/bad（空字符串=清除）。"""
+    """人工标注 good/bad（空字符串=清除）。
+
+    若 ``MESH_USAGE_PREF=1``，同步巩固/记录个人使用偏好；默认关则仅写 feedback 列。
+    """
     fb = (feedback or "").strip().lower()
     if fb not in ("", FEEDBACK_OK, FEEDBACK_BAD):
         return False
@@ -687,4 +701,26 @@ def set_feedback(
         "feedback_at=datetime('now') WHERE id=?",
         (fb or None, (note or "")[:500], (by or "")[:64], int(turn_id)),
     )
+    if fb in (FEEDBACK_OK, FEEDBACK_BAD):
+        try:
+            from .agent import usage_prefs as upref
+
+            if upref.enabled():
+                row = con.execute(
+                    "SELECT feishu_open_id, mesh_user_id, question FROM agent_qa_log "
+                    "WHERE id=? LIMIT 1",
+                    (int(turn_id),),
+                ).fetchone()
+                if row:
+                    r = dict(row) if hasattr(row, "keys") else {}
+                    upref.apply_feedback(
+                        con,
+                        feishu_open_id=str(r.get("feishu_open_id") or ""),
+                        mesh_user_id=r.get("mesh_user_id"),
+                        feedback=fb,
+                        question=str(r.get("question") or ""),
+                        note=note or "",
+                    )
+        except Exception as pref_err:
+            _log.debug("usage_prefs feedback skipped: %s", pref_err)
     return True

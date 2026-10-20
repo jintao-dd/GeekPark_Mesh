@@ -474,6 +474,12 @@ def migrate(con):
         except Exception:
             pass
         try:
+            from .agent import usage_prefs as _usage_prefs
+
+            _usage_prefs.ensure_schema(con)
+        except Exception:
+            pass
+        try:
             set_setting(con, "schema_version", SCHEMA_VERSION)
         except Exception:
             pass
@@ -580,6 +586,12 @@ def migrate(con):
         from . import qa_log
 
         qa_log.ensure_schema(con)
+    except Exception:
+        pass
+    try:
+        from .agent import usage_prefs as _usage_prefs
+
+        _usage_prefs.ensure_schema(con)
     except Exception:
         pass
     for ddl in (
