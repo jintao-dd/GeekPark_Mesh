@@ -1024,15 +1024,23 @@ def _env_int(name: str, default: int, *, lo: int, hi: int) -> int:
 
 
 def answer_max_tokens() -> int:
-    return _env_int("MESH_ANSWER_MAX_TOKENS", 700, lo=200, hi=2000)
+    # 1M 级窗口下适当放宽成文长度；仍可用 env 回调
+    return _env_int("MESH_ANSWER_MAX_TOKENS", 1200, lo=200, hi=4000)
 
 
 def answer_ctx_limit() -> int:
-    return _env_int("MESH_ANSWER_CTX_N", 6, lo=3, hi=12)
+    # 旧默认 6 偏瘦；抬到 16 让更多证据进成文（env 可再调）
+    return _env_int("MESH_ANSWER_CTX_N", 16, lo=3, hi=40)
 
 
 def answer_body_chars() -> int:
-    return _env_int("MESH_ANSWER_BODY_CHARS", 280, lo=40, hi=600)
+    # 旧默认 280 易砍碎原文；抬到 1200 保留更多材料细节
+    return _env_int("MESH_ANSWER_BODY_CHARS", 1200, lo=40, hi=4000)
+
+
+def answer_prompt_chars() -> int:
+    """成文 user 侧「可用记录」JSON 字符预算（在模型窗口预算内再封顶）。"""
+    return _env_int("MESH_ANSWER_PROMPT_CHARS", 48000, lo=9000, hi=200000)
 
 
 def pack_answer_contexts(contexts: list[dict] | None, *, limit: int | None = None) -> list[dict]:
@@ -1110,8 +1118,8 @@ def _qa_prompt(
     )
     temporal = f"\n\n{temporal_block.strip()}\n" if (temporal_block or "").strip() else ""
     packed = pack_answer_contexts(contexts)
-    # Answer 专用字符预算：显著低于抽取任务，避免把窗口塞满
-    ans_budget = min(budget(reserve=28000), 9000)
+    # 在模型窗口预算内投喂材料；默认约 48k 字（相对旧 9k 明显放宽）
+    ans_budget = min(budget(reserve=28000), answer_prompt_chars())
     user = (
         f"问题：{question}\n\n{time_anchor}{temporal}\n{mode_hint}{hist_block}\n\n"
         f"可用记录（每条含 期号/章节/标题/内容）：\n"

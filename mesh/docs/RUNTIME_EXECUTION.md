@@ -30,8 +30,8 @@ request → cheap route (Temporal/Guard/Structured)
 
 | 通道 | 默认 |
 |------|------|
-| Answer max_tokens | `MESH_ANSWER_MAX_TOKENS=700` |
-| Answer Top-N / body | `MESH_ANSWER_CTX_N=6` · `MESH_ANSWER_BODY_CHARS=280` |
+| Answer max_tokens | `MESH_ANSWER_MAX_TOKENS=1200` |
+| Answer Top-N / body / prompt | `MESH_ANSWER_CTX_N=16` · `MESH_ANSWER_BODY_CHARS=1200` · `MESH_ANSWER_PROMPT_CHARS=48000` |
 | Answer system | `qa.md` + 精简运行时约束（不再整份塞 00_base_rules） |
 | Semantic max_tokens | `MESH_SEMANTIC_MAX_TOKENS=160` |
 | Semantic snips | `MESH_SEMANTIC_SNIP_N=5` × `MESH_SEMANTIC_SNIP_CHARS=150` |
