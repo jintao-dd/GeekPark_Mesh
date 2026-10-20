@@ -39,9 +39,12 @@ def test_clear_preview_gate_on_edit():
     assert out.get("_preview_gate_stale") is True
 
 
-def test_edit_path_invalidates_gate():
-    assert edit_invalidates_preview_gate("relations.0.title")
-    assert edit_invalidates_preview_gate("lead")
+def test_edit_path_does_not_invalidate_gate():
+    """审校改字/改卡不应作废门禁，否则编辑完无法上线。"""
+    assert not edit_invalidates_preview_gate("relations.0.title")
+    assert not edit_invalidates_preview_gate("lead")
+    assert not edit_invalidates_preview_gate("question")
+    assert not edit_invalidates_preview_gate("kpis.0.n")
     assert not edit_invalidates_preview_gate("_internal.foo")
 
 

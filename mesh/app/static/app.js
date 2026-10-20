@@ -518,7 +518,7 @@
       try{
         const j=await r.json();
         if(j && j.preview_gate_stale){
-          say('稿件已改，预览门禁已失效——请重新生成预览后再发布', 6000);
+          say('素材结构已变，预览门禁失效——请重新生成预览后再发布（普通改字不会触发）', 6000);
         }
       }catch(_){}
       return true;
@@ -657,7 +657,7 @@
             const j=await r.json().catch(()=>({}));
             if(!r.ok){say('新增失败：'+(j.detail||j.error||r.status));return;}
             if(j.preview_gate_stale){
-              say('稿件已改，预览门禁已失效——请重新生成预览后再发布', 6000);
+              say('素材结构已变，预览门禁失效——请重新生成预览后再发布（普通改字不会触发）', 6000);
             }
             const idx=j.index;
             const card=j.card||{};

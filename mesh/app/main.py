@@ -2873,7 +2873,7 @@ def save_draft(request: Request, slug: str, draft: str = Form(...)):
     except Exception as e:
         return _flash_redirect(f"/admin/issue/{slug}?step=2", f"JSON 格式有误：{e}")
     data.pop("_stale", None)
-    data = _clear_preview_gate(data)
+    # 人工保存草稿 ≠ 结构性变更：保留 _preview_gate_ok，改完可直接上线
     con = db.connect()
     r = con.execute("SELECT id, draft_json FROM issues WHERE slug=?", (slug,)).fetchone()
     if not r:
@@ -2998,7 +2998,7 @@ def api_add_card(request: Request, payload: dict):
             data = sync_kpis_from_data(data)
         except Exception:
             pass
-    data = _clear_preview_gate(data)
+    # 人工加卡属于审校编辑，不作废预览门禁
     con.execute(
         f"UPDATE issues SET {col}=?, updated_at=? WHERE id=?",
         (json.dumps(data, ensure_ascii=False), datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), r["id"]),

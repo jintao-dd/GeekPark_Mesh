@@ -41,7 +41,7 @@
     <p class="note" id="buildingNote" style="color:#B45309;margin-top:8px">后台仍在生成要点卡 / 草稿 / 关系。可先浏览；完成后将自动刷新。生成完成前请暂缓大改（可能被覆盖）。确认上线需等生成完成。</p>
     {% endif %}
     {% if preview and preview_gate_stale %}
-    <p class="note" id="gateStaleNote" style="color:#B45309;margin-top:8px">稿面已改动，进预览检查已失效。请回素材页重新点「生成预览」后再上线。</p>
+    <p class="note" id="gateStaleNote" style="color:#B45309;margin-top:8px">素材已重新挖掘或结构变更，进预览检查已失效。请回素材页重新点「生成预览」后再上线。人工改字不影响上线。</p>
     {% endif %}
     {% if preview and dup_rel_warnings %}
     <p class="note" id="dupRelNote" style="color:#B45309;margin-top:8px">有 {{ dup_rel_warnings }} 张疑似重复的关系卡（已标 Warning），请发布前确认保留哪些。</p>

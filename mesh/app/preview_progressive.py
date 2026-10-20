@@ -5,7 +5,8 @@
 1. 结构性闸门通过后即可写骨架 draft，标 ``_preview_partial_ready``，允许进预览页。
 2. 后台继续：要点卡 → 周报壳 → 关系；期间 ``_preview_building=True``，``_preview_gate_ok`` 未置。
 3. 全部完成后才 ``_preview_gate_ok=True`` 并清除 building；上线仍只认 gate_ok。
-4. 改稿仍走 clear_preview_gate；生成中大改可能被最终落库覆盖（UI 提示）。
+4. 人工改稿保留 gate（可直接上线）；挖掘/重抽等结构性变更走 clear_preview_gate。
+   生成中大改可能被最终落库覆盖（UI 提示）。
 """
 from __future__ import annotations
 

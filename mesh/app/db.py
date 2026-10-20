@@ -1484,7 +1484,10 @@ def prune_old_logs(con, *, ask_days: int = 180, push_days: int = 90) -> dict:
 # 挖掘或重生成卡片后，强制要求重新「生成周报草稿」。
 # 渐进预览骨架期间：若仍在 building，不打 _stale，避免进页瞬间被 draft_is_ready 判死。
 def mark_draft_stale(con, issue_id: int) -> None:
-    """挖掘或重生成卡片后，强制要求重新「生成周报草稿」。"""
+    """挖掘或重生成卡片后：草稿标 stale，并作废预览门禁（须再点「生成预览」）。
+
+    人工改稿不走这里；只有结构性数据变更才清 gate。
+    """
     row = con.execute("SELECT draft_json FROM issues WHERE id=?", (issue_id,)).fetchone()
     if not row or not row["draft_json"]:
         return
@@ -1494,9 +1497,21 @@ def mark_draft_stale(con, issue_id: int) -> None:
         return
     if data.get("_preview_building") or data.get("_preview_partial_ready"):
         return
-    if data.get("_stale"):
+    changed = False
+    if not data.get("_stale"):
+        data["_stale"] = True
+        changed = True
+    try:
+        from .preview_gate_state import clear_preview_gate
+
+        before_ok = bool(data.get("_preview_gate_ok"))
+        data = clear_preview_gate(data)
+        if before_ok or data.get("_preview_gate_stale"):
+            changed = True
+    except Exception:
+        pass
+    if not changed:
         return
-    data["_stale"] = True
     con.execute("UPDATE issues SET draft_json=? WHERE id=?", (json.dumps(data, ensure_ascii=False), issue_id))
 
 # ---------- 主体登记（用于"首次进入记录"）----------
