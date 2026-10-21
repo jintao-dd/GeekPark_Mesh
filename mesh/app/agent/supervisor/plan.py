@@ -313,6 +313,95 @@ def strip_crm_for_company_internal(
     return list(steps or [])
 
 
+def _internal_colleague_names(
+    resolved_people: list[Any] | None, user_text: str
+) -> list[str]:
+    """花名册/通讯录同事名（已解析优先；否则从问句 resolve）。"""
+    from .. import person_resolve as pr
+
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(name: str) -> None:
+        n = (name or "").strip()
+        if not n or n in seen:
+            return
+        if not pr.filter_known_people([n]):
+            return
+        seen.add(n)
+        out.append(n)
+
+    for h in resolved_people or []:
+        if isinstance(h, dict):
+            _add(str(h.get("canonical") or h.get("name") or ""))
+        else:
+            _add(str(getattr(h, "canonical", "") or getattr(h, "name", "") or ""))
+    if out:
+        return out[:8]
+    try:
+        res = pr.resolve_people_in_text(user_text or "")
+        hits = list(getattr(res, "hits", None) or [])
+    except Exception:
+        hits = []
+    for h in hits:
+        if isinstance(h, dict):
+            _add(str(h.get("canonical") or h.get("name") or ""))
+        else:
+            _add(str(getattr(h, "canonical", "") or getattr(h, "name", "") or ""))
+    return out[:8]
+
+
+def ensure_ask_for_resolved_colleagues(
+    steps: list[PlanStep],
+    user_text: str,
+    *,
+    resolved_people: list[Any] | None = None,
+) -> tuple[list[PlanStep], dict[str, Any]]:
+    """内部同事已点名且计划缺 ask.published 时补周报检索。
+
+    典型误规划：「连冉和 Mike 的沟通」只跑 crm.search——我方沟通人在周报/条目侧，
+    CRM 空或噪声不应结案。有 CRM 时并行补 ask；无 CRM 但已点名同事且无任何 ask 也补。
+    """
+    info: dict[str, Any] = {"ask_ensured": False, "colleagues": []}
+    out = list(steps or [])
+    tools = {(s.tool or "").strip() for s in out}
+    if "ask.published" in tools or "ask.relations_summary" in tools:
+        return out, info
+    colleagues = _internal_colleague_names(resolved_people, user_text)
+    if not colleagues:
+        return out, info
+    info["colleagues"] = list(colleagues)
+    # 已有其它检索且完全没碰 CRM：信任 planner（如纯 directory）
+    has_other = any(
+        t.startswith("feishu.") or t.startswith("ask.") or t == "context.list_issues"
+        for t in tools
+    )
+    if "crm.search" not in tools and has_other:
+        return out, info
+    q = (user_text or "").strip()[:160] or "、".join(colleagues)
+    sid = "ask_colleague"
+    used = {s.id for s in out}
+    if sid in used:
+        sid = "ask_colleague_1"
+    out.insert(
+        0,
+        PlanStep(
+            id=sid,
+            worker=resolve_worker("ask.published", {"query": q}),
+            tool="ask.published",
+            args={"query": q},
+            parallel_group="evidence",
+        ),
+    )
+    info["ask_ensured"] = True
+    log.info(
+        "planner ensured ask.published for colleagues=%s q=%s",
+        ",".join(colleagues[:4]),
+        q[:80],
+    )
+    return out, info
+
+
 def ensure_crm_evidence_steps(
     steps: list[PlanStep], user_text: str
 ) -> tuple[list[PlanStep], dict[str, Any]]:
@@ -592,7 +681,10 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     args.mode：auto|person|company|recent|take|stats|cross —— 你按语义选：
       · 计数/规模/一共多少人、多少家公司 → stats；
       · 与周报/其它团队对照、是否重叠、谁也在接触同一批人、撞车 → cross；
-      · 沟通详情/最近跟进/见了谁 → take 或 recent（系统以 Takes 为主）；
+      · **对外**沟通详情/最近跟进/见了谁（思琪侧/硅谷 BD/人脉库对象）→ take 或 recent；
+      · **内部同事**作为我方沟通人/对接人的沟通记录（如「某同事和某某的沟通」）→
+        **主源 ask.published**（周报过闸条目含填报人/我方沟通人）；可并行 crm.search 作分栏，
+        禁止只跑 CRM 后用「CRM 没命中」结案；
       · 其余找人/找公司 → person|company 或 auto。
     mode=stats 时给 args.metric：people_archive|people_touched|companies|takes。
       people_touched = 按 Takes 去重（排除尚未联系），不是 Interactions。
@@ -731,11 +823,14 @@ def work_memory_block(
             "禁止答「没有叫该花名的人」。directory 的 keyword 可用全名。"
         )
         q0 = (user_text or "").strip()
+        lines.append(
+            "已解析内部同事时：涉及其沟通/对接/近期详情 → 主步骤必须 ask.published（全名），"
+            "可并行 crm.search 作对外分栏；禁止只用 CRM 空结果或无关 Takes 结案；"
+            "周报/飞书真空就如实说空，不要改口成 CRM 人脉清单。"
+        )
         if re.search(r"(他们|她们|他俩|这俩|这两人|对接|动态|关注)", q0):
             lines.append(
-                "本问在追已解析的内部同事：主步骤用 ask.published（全名），"
-                "可辅 feishu.search；禁止用思琪侧近期无关 Takes 名单顶替主答；"
-                "周报/飞书真空就如实说空，不要改口成 CRM 人脉清单。"
+                "本问在追已解析的内部同事（指代/对接）：检索 query 用全名。"
             )
 
     # 周报团队花名册：让 planner 能区分「问句里的队名」与「要查 CRM 底库」。
@@ -957,6 +1052,11 @@ def plan_turn(
         fb_steps = normalize_crm_steps(fb_steps)
         if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
             meta["crm_evidence_ensure"] = ensure_info
+        fb_steps, col_info = ensure_ask_for_resolved_colleagues(
+            fb_steps, q, resolved_people=resolved_people
+        )
+        if col_info.get("ask_ensured"):
+            meta["colleague_ask_ensure"] = col_info
         fb_steps = strip_crm_for_company_internal(
             fb_steps, retrieve_scope=fb_scope, user_text=q
         )
@@ -1033,6 +1133,15 @@ def plan_turn(
         if ensure_info.get("crm_ensured") or ensure_info.get("ask_ensured"):
             meta["crm_evidence_ensure"] = ensure_info
             steps = normalize_crm_steps(steps)
+            if mode == "speak":
+                mode = "work"
+    # 内部同事已点名但只有 CRM / 无周报 → 强制补 ask.published
+    if mode not in ("refuse", "confirm_write", "cancel_write", "prepare_write"):
+        steps, col_info = ensure_ask_for_resolved_colleagues(
+            steps, q, resolved_people=resolved_people
+        )
+        if col_info.get("ask_ensured"):
+            meta["colleague_ask_ensure"] = col_info
             if mode == "speak":
                 mode = "work"
     # company 内部总览：无对外库信号时剥掉误加 CRM（字段门）

@@ -106,3 +106,52 @@ def test_verify_goal_uncovered_company_needs_published():
     assert v["want_replan"] is True
     assert v["replan_reason"] == "goal_uncovered_company_need_published"
     assert "ask.published" in v["unused_sources"]
+
+
+def test_ensure_ask_when_colleague_and_crm_only():
+    """点名内部同事但计划只有 CRM → 强制补 ask.published。"""
+    from app.agent.supervisor.plan import ensure_ask_for_resolved_colleagues
+    from app.agent.supervisor.types import PlanStep
+    from app.agent.supervisor.workers import resolve_worker
+
+    crm_args = {"query": "连冉和mike", "mode": "take"}
+    steps = [
+        PlanStep(
+            id="s1",
+            worker=resolve_worker("crm.search", crm_args),
+            tool="crm.search",
+            args=crm_args,
+            parallel_group="evidence",
+        )
+    ]
+    people = [SimpleNamespace(canonical="连冉", alias="连冉", source="roster")]
+    out, info = ensure_ask_for_resolved_colleagues(
+        steps, "想了解下连冉和mike的近期沟通详情", resolved_people=people
+    )
+    assert info.get("ask_ensured") is True
+    assert "连冉" in (info.get("colleagues") or [])
+    tools = [s.tool for s in out]
+    assert "ask.published" in tools
+    assert "crm.search" in tools
+
+
+def test_ensure_ask_skips_when_ask_already_present():
+    from app.agent.supervisor.plan import ensure_ask_for_resolved_colleagues
+    from app.agent.supervisor.types import PlanStep
+    from app.agent.supervisor.workers import resolve_worker
+
+    args = {"query": "连冉"}
+    steps = [
+        PlanStep(
+            id="s1",
+            worker=resolve_worker("ask.published", args),
+            tool="ask.published",
+            args=args,
+        )
+    ]
+    people = [SimpleNamespace(canonical="连冉", alias="连冉")]
+    out, info = ensure_ask_for_resolved_colleagues(
+        steps, "连冉最近沟通", resolved_people=people
+    )
+    assert info.get("ask_ensured") is False
+    assert len(out) == 1
