@@ -467,15 +467,51 @@ def test_ensure_material_links_reinjects_named_on_false_deny():
     assert "robot" not in out
 
 
-def test_ensure_material_links_appends_when_title_named():
-    """成文点名材料标题 → 补链；不依赖发稿/列表问法。"""
+def test_ensure_material_links_appends_when_title_named_and_wants_links():
+    """用户要链 + 成文点名材料标题 → 补链。"""
     materials = (
         "[《Conversation with Eric Pan》](https://about.geekpark.net/eric-pan/)"
     )
     ans = "英文站最近发了《Conversation with Eric Pan》专访。"
-    out = mouth.ensure_material_links(ans, materials, "随便问问")
+    out = mouth.ensure_material_links(ans, materials, "把链接留下来，我要转发")
     assert "about.geekpark.net/eric-pan" in out
     assert "Conversation with Eric Pan" in out
+
+
+def test_ensure_material_links_no_append_without_link_ask():
+    """没要链时，即使点名标题（含反例）也不文末挂链。"""
+    materials = (
+        "- [《Flowtica》](https://geek.feishu.cn/wiki/AAA)\n"
+        "- [《源策未来》](https://geek.feishu.cn/minutes/BBB)\n"
+        "- [《Taks》](https://geek.feishu.cn/minutes/CCC)\n"
+    )
+    ans = (
+        "编辑部近期热点沟通（Taks/Rex、源策未来、Flowtica 等）"
+        "这几条都没有 CES 相关内容。"
+    )
+    out = mouth.ensure_material_links(
+        ans, materials, "编辑部近期有沟通过关于ces相关的吗"
+    )
+    assert out == ans
+    assert "geek.feishu.cn" not in out
+
+
+def test_ensure_material_links_skips_counterexample_even_when_wants():
+    """要链时也不要把「都没有 CES」的反例标题挂成文末列表。"""
+    materials = (
+        "- [《Flowtica》](https://geek.feishu.cn/wiki/AAA)\n"
+        "- [《CES 视频计划》](https://geek.feishu.cn/wiki/CES)\n"
+    )
+    ans = (
+        "编辑部近期热点沟通（Flowtica 等）都没有 CES；"
+        "品牌创意有 CES 视频筹备。"
+    )
+    out = mouth.ensure_material_links(
+        ans, materials, "把链接留下来", need_urls=True
+    )
+    assert "wiki/AAA" not in out
+    assert "wiki/CES" not in out  # 未点名标题
+    assert out == ans
 
 
 def test_ensure_material_links_noop_when_already_linked():
@@ -496,7 +532,9 @@ def test_ensure_material_links_fills_named_title_when_partial_links():
         "- [《Wang》](https://about.geekpark.net/wang/)\n"
         "- 《Conversation with Eric Pan》 —— URL 被截断\n"
     )
-    out = mouth.ensure_material_links(ans, materials, "英文站就一条吗")
+    out = mouth.ensure_material_links(
+        ans, materials, "英文站就一条吗", need_urls=True
+    )
     assert "about.geekpark.net/eric-pan" in out
     assert "about.geekpark.net/wang" in out
 

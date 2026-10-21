@@ -451,10 +451,11 @@ def ensure_material_links(
     *,
     need_urls: bool = False,
 ) -> str:
-    """材料驱动补链：仅当成文已点名材料里带完整 URL 的标题时回填。
+    """材料驱动补链：仅当用户要链 / need_urls，且成文已点名材料标题时回填。
 
-    不按问法盲填；不编造。need_urls 或问句要链 + 假否认时，只替换点名标题对应材料链。
-    材料无链时原样返回（允许诚实无链）。
+    不按问法盲填；不编造。用户没要链时，即使成文点名了标题也**不**文末挂链
+    （避免 CES 题把「不涉及」的 Flowtica 等反例标题甩成可点列表）。
+    假否认 + 要链时，用点名标题对应材料链替换否认段。
     """
     ans = (answer or "").strip()
     links = extract_material_md_links(materials)
@@ -462,9 +463,12 @@ def ensure_material_links(
         return ans
     q = user_text or ""
     wants = bool(need_urls) or bool(_LINK_ASK_RE.search(q))
+    if not wants:
+        # 没要链：禁止文末盲挂；成文里已有的链保留不动
+        return ans
     denies = bool(_LINK_DENY_RE.search(ans))
 
-    # 只取「答复里已点名」的材料链
+    # 只取「答复里已点名」的材料链；反例点名（「都不涉及 CES」）跳过
     picked: list[tuple[str, str]] = []
     for title, url in links:
         if url_is_placeholder(url):
@@ -473,12 +477,19 @@ def ensure_material_links(
             continue
         key = title.replace("《", "").replace("》", "").strip()
         key20 = key[:20] if key else ""
+        hit = False
         if key20 and key20 in ans:
-            picked.append((title, url))
+            hit = True
+        else:
+            words = [w for w in re.split(r"\s+", key) if len(w) > 3][:3]
+            if words and all(w in ans for w in words[:2]):
+                hit = True
+                key20 = words[0]
+        if not hit:
             continue
-        words = [w for w in re.split(r"\s+", key) if len(w) > 3][:3]
-        if words and all(w in ans for w in words[:2]):
-            picked.append((title, url))
+        if key20 and _title_mentioned_as_counterexample(ans, key20):
+            continue
+        picked.append((title, url))
     if not picked:
         return ans
 
@@ -492,9 +503,27 @@ def ensure_material_links(
         return f"- [{t}]({url})"
 
     block = "\n".join(_md_line(t, u) for t, u in picked)
-    if wants and denies:
+    if denies:
         return f"材料里可转发的文章链接：\n{block}"
     return (ans + "\n\n" + block).strip() if ans else block
+
+
+def _title_mentioned_as_counterexample(ans: str, key: str) -> bool:
+    """点名仅作反例/排除（如「Flowtica 等都不涉及 CES」）→ 不要挂其链。"""
+    k = (key or "").strip()
+    if not k or k not in (ans or ""):
+        return False
+    if re.search(
+        rf"{re.escape(k)}.{{0,60}}(?:都没有|并不?涉及|不涉及|无关|未提及)",
+        ans or "",
+    ):
+        return True
+    if re.search(
+        rf"(?:不涉及|无关|未提及|都没有).{{0,40}}{re.escape(k)}",
+        ans or "",
+    ):
+        return True
+    return False
 
 
 # 成文/兜底里偶发泄漏的内部脚手架（检索说明、分栏套话）
