@@ -514,6 +514,28 @@ def test_ensure_material_links_skips_counterexample_even_when_wants():
     assert out == ans
 
 
+def test_ensure_material_links_does_not_wipe_count_answer():
+    """计数成文里顺带说『有的没链』→ 不得整段换成链接列表。"""
+    materials = (
+        "- [《源策未来》](https://geek.feishu.cn/minutes/BBB)\n"
+        "- [《Flowtica》](https://geek.feishu.cn/wiki/AAA)\n"
+    )
+    ans = (
+        "编辑部本期能对上「有妙记/文档」的沟通大约 3 条："
+        "源策未来、Flowtica，以及 VibeSay（源表没带链接，没法凭空生成 URL）。"
+        "另有若干只有标题、无 http 的速记，未计入可点链接。"
+    )
+    out = mouth.ensure_material_links(
+        ans,
+        materials,
+        "编辑部一共有多少个沟通信息有妙记或者文档？",
+        need_urls=True,
+    )
+    assert "大约 3 条" in out or "3 条" in out
+    assert not out.startswith("材料里可转发")
+    assert "源策未来" in out
+
+
 def test_ensure_material_links_noop_when_already_linked():
     materials = "[《A》](https://about.geekpark.net/a/)"
     ans = "有一篇：[《A》](https://about.geekpark.net/a/)"

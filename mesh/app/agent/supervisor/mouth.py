@@ -444,6 +444,24 @@ def honest_no_url_ok(answer: str, materials: str) -> bool:
     )
 
 
+def _answer_mostly_link_deny(ans: str) -> bool:
+    """答复是否几乎全是「没链」套话（可整段替换）；有计数/列表事实则否。"""
+    t = (ans or "").strip()
+    if not t or not _LINK_DENY_RE.search(t):
+        return False
+    # 去掉否认套话后仍有足够正文 → 不是「纯否认」
+    stripped = _LINK_DENY_RE.sub(" ", t)
+    stripped = re.sub(r"\s+", "", stripped)
+    if len(stripped) >= 48:
+        return False
+    # 有计数/分条痕迹 → 保留成文
+    if re.search(r"\d+\s*条|\d+\s*个|一共|大约", t):
+        return False
+    if len(t) > 220:
+        return False
+    return True
+
+
 def ensure_material_links(
     answer: str,
     materials: str,
@@ -455,14 +473,16 @@ def ensure_material_links(
 
     不按问法盲填；不编造。用户没要链时，即使成文点名了标题也**不**文末挂链
     （避免 CES 题把「不涉及」的 Flowtica 等反例标题甩成可点列表）。
-    假否认 + 要链时，用点名标题对应材料链替换否认段。
+    假否认 + 要链：仅当答复几乎全是「没链」套话时整段替换；否则保留正文文末补链
+    （避免「一共多少条有妙记」被盖成两条链接）。
     """
     ans = (answer or "").strip()
     links = extract_material_md_links(materials)
     if not links:
         return ans
     q = user_text or ""
-    wants = bool(need_urls) or bool(_LINK_ASK_RE.search(q))
+    wants_explicit = bool(_LINK_ASK_RE.search(q))
+    wants = bool(need_urls) or wants_explicit
     if not wants:
         # 没要链：禁止文末盲挂；成文里已有的链保留不动
         return ans
@@ -503,8 +523,9 @@ def ensure_material_links(
         return f"- [{t}]({url})"
 
     block = "\n".join(_md_line(t, u) for t, u in picked)
-    if denies:
+    if denies and _answer_mostly_link_deny(ans):
         return f"材料里可转发的文章链接：\n{block}"
+    # 有实质正文时：保留成文；仅显式要链或 need_urls 时文末补链
     return (ans + "\n\n" + block).strip() if ans else block
 
 
