@@ -379,10 +379,12 @@ def test_materials_from_contexts_surfaces_article_url():
     assert "英文站" in out
 
 
-def test_materials_keeps_beyond_old_top12():
+def test_materials_keeps_beyond_old_top12(monkeypatch):
     """真实命中不应再被 Top-12 裁掉后半清单。"""
     from app.agent.adapters import _materials_from_contexts
 
+    # 本用例测拼接上限，不测 admission 弱相关过滤
+    monkeypatch.setenv("MESH_MATERIALS_ADMIT", "0")
     ctxs = [
         {
             "期号": "2026.8.31",
@@ -390,13 +392,47 @@ def test_materials_keeps_beyond_old_top12():
             "标题": f"文章{i}",
             "内容": f"正文{i} " + ("详" * 50),
             "归属团队": "英文站",
+            "corpus_bucket": "published",
         }
         for i in range(1, 25)
     ]
     out = _materials_from_contexts(ctxs, "英文站发了什么")
+    assert "### 已上线周报" in out
     assert "文章13" in out
     assert "文章24" in out
     assert "详" * 20 in out  # 单条正文不再压到 420
+
+
+def test_materials_splits_published_vs_mesh_corpus(monkeypatch):
+    """成文材料分桶：已上线周报 vs Mesh数据源。"""
+    from app.agent.adapters import _materials_from_contexts
+
+    monkeypatch.setenv("MESH_MATERIALS_ADMIT", "0")
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "2026.10.20",
+                "标题": "已发条目",
+                "内容": "周报里写了合作进展",
+                "归属团队": "商业化",
+                "corpus_bucket": "published",
+            },
+            {
+                "期号": "2026.10.27",
+                "标题": "过闸未上线",
+                "内容": "脱敏后可检索的草稿期条目",
+                "归属团队": "商业化",
+                "corpus_bucket": "mesh_corpus",
+                "语料状态": "Mesh数据源",
+            },
+        ],
+        "合作进展",
+    )
+    assert "### 已上线周报" in out
+    assert "### Mesh数据源" in out
+    assert out.index("### 已上线周报") < out.index("### Mesh数据源")
+    assert "已发条目" in out
+    assert "过闸未上线" in out
 
 
 def test_hydrate_contexts_fills_body_from_items():
