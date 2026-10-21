@@ -456,6 +456,8 @@ def migrate(con):
         pg_add = [
             ("items", "owner_provenance", "TEXT"),
             ("items", "llm_owner_team_hint", "TEXT"),
+            ("items", "ask_permission", "TEXT DEFAULT 'all'"),
+            ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
         ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
             try:
@@ -463,6 +465,21 @@ def migrate(con):
                     con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
             except Exception:
                 pass
+        # 问答权限字段默认全员可见（与 SQLite migrate 对齐）
+        try:
+            con.execute(
+                "UPDATE items SET ask_permission='all' "
+                "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+            )
+        except Exception:
+            pass
+        try:
+            con.execute(
+                "UPDATE item_facts SET ask_permission='all' "
+                "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+            )
+        except Exception:
+            pass
         try:
             from . import notion_crm
 

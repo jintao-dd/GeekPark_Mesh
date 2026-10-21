@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS items(
   merged_into INTEGER,
   source_labels TEXT,
   raw_snippet TEXT,                              -- 原文较长去敏摘要，供问答深度成文
+  ask_permission TEXT DEFAULT 'all',             -- 问答可见范围：all=全员（默认）；预留 team/private 等
   created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
 );
 
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS item_facts(
   text_snippet TEXT,
   source_label TEXT,
   channel TEXT DEFAULT 'manual',
+  ask_permission TEXT DEFAULT 'all',
   toks TEXT,
   meta_json TEXT
 );

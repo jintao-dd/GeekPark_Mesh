@@ -178,7 +178,11 @@ def reindex_item_facts(con, issue_id: int) -> int:
     try:
         item_rows = list(con.execute(sql_items, (issue_id,)))
     except Exception:
-        # 旧库尚未迁 ask_permission 列
+        # 旧库尚未迁 ask_permission 列（PG 需先 rollback 再走 fallback）
+        try:
+            con.rollback()
+        except Exception:
+            pass
         item_rows = list(
             con.execute(
                 """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet,
