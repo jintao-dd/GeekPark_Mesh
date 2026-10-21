@@ -155,3 +155,56 @@ def test_ensure_ask_skips_when_ask_already_present():
     )
     assert info.get("ask_ensured") is False
     assert len(out) == 1
+
+
+def test_ensure_feishu_for_source_record():
+    from app.agent.supervisor.plan import (
+        ensure_feishu_for_source_record,
+        strip_feishu_unless_live_asked,
+    )
+    from app.agent.supervisor.types import PlanStep
+    from app.agent.supervisor.workers import resolve_worker
+
+    ask_args = {"query": "原始记录地址"}
+    steps = [
+        PlanStep(
+            id="s1",
+            worker=resolve_worker("ask.published", ask_args),
+            tool="ask.published",
+            args=ask_args,
+        )
+    ]
+    out, info = ensure_feishu_for_source_record(
+        steps, "我想要原始记录信息或者地址", need_source_record=True
+    )
+    assert info.get("feishu_ensured") is True
+    assert any(s.tool == "feishu.search" for s in out)
+    # need_source_record 时 strip 不得剥掉飞书现搜
+    kept = strip_feishu_unless_live_asked(
+        out, "小宇宙周报要点", keep_for_source_record=True
+    )
+    assert any(s.tool == "feishu.search" for s in kept)
+    stripped = strip_feishu_unless_live_asked(
+        out, "小宇宙周报要点", keep_for_source_record=False
+    )
+    assert all(s.tool != "feishu.search" for s in stripped)
+
+
+def test_ensure_feishu_skipped_when_flag_off():
+    from app.agent.supervisor.plan import ensure_feishu_for_source_record
+    from app.agent.supervisor.types import PlanStep
+    from app.agent.supervisor.workers import resolve_worker
+
+    steps = [
+        PlanStep(
+            id="s1",
+            worker=resolve_worker("ask.published", {"query": "x"}),
+            tool="ask.published",
+            args={"query": "x"},
+        )
+    ]
+    out, info = ensure_feishu_for_source_record(
+        steps, "想了解沟通详情", need_source_record=False
+    )
+    assert info.get("feishu_ensured") is False
+    assert len(out) == 1

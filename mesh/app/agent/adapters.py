@@ -367,6 +367,36 @@ def _pointer_looks_like_talk_record(pointer: str) -> bool:
     return bool(re.search(r"记录\s*\d+", _bare_item_pointer(pointer or "")))
 
 
+def _annotate_title_only_source_link(block: str) -> str:
+    """「原始记录」仅有标题、无 http 时标明缺口，避免成文谎称有可点地址。"""
+    b = (block or "").strip()
+    if not b:
+        return b
+    if re.search(r"https?://", b, re.I):
+        return b
+    if "源表未填可点" in b or "仅有标题、无链接" in b:
+        return b
+    m = re.search(
+        r"\*\*原始记录（妙记/文档）\*\*\s*[:：]\s*(.+)",
+        b,
+    )
+    if not m:
+        return b
+    title = (m.group(1) or "").strip()
+    # 空 / 无 / 暂无 不当成可解析标题
+    if not title or title in ("无", "暂无", "-", "—", "N/A", "n/a"):
+        return b + "\n- **原始记录链接**: （源表该行为空，无妙记/文档 URL）"
+    # 去掉可能的 markdown 外壳后仍无 http
+    bare = re.sub(r"[\[\]\(\)]", "", title).strip()
+    if re.search(r"https?://", bare, re.I):
+        return b
+    note = (
+        f"\n- **原始记录链接**: （源表未填可点 URL；仅有标题「{bare[:80]}」。"
+        "要地址需飞书现搜该标题，或请填报人补链接。）"
+    )
+    return b + note
+
+
 def format_source_record_for_materials(
     block: str, *, full: bool = False, meta_cap: int = 1600, full_cap: int = 10000
 ) -> str:
@@ -375,12 +405,16 @@ def format_source_record_for_materials(
     if not b:
         return ""
     if full:
-        return b[: max(1000, int(full_cap or 10000))]
+        return _annotate_title_only_source_link(b)[
+            : max(1000, int(full_cap or 10000))
+        ]
     if "抓取的文档内容" in b:
         head = b.split("抓取的文档内容", 1)[0].rstrip()
         note = "\n\n（源侧已抓取文档正文；本次未展开全文。若要纪要原文请明确要「原始上下文/纪要全文」。）"
-        return (head + note)[: max(400, int(meta_cap or 1600))]
-    return b[: max(400, int(meta_cap or 1600))]
+        return _annotate_title_only_source_link(head + note)[
+            : max(400, int(meta_cap or 1600))
+        ]
+    return _annotate_title_only_source_link(b)[: max(400, int(meta_cap or 1600))]
 
 
 def _linked_title(title: str, urls: list[str]) -> str:

@@ -480,6 +480,20 @@ def test_format_source_record_meta_vs_full():
     assert "wiki/ABC" in full
 
 
+def test_format_source_record_annotates_title_only():
+    from app.agent.adapters import format_source_record_for_materials
+
+    block = """##### 记录 2
+- **沟通对象**: Mike
+- **原始记录（妙记/文档）**: 极客公园&VibeSay AI
+- **沟通时间**: 2026/10/13 00:00
+"""
+    out = format_source_record_for_materials(block, full=False)
+    assert "极客公园&VibeSay AI" in out
+    assert "源表未填可点 URL" in out
+    assert "https://" not in out
+
+
 def test_hydrate_attaches_source_url_for_talk_pointer():
     """有记录N pointer 时，即使要点已够长，也要挂源链接。"""
     from app.agent.adapters import _hydrate_contexts

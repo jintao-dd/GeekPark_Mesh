@@ -68,6 +68,8 @@ def _goal_uncovered_reason(
     if scope == "entity" and not contributed and unused:
         return "goal_uncovered_entity_try_unused"
 
+    need_source_record = bool(getattr(graph, "need_source_record", False))
+
     # need_urls：有贡献材料但完全无链时不重规划（无法凭空生链）；
     # 无贡献且未用 published → 再试周报找带链成稿
     if need_urls and not contributed and "ask.published" in unused:
@@ -80,11 +82,28 @@ def _goal_uncovered_reason(
                 str((e.payload or {}).get("materials") or e.text or "")
                 for e in contributed
             )
+            urls = material_allowed_urls(blob)
+            # 源表「原始记录」仅标题无 URL：换飞书现搜补地址（字段驱动，非问法表）
+            if (
+                not urls
+                and "源表未填可点 URL" in blob
+                and "feishu.search" in unused
+            ):
+                return "goal_uncovered_title_only_source_try_feishu"
             # 材料已有链 → 目标覆盖；无链 → 诚实缺口，不 replan
-            _ = material_allowed_urls(blob)
+            _ = urls
         except Exception:
             pass
         return ""
+
+    # 要原始记录：周报已命中但未用飞书现搜 → 补搜妙记/文档地址
+    if need_source_record and contributed and "feishu.search" in unused:
+        blob = "\n".join(
+            str((e.payload or {}).get("materials") or e.text or "")
+            for e in contributed
+        )
+        if "源表未填可点 URL" in blob or "已挂原始记录" in blob:
+            return "goal_uncovered_source_record_need_feishu"
 
     return ""
 

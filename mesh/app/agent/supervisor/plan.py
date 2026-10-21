@@ -363,6 +363,44 @@ def _internal_colleague_names(
     return out[:8]
 
 
+def ensure_feishu_for_source_record(
+    steps: list[PlanStep],
+    user_text: str,
+    *,
+    need_source_record: bool,
+) -> tuple[list[PlanStep], dict[str, Any]]:
+    """要原始记录/地址时，若计划缺飞书 doc/wiki 现搜则补一条 wiki 检索。
+
+    周报表「原始记录」常只有标题无 URL；ask.published 挂不上链时靠飞书现搜补地址。
+    """
+    info: dict[str, Any] = {"feishu_ensured": False}
+    out = list(steps or [])
+    if not need_source_record:
+        return out, info
+    if any(_is_feishu_research_step(s) for s in out):
+        return out, info
+    q = (user_text or "").strip()[:160]
+    if not q:
+        return out, info
+    used = {s.id for s in out}
+    sid = "fs_src_rec"
+    if sid in used:
+        sid = "fs_src_rec_1"
+    args = {"query": q, "resource_type": "wiki", "max_results": 5}
+    out.append(
+        PlanStep(
+            id=sid,
+            worker=resolve_worker("feishu.search", args),
+            tool="feishu.search",
+            args=args,
+            parallel_group="evidence",
+        ),
+    )
+    info["feishu_ensured"] = True
+    log.info("planner ensured feishu.search wiki for source_record q=%s", q[:80])
+    return out, info
+
+
 def ensure_ask_for_resolved_colleagues(
     steps: list[PlanStep],
     user_text: str,
@@ -598,10 +636,16 @@ def _is_feishu_research_step(step: PlanStep) -> bool:
 
 
 def strip_feishu_unless_live_asked(
-    steps: list[PlanStep], user_text: str
+    steps: list[PlanStep],
+    user_text: str,
+    *,
+    keep_for_source_record: bool = False,
 ) -> list[PlanStep]:
-    """DEBT(安全约束)：已有周报主步骤时，非显式问飞书现场则丢掉 doc/wiki/message 扩检。"""
-    if not steps or user_asks_feishu_live(user_text):
+    """DEBT(安全约束)：已有周报主步骤时，非显式问飞书现场则丢掉 doc/wiki/message 扩检。
+
+    need_source_record 时保留：源表常仅有妙记标题无 URL，需飞书现搜补地址。
+    """
+    if not steps or user_asks_feishu_live(user_text) or keep_for_source_record:
         return list(steps or [])
     has_ask = any(
         (s.tool or "").strip() in ("ask.published", "ask.relations_summary")
@@ -659,8 +703,9 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   · followup — 短追问承接上轮结构（详细一点/还有吗），对象靠会话不靠主队
   · self — 「和我相关/我这边」；只钉提问者本人
 - need_urls：用户要可点链接/转发/完整 URL 时为 true，否则 false
-- need_source_record：用户要**原始沟通/纪要全文/原始上下文/妙记或文档正文**时为 true（主步骤 ask.published 会挂源记录抓取正文）；
-  只要周报要点/谁谈过时为 false。为 true 时系统会同时打开 need_urls。
+- need_source_record：用户要**原始沟通/纪要全文/原始上下文/妙记或文档正文/原始记录地址或链接**时为 true
+  （主步骤 ask.published 会挂源记录字段；源表常只有标题无 URL）；
+  只要周报要点/谁谈过时为 false。为 true 时系统会同时打开 need_urls，并保留/补飞书 wiki 现搜。
 - 「我们」歧义（务必分清）：
   · 组织指代（我们团队有谁/我们组进展）→ retrieve_scope=team
   · 公司对外成稿（我们发了什么文章/英文站发稿）→ company，不是 team
@@ -736,8 +781,9 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 7) 步骤 ≤8；有依赖才写 depends_on；可并行的标同一 parallel_group。
 8) 问周报相关 / 内部个人或团队进展 /「该关注什么」→ 主步骤用 ask.published（可并行 directory）；
    不要用 feishu.calendar.* 当主步骤，除非用户明确问日程、会议、忙不忙、空闲。
-   **不要**为周报内容题顺手加 feishu.search（doc/wiki/message/group），除非用户明确问飞书文档/群消息/知识库；
-   系统会硬剥离多余飞书扩检，省延迟、避免冲淡周报正文材料。
+   **不要**为周报内容题顺手加 feishu.search（doc/wiki/message/group），除非用户明确问飞书文档/群消息/知识库，
+   **或** need_source_record=true（要原始记录/妙记地址时必须并行 feishu.search wiki，query 用妙记/文档标题或沟通主题）；
+   系统会硬剥离多余飞书扩检，但对 need_source_record 会保留/补 wiki 现搜。
    **区分：若用户问的是「思琪侧 / 硅谷 BD / 对外人脉 / 海外拓展」相关人的最近进展**
    （如「思琪老师最近在干啥」「思琪最近跟进了谁」「Sean 最近有什么动作」），
    这些人的「进展」就是 CRM 里的跟进记录，主步骤走 crm.search（mode=recent/take），
@@ -1134,7 +1180,9 @@ def plan_turn(
         steps = _steps_from_decide_shape(data, goal=goal or q)
     steps = strip_calendar_unless_asked(steps, q)
     steps = strip_directory_unless_roster_asked(steps, q)
-    steps = strip_feishu_unless_live_asked(steps, q)
+    steps = strip_feishu_unless_live_asked(
+        steps, q, keep_for_source_record=need_source_record
+    )
     steps = normalize_crm_steps(steps)
     if not steps and mode == "work":
         steps = _normalize_steps(
@@ -1165,6 +1213,15 @@ def plan_turn(
         )
         if col_info.get("ask_ensured"):
             meta["colleague_ask_ensure"] = col_info
+            if mode == "speak":
+                mode = "work"
+    # 要原始记录/地址：源表常无 URL → 补飞书 wiki 现搜（需用户 UAT）
+    if mode not in ("refuse", "confirm_write", "cancel_write") and need_source_record:
+        steps, fs_info = ensure_feishu_for_source_record(
+            steps, q, need_source_record=True
+        )
+        if fs_info.get("feishu_ensured"):
+            meta["source_record_feishu_ensure"] = fs_info
             if mode == "speak":
                 mode = "work"
     # company 内部总览：无对外库信号时剥掉误加 CRM（字段门）
