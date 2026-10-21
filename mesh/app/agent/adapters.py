@@ -274,6 +274,14 @@ def _url_looks_complete(url: str) -> bool:
     return url_looks_complete(url)
 
 
+def _truthy_arg(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    return str(raw or "").strip().lower() in ("1", "true", "yes", "y", "on")
+
+
 def _pointer_as_url(pointer: str) -> str:
     """items.pointer 若是 host/path，补成 https:// 完整链。"""
     p = (pointer or "").strip().strip("<>")
@@ -297,7 +305,9 @@ def _bare_item_pointer(pointer: str) -> str:
         return (pointer or "").strip()
 
 
-def extract_source_record_block(source_text: str, pointer: str) -> str:
+def extract_source_record_block(
+    source_text: str, pointer: str, *, max_chars: int = 12000
+) -> str:
     """从聚合 sources.text 按 pointer（如「记录2」）切出单条沟通原始字段块。"""
     bare = _bare_item_pointer(pointer)
     mnum = re.search(r"记录\s*(\d+)", bare)
@@ -311,10 +321,13 @@ def extract_source_record_block(source_text: str, pointer: str) -> str:
     )
     if not m:
         return ""
-    return (m.group(0) or "").strip()[:3500]
+    cap = max(500, int(max_chars or 12000))
+    return (m.group(0) or "").strip()[:cap]
 
 
-def _fetch_source_record_block(con, source_id: Any, pointer: str) -> str:
+def _fetch_source_record_block(
+    con, source_id: Any, pointer: str, *, max_chars: int = 12000
+) -> str:
     if con is None or source_id is None or not str(pointer or "").strip():
         return ""
     try:
@@ -333,7 +346,9 @@ def _fetch_source_record_block(con, source_id: Any, pointer: str) -> str:
         text = row["text"] if hasattr(row, "keys") else row[0]
     except Exception:
         text = ""
-    return extract_source_record_block(str(text or ""), str(pointer or ""))
+    return extract_source_record_block(
+        str(text or ""), str(pointer or ""), max_chars=max_chars
+    )
 
 
 def _body_needs_source_record(body: str) -> bool:
@@ -346,6 +361,26 @@ def _body_needs_source_record(body: str) -> bool:
     if re.fullmatch(r".{0,40}沟通交流[，。]?已挂原始记录.{0,40}", b):
         return True
     return False
+
+
+def _pointer_looks_like_talk_record(pointer: str) -> bool:
+    return bool(re.search(r"记录\s*\d+", _bare_item_pointer(pointer or "")))
+
+
+def format_source_record_for_materials(
+    block: str, *, full: bool = False, meta_cap: int = 1600, full_cap: int = 10000
+) -> str:
+    """成文用源记录：默认挂字段+链接；full 时再带抓取的文档正文。"""
+    b = (block or "").strip()
+    if not b:
+        return ""
+    if full:
+        return b[: max(1000, int(full_cap or 10000))]
+    if "抓取的文档内容" in b:
+        head = b.split("抓取的文档内容", 1)[0].rstrip()
+        note = "\n\n（源侧已抓取文档正文；本次未展开全文。若要纪要原文请明确要「原始上下文/纪要全文」。）"
+        return (head + note)[: max(400, int(meta_cap or 1600))]
+    return b[: max(400, int(meta_cap or 1600))]
 
 
 def _linked_title(title: str, urls: list[str]) -> str:
@@ -403,8 +438,10 @@ def _issue_status_map(con, contexts: list[dict]) -> dict[str, str]:
     return out
 
 
-def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
-    """用 items 表补全正文/团队/角色/链接，避免成文只剩标题词。"""
+def _hydrate_contexts(
+    con, contexts: list[dict], *, include_source_record: bool = False
+) -> list[dict]:
+    """用 items 表补全正文/团队/角色/链接；沟通类条目挂源记录块（链接+可选抓取正文）。"""
     import json
 
     from ..issue_period import normalize_issue_slug
@@ -450,7 +487,14 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
             or (not team)
             or (not urls)
         )
-        if need and iid is not None and str(iid).strip().isdigit() and con is not None:
+        ptr_hint = str(row.get("pointer") or row.get("指针") or "")
+        fetch_item = (
+            need
+            or include_source_record
+            or _pointer_looks_like_talk_record(ptr_hint)
+            or (not urls)
+        )
+        if fetch_item and iid is not None and str(iid).strip().isdigit() and con is not None:
             try:
                 r = con.execute(
                     """
@@ -475,20 +519,46 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                     rich = snip if len(snip) >= len(text) else text
                     if not rich:
                         rich = snip or text
-                    # 抽取过短：用 sources 里该 pointer 的原始沟通字段块补上下文
-                    if _body_needs_source_record(rich or body):
-                        src_block = _fetch_source_record_block(
-                            con, rd.get("source_id"), str(rd.get("pointer") or "")
+                    ptr = str(rd.get("pointer") or ptr_hint or "")
+                    # 沟通记录 pointer：始终挂源字段+链接；要原文 / 空话条目时展开抓取正文
+                    if _pointer_looks_like_talk_record(ptr) or _body_needs_source_record(
+                        rich or body
+                    ):
+                        bare = (rich or body or "").strip()
+                        empty_talk = ("已挂原始记录" in bare) or (len(bare) < 50)
+                        want_full = bool(include_source_record) or (
+                            _body_needs_source_record(bare) and empty_talk
                         )
-                        if src_block and len(src_block) > len(rich or ""):
-                            rich = (
-                                f"{rich}\n\n【源沟通记录】\n{src_block}"
-                                if rich
-                                else f"【源沟通记录】\n{src_block}"
+                        src_block = _fetch_source_record_block(
+                            con,
+                            rd.get("source_id"),
+                            ptr,
+                            max_chars=12000 if want_full else 4000,
+                        )
+                        if src_block:
+                            for u in _extract_urls(src_block):
+                                if _url_looks_complete(u) and u not in urls:
+                                    urls.append(u)
+                            attach = format_source_record_for_materials(
+                                src_block, full=want_full
                             )
+                            if attach and "【源沟通记录】" not in (rich or ""):
+                                rich = (
+                                    f"{rich}\n\n【源沟通记录】\n{attach}"
+                                    if rich
+                                    else f"【源沟通记录】\n{attach}"
+                                )
+                            elif (
+                                attach
+                                and want_full
+                                and "抓取的文档内容" in src_block
+                                and "抓取的文档内容" not in (rich or "")
+                            ):
+                                rich = f"{rich}\n\n【源沟通记录】\n{attach}"
+                    body_cap = 12000 if include_source_record else 3500
                     if rich and (not body or len(rich) > len(body)):
                         # 内部系统：真实正文尽量完整进材料（仅防极端超长条）
-                        row["内容"] = rich[:3500]
+                        row["内容"] = rich[:body_cap]
                         body = row["内容"]
                     urls = [
                         u
@@ -516,6 +586,8 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                             row[key] = "、".join(str(x) for x in vals[:8] if str(x).strip())
                     if rd.get("source_label") and not row.get("来源提示"):
                         row["来源提示"] = str(rd.get("source_label") or "")[:120]
+                    if ptr and not row.get("pointer"):
+                        row["pointer"] = ptr
         # 无 item_id 时：按书名号标题回查 items，补完整外链（chunk 常砍断 URL）
         if (not urls) and title and con is not None:
             title_key = ""
@@ -944,8 +1016,13 @@ def ask_published(
     contexts = claim_support_mod.enrich_contexts_for_denial_counter_evidence(
         con, scope, q, contexts
     )
-    # 用 items 表补正文/团队/角色，避免成文材料只剩标题词
-    contexts = _hydrate_contexts(con, contexts)
+    # 用 items 表补正文/团队/角色；沟通条目挂源记录；要原文时展开抓取正文
+    include_src = _truthy_arg(
+        args.get("need_source_record", args.get("include_source_record"))
+    )
+    contexts = _hydrate_contexts(
+        con, contexts, include_source_record=include_src
+    )
     evidence = _normalize_evidence_refs(_evidence_from_contexts(contexts, slug))
     n_hits = max(
         int(prepared.get("n_hits") or prepared.get("n_context") or 0),

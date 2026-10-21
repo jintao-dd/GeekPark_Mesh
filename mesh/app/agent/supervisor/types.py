@@ -40,6 +40,7 @@ class TaskGraph:
     # 结构化意图：下游检索/成文只认字段，不靠问句正则改策略
     retrieve_scope: str = ""  # team|company|entity|followup|self
     need_urls: bool = False
+    need_source_record: bool = False
     budget: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_BUDGET))
     progress: list[str] = field(default_factory=list)
 
@@ -55,6 +56,7 @@ class TaskGraph:
             "speak_hint": self.speak_hint,
             "retrieve_scope": self.retrieve_scope,
             "need_urls": self.need_urls,
+            "need_source_record": self.need_source_record,
             "budget": dict(self.budget),
             "progress": list(self.progress),
         }

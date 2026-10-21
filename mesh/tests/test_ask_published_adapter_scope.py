@@ -460,6 +460,119 @@ def test_extract_source_record_block_by_pointer():
     assert "公司名称**: B" not in block
 
 
+def test_format_source_record_meta_vs_full():
+    from app.agent.adapters import format_source_record_for_materials
+
+    block = """##### 记录 10
+- **沟通对象**: 成旭然
+- **原始记录（妙记/文档）**: [https://geek.feishu.cn/wiki/ABC](https://geek.feishu.cn/wiki/ABC)
+
+  **抓取的文档内容**:
+
+  flowtica交流纪要长正文Always-on取舍
+"""
+    meta = format_source_record_for_materials(block, full=False)
+    assert "wiki/ABC" in meta
+    assert "成旭然" in meta
+    assert "Always-on取舍" not in meta
+    full = format_source_record_for_materials(block, full=True)
+    assert "Always-on取舍" in full
+    assert "wiki/ABC" in full
+
+
+def test_hydrate_attaches_source_url_for_talk_pointer():
+    """有记录N pointer 时，即使要点已够长，也要挂源链接。"""
+    from app.agent.adapters import _hydrate_contexts
+
+    src_text = """##### 记录 10
+- **填报人**: 赵维鹏
+- **公司名称**: flowtica
+- **原始记录（妙记/文档）**: [https://geek.feishu.cn/wiki/FlowticaDoc](https://geek.feishu.cn/wiki/FlowticaDoc)
+
+  **抓取的文档内容**:
+
+  很长的纪要正文关于Verso
+"""
+
+    class _Con:
+        def execute(self, sql, params=()):
+            class R:
+                def __init__(self, rows):
+                    self._rows = rows
+
+                def fetchone(self_inner):
+                    return self_inner._rows[0] if self_inner._rows else None
+
+                def fetchall(self_inner):
+                    return list(self_inner._rows)
+
+            s = str(sql or "")
+            if "FROM items" in s:
+                long_pt = (
+                    "Flowtica · 成旭然（创始人，AI/智能硬件）：就产品定位与团队规划交流，"
+                    "第一代笔 Scribe 与第二代墨水屏卡片 Verso（内部代号 Newton），主攻海外高时薪办公人群"
+                )
+                return R(
+                    [
+                        {
+                            "text": long_pt,
+                            "raw_snippet": long_pt,
+                            "owner_team": "编辑部",
+                            "team": "编辑部",
+                            "entities": '["Flowtica", "成旭然"]',
+                            "roles": '["嘉宾"]',
+                            "signals": "[]",
+                            "source_label": "编辑部沟通记录",
+                            "pointer": "记录10",
+                            "source_id": 175,
+                        }
+                    ]
+                )
+            if "FROM sources" in s:
+                return R([{"text": src_text}])
+            if "FROM issues" in s or "status" in s.lower():
+                return R([])
+            return R([])
+
+    long_pt = (
+        "Flowtica · 成旭然（创始人，AI/智能硬件）：就产品定位与团队规划交流，"
+        "第一代笔 Scribe 与第二代墨水屏卡片 Verso（内部代号 Newton），主攻海外高时薪办公人群"
+    )
+    out = _hydrate_contexts(
+        _Con(),
+        [
+            {
+                "期号": "2026-10-20",
+                "标题": "Flowtica",
+                "内容": long_pt,
+                "条目ID": 4163,
+                "归属团队": "编辑部",
+                "pointer": "记录10",
+            }
+        ],
+        include_source_record=False,
+    )
+    body = out[0].get("内容") or ""
+    assert "【源沟通记录】" in body
+    assert "FlowticaDoc" in body or "wiki/FlowticaDoc" in (out[0].get("链接") or "")
+    assert "很长的纪要正文" not in body  # 非 full 不展开抓取
+    out_full = _hydrate_contexts(
+        _Con(),
+        [
+            {
+                "期号": "2026-10-20",
+                "标题": "Flowtica",
+                "内容": "Flowtica · 成旭然：就产品定位交流",
+                "条目ID": 4163,
+                "归属团队": "编辑部",
+                "pointer": "记录10",
+            }
+        ],
+        include_source_record=True,
+    )
+    assert "很长的纪要正文" in (out_full[0].get("内容") or "")
+
+
 def test_hydrate_contexts_fills_body_from_items():
     from app.agent.adapters import _hydrate_contexts
 

@@ -219,6 +219,11 @@ def normalize_need_urls(raw: Any) -> bool:
     return s in ("1", "true", "yes", "y")
 
 
+def normalize_need_source_record(raw: Any) -> bool:
+    """用户要原始沟通/纪要全文时为 true。"""
+    return normalize_need_urls(raw)
+
+
 def _fallback_retrieve_scope(
     user_text: str, *, has_resolved: bool
 ) -> str:
@@ -240,6 +245,7 @@ def stamp_intent_on_steps(
     *,
     retrieve_scope: str,
     need_urls: bool,
+    need_source_record: bool = False,
 ) -> list[PlanStep]:
     """把图级意图写进 ask.* / crm 步骤 args，供 workers 只认字段。"""
     out: list[PlanStep] = []
@@ -250,6 +256,12 @@ def stamp_intent_on_steps(
             if retrieve_scope:
                 args["retrieve_scope"] = retrieve_scope
             args["need_urls"] = bool(need_urls)
+            # 要原文时一并要链接；沟通类 ask 带上源记录展开开关
+            if need_source_record and tool.startswith("ask."):
+                args["need_source_record"] = True
+                args["need_urls"] = True
+            elif "need_source_record" not in args:
+                args["need_source_record"] = False
             s.args = args
         out.append(s)
     return out
@@ -621,6 +633,7 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   "goal": "一句话目标",
   "retrieve_scope": "team|company|entity|followup|self",
   "need_urls": false,
+  "need_source_record": false,
   "speak_hint": "仅 mode=speak 时可选提示",
   "refuse_text": "仅 mode=refuse",
   "write_tool": "仅 prepare_write：feishu.doc.create|feishu.calendar.create|feishu.im.send",
@@ -646,6 +659,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   · followup — 短追问承接上轮结构（详细一点/还有吗），对象靠会话不靠主队
   · self — 「和我相关/我这边」；只钉提问者本人
 - need_urls：用户要可点链接/转发/完整 URL 时为 true，否则 false
+- need_source_record：用户要**原始沟通/纪要全文/原始上下文/妙记或文档正文**时为 true（主步骤 ask.published 会挂源记录抓取正文）；
+  只要周报要点/谁谈过时为 false。为 true 时系统会同时打开 need_urls。
 - 「我们」歧义（务必分清）：
   · 组织指代（我们团队有谁/我们组进展）→ retrieve_scope=team
   · 公司对外成稿（我们发了什么文章/英文站发稿）→ company，不是 team
@@ -1061,7 +1076,10 @@ def plan_turn(
             fb_steps, retrieve_scope=fb_scope, user_text=q
         )
         fb_steps = stamp_intent_on_steps(
-            fb_steps, retrieve_scope=fb_scope, need_urls=False
+            fb_steps,
+            retrieve_scope=fb_scope,
+            need_urls=False,
+            need_source_record=False,
         )
         graph = TaskGraph(
             goal=q[:200],
@@ -1070,6 +1088,7 @@ def plan_turn(
             steps=fb_steps,
             retrieve_scope=fb_scope,
             need_urls=False,
+            need_source_record=False,
         )
         meta["step_ids"] = [s.id for s in graph.steps]
         meta["mode"] = graph.mode
@@ -1094,6 +1113,9 @@ def plan_turn(
     has_resolved = bool(resolved_people)
     retrieve_scope = normalize_retrieve_scope(data.get("retrieve_scope"))
     need_urls = normalize_need_urls(data.get("need_urls"))
+    need_source_record = normalize_need_source_record(data.get("need_source_record"))
+    if need_source_record:
+        need_urls = True
     if not retrieve_scope:
         retrieve_scope = _fallback_retrieve_scope(q, has_resolved=has_resolved)
         meta["retrieve_scope_fallback"] = True
@@ -1106,6 +1128,7 @@ def plan_turn(
             mode = "work"
     meta["retrieve_scope"] = retrieve_scope
     meta["need_urls"] = need_urls
+    meta["need_source_record"] = need_source_record
     steps = _normalize_steps(data.get("steps"), goal=goal or q)
     if not steps and mode == "work":
         steps = _steps_from_decide_shape(data, goal=goal or q)
@@ -1153,7 +1176,10 @@ def plan_turn(
     if before_crm_n > after_crm_n:
         meta["crm_stripped_company_internal"] = True
     steps = stamp_intent_on_steps(
-        steps, retrieve_scope=retrieve_scope, need_urls=need_urls
+        steps,
+        retrieve_scope=retrieve_scope,
+        need_urls=need_urls,
+        need_source_record=need_source_record,
     )
     write_tool = str(data.get("write_tool") or data.get("tool") or "").strip()
     write_args = data.get("write_args") if isinstance(data.get("write_args"), dict) else {}
@@ -1167,7 +1193,10 @@ def plan_turn(
                     goal=goal or q,
                 )
                 steps = stamp_intent_on_steps(
-                    steps, retrieve_scope=retrieve_scope, need_urls=need_urls
+                    steps,
+                    retrieve_scope=retrieve_scope,
+                    need_urls=need_urls,
+                    need_source_record=need_source_record,
                 )
             write_tool = ""
         else:
@@ -1183,6 +1212,7 @@ def plan_turn(
         speak_hint=str(data.get("speak_hint") or "")[:200],
         retrieve_scope=retrieve_scope,
         need_urls=need_urls,
+        need_source_record=need_source_record,
         budget=dict(DEFAULT_BUDGET),
     )
     meta["step_ids"] = [s.id for s in graph.steps]
