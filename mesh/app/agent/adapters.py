@@ -360,8 +360,17 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
         if nslug and nslug in status_map:
             row["issue_status"] = status_map[nslug]
             if status_map[nslug] != "published":
-                # 短标签：给成文模型区分时效即可，勿写成长段内部术语（易被照抄）
-                row["语料状态"] = "尚未上线"
+                # 短标签：未进已上线周报的过闸条目 → Mesh 数据源（勿写成「已上线周报」）
+                row["语料状态"] = "Mesh数据源"
+                row["corpus_bucket"] = "mesh_corpus"
+            else:
+                row["corpus_bucket"] = "published"
+        elif not row.get("corpus_bucket"):
+            # 无期次状态时：条目索引默认进 Mesh 数据源；周报五块 FTS 通常带 published 期
+            src = str(row.get("来源层") or row.get("source") or "").strip()
+            if src in ("条目索引", "item_facts", "item_entity_facts"):
+                row["corpus_bucket"] = "mesh_corpus"
+                row["语料状态"] = row.get("语料状态") or "Mesh数据源"
         iid = row.get("条目ID") or row.get("item_id")
         body = str(row.get("内容") or row.get("body") or "").strip()
         team = str(row.get("归属团队") or row.get("团队") or "").strip()
@@ -536,7 +545,8 @@ def _materials_from_contexts(
         admit_meta_out.clear()
         admit_meta_out.update(ameta)
 
-    lines: list[str] = []
+    lines_pub: list[str] = []
+    lines_mesh: list[str] = []
     for ctx in admitted:
         if not isinstance(ctx, dict):
             continue
@@ -570,11 +580,6 @@ def _materials_from_contexts(
         bits = []
         if issue:
             bits.append(f"[{issue}]")
-        st = str(ctx.get("语料状态") or "").strip()
-        if st:
-            bits.append(f"（{st}）")
-        elif str(ctx.get("issue_status") or "") not in ("", "published"):
-            bits.append("（尚未上线）")
         # 完整 URL 直接嵌进标题 Markdown，不再用「链接:」字段（避免成文禁字段时丢链）
         if title:
             bits.append(_linked_title(title, urls))
@@ -593,25 +598,30 @@ def _materials_from_contexts(
         elif not body_use and not team and not roles and not urls:
             # 真的只有标题时也标明缺口，避免成文假装材料够用
             bits.append("（条目缺正文摘要）")
-        lines.append("- " + " · ".join(bits))
-    if not lines:
+        line = "- " + " · ".join(bits)
+        bucket = str(ctx.get("corpus_bucket") or "").strip()
+        st = str(ctx.get("语料状态") or "").strip()
+        iss = str(ctx.get("issue_status") or "").strip()
+        is_mesh = (
+            bucket == "mesh_corpus"
+            or st == "Mesh数据源"
+            or (iss and iss != "published")
+        )
+        if is_mesh:
+            lines_mesh.append(line)
+        else:
+            lines_pub.append(line)
+    if not lines_pub and not lines_mesh:
         return "没有找到与问题直接相关的记录。"
-    has_unpub = False
-    for c in admitted:
-        if not isinstance(c, dict) or _is_query_meta_ctx(c):
-            continue
-        if str(c.get("语料状态") or "").strip():
-            has_unpub = True
-            break
-        if str(c.get("issue_status") or "") not in ("", "published"):
-            has_unpub = True
-            break
-    # 成文材料头：禁止内部检索黑话（「根据过闸条目语料」等），否则模型常原样贴给用户
-    if has_unpub:
-        head = "相关材料如下（含尚未上线条目）："
-    else:
-        head = "相关材料如下："
-    return head + "\n" + "\n".join(lines)
+    # 成文材料：分桶「已上线周报」vs「Mesh数据源」；禁止内部检索黑话
+    parts: list[str] = ["相关材料如下："]
+    if lines_pub:
+        parts.append("### 已上线周报")
+        parts.extend(lines_pub)
+    if lines_mesh:
+        parts.append("### Mesh数据源")
+        parts.extend(lines_mesh)
+    return "\n".join(parts)
 
 
 def _summary_from_contexts(
@@ -986,6 +996,16 @@ def ask_published(
             issue_status = str((_st or {}).get("status") or "") if _st else ""
         except Exception:
             pass
+    has_pub_sec = "### 已上线周报" in (materials or "")
+    has_mesh_sec = "### Mesh数据源" in (materials or "")
+    if has_mesh_sec and not has_pub_sec:
+        source_tier = "mesh_corpus"
+    elif has_pub_sec and not has_mesh_sec:
+        source_tier = "published"
+    elif has_mesh_sec and has_pub_sec:
+        source_tier = "mesh_corpus"  # 混桶材料已自带两节标题；用 mesh 避免整包误标「仅周报」
+    else:
+        source_tier = "published"
     return ToolResult(
         ok=True,
         tool_id="ask.published",
@@ -998,6 +1018,7 @@ def ask_published(
             "issue": slug,
             "issue_status": issue_status,
             "corpus": "filtered_items",
+            "source_tier": source_tier,
             "search_q": prepared.get("search_q") or q,
             "latency_ms": prepared.get("latency_ms"),
             "team_scope": prepared.get("team_scope") or scope.team_filter,

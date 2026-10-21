@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS items(
   zone INTEGER, level TEXT, kind TEXT,           -- kind: fact | judgment
   text TEXT, entities TEXT, roles TEXT, signals TEXT, source_label TEXT, pointer TEXT,
   blocked INTEGER DEFAULT 0,                     -- 1 = ⑤区/L3，永不进分发与索引
+  ask_permission TEXT DEFAULT 'all',             -- 问答可见范围：all=全员（默认）；预留 team/private 等
   owner_team TEXT,                               -- 归属团队（条目级判定；聚合文档是混合体，不能按文件挂）
   channel TEXT DEFAULT 'manual',                 -- 继承自 source
   merged_into INTEGER,                           -- 跨通道合并后指向主条目 id；非空者不进后续管线
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS item_facts(
   text_snippet TEXT,
   source_label TEXT,
   channel TEXT DEFAULT 'manual',
+  ask_permission TEXT DEFAULT 'all',
   toks TEXT,
   meta_json TEXT
 );
@@ -494,6 +496,8 @@ def migrate(con):
         ("items", "source_labels", "TEXT"),
         ("items", "owner_provenance", "TEXT"),
         ("items", "llm_owner_team_hint", "TEXT"),
+        ("items", "ask_permission", "TEXT DEFAULT 'all'"),
+        ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
         ("users", "avatar_url", "TEXT"),
         ("issues", "published_items_snapshot", "TEXT"),
     ] + _embedding_cols + _push_log_cols
@@ -512,6 +516,21 @@ def migrate(con):
     # 旧数据回填：owner_team 缺失时先沿用 team，管理员可在审校台改
     try:
         con.execute("UPDATE items SET owner_team=team WHERE owner_team IS NULL OR owner_team=''")
+    except Exception:
+        pass
+    # 问答权限字段默认全员可见
+    try:
+        con.execute(
+            "UPDATE items SET ask_permission='all' "
+            "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+        )
+    except Exception:
+        pass
+    try:
+        con.execute(
+            "UPDATE item_facts SET ask_permission='all' "
+            "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+        )
     except Exception:
         pass
     # 交叉问答事实表（旧库无 SCHEMA 里新表时补建）
@@ -536,6 +555,7 @@ def migrate(con):
       owner_team TEXT NOT NULL, stype TEXT, zone INTEGER, level TEXT, kind TEXT,
       primary_name TEXT, entities_json TEXT, roles_json TEXT, signals_json TEXT,
       text_snippet TEXT, source_label TEXT, channel TEXT DEFAULT 'manual',
+      ask_permission TEXT DEFAULT 'all',
       toks TEXT, meta_json TEXT)""")
     for idx_sql in (
         "CREATE INDEX IF NOT EXISTS idx_if_slug ON item_facts(issue_slug)",

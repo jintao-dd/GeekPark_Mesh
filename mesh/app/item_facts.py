@@ -26,6 +26,18 @@ _FALLBACK_BASE = 1.2
 _FALLBACK_BASE_NO_HIT = 1.2
 
 
+def ask_permission_visible(perm: str | None) -> bool:
+    """问答可见性：当前仅放行 all（默认全员）；预留 team/private 等。"""
+    p = (perm or "all").strip().lower() or "all"
+    return p == "all"
+
+
+def _ask_perm_sql(alias: str = "") -> str:
+    """SQL 片段：仅 all / 空视为可见。"""
+    col = f"{alias}.ask_permission" if alias else "ask_permission"
+    return f"(COALESCE(NULLIF(TRIM({col}), ''), 'all') = 'all')"
+
+
 def _coverage_score(row: dict, terms: list[str]) -> float:
     """查询词加权覆盖率 ∈ [0,1]：命中词长和 / 全部查询词长和。"""
     if not terms:
@@ -113,6 +125,7 @@ def row_from_item(
         "entity_count": len(entities),
         "channel": item.get("channel") or "manual",
     }
+    ask_perm = (item.get("ask_permission") or "all").strip() or "all"
     return {
         "issue_slug": issue_slug,
         "issue_id": issue_id,
@@ -132,6 +145,7 @@ def row_from_item(
         "text_snippet": snippet,
         "source_label": (item.get("source_label") or "")[:200],
         "channel": item.get("channel") or "manual",
+        "ask_permission": ask_perm,
         "toks": tok.tokenize_for_index(f"{title} {body}"),
         "meta_json": json.dumps(meta, ensure_ascii=False),
     }
@@ -156,14 +170,26 @@ def reindex_item_facts(con, issue_id: int) -> int:
     invalid = tuple(INVALID_OWNER_TEAMS)
     n = 0
     # 始终读 live 过闸条（不用 publish 快照），保证抽取后即可问
-    for it in con.execute(
-        """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet,
+    sql_items = """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet,
                   entities, roles, signals, source_label, pointer, blocked, owner_team,
-                  channel, merged_into, source_labels
+                  channel, merged_into, source_labels, ask_permission
            FROM items
-           WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
-        (issue_id,),
-    ):
+           WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL"""
+    try:
+        item_rows = list(con.execute(sql_items, (issue_id,)))
+    except Exception:
+        # 旧库尚未迁 ask_permission 列
+        item_rows = list(
+            con.execute(
+                """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet,
+                          entities, roles, signals, source_label, pointer, blocked, owner_team,
+                          channel, merged_into, source_labels
+                   FROM items
+                   WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
+                (issue_id,),
+            )
+        )
+    for it in item_rows:
         it = dict(it)
         ot = (it.get("owner_team") or "").strip()
         if not ot or ot in invalid:
@@ -182,15 +208,15 @@ def reindex_item_facts(con, issue_id: int) -> int:
                issue_slug, issue_id, date_start, date_end, item_id, source_id,
                owner_team, stype, zone, level, kind,
                primary_name, entities_json, roles_json, signals_json,
-               text_snippet, source_label, channel, toks, meta_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               text_snippet, source_label, channel, ask_permission, toks, meta_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 rec["issue_slug"], rec["issue_id"], rec["date_start"], rec["date_end"],
                 rec["item_id"], rec["source_id"], rec["owner_team"], rec["stype"],
                 rec["zone"], rec["level"], rec["kind"], rec["primary_name"],
                 rec["entities_json"], rec["roles_json"], rec["signals_json"],
                 rec["text_snippet"], rec["source_label"], rec["channel"],
-                rec["toks"], rec["meta_json"],
+                rec["ask_permission"], rec["toks"], rec["meta_json"],
             ),
         )
         n += 1
@@ -411,7 +437,11 @@ def search(
                 wh.append("(primary_name LIKE ? OR text_snippet LIKE ? OR toks LIKE ?)")
                 pat = f"%{t}%"
                 wh_params.extend([pat, pat, pat])
-            sql2 = f"SELECT issue_slug, date_end, item_id, source_id, owner_team, stype, primary_name, text_snippet, source_label, level, kind, zone FROM item_facts WHERE ({' OR '.join(wh)})"
+            sql2 = (
+                f"SELECT issue_slug, date_end, item_id, source_id, owner_team, stype, "
+                f"primary_name, text_snippet, source_label, level, kind, zone, ask_permission "
+                f"FROM item_facts WHERE ({' OR '.join(wh)}) AND {_ask_perm_sql()}"
+            )
             if slug:
                 sql2 += " AND issue_slug = ?"
                 wh_params.append(slug)
@@ -448,8 +478,8 @@ def search(
         if wh:
             sql2 = (
                 "SELECT issue_slug, date_end, item_id, source_id, owner_team, stype, "
-                "primary_name, text_snippet, source_label, level, kind, zone "
-                f"FROM item_facts WHERE ({' OR '.join(wh)})"
+                "primary_name, text_snippet, source_label, level, kind, zone, ask_permission "
+                f"FROM item_facts WHERE ({' OR '.join(wh)}) AND {_ask_perm_sql()}"
             )
             if slug:
                 sql2 += " AND issue_slug = ?"
@@ -497,8 +527,53 @@ def search(
             hits.append(h)
             seen.add(key)
 
+    hits = _filter_hits_by_ask_permission(con, hits)
     hits.sort(key=lambda x: float(x.get("score") or 0))
     return hits[:limit]
+
+
+def _filter_hits_by_ask_permission(con, hits: list[dict]) -> list[dict]:
+    """FTS 路径无 ask_permission 列时，按 item_facts 回表过滤。"""
+    if not hits:
+        return hits
+    ids = sorted(
+        {
+            int(h["item_id"])
+            for h in hits
+            if h.get("item_id") is not None and str(h.get("item_id")).isdigit()
+        }
+    )
+    if not ids:
+        return hits
+    allowed: set[int] = set()
+    # 分批 IN，避免过长
+    for i in range(0, len(ids), 200):
+        batch = ids[i : i + 200]
+        ph = ",".join("?" * len(batch))
+        try:
+            rows = con.execute(
+                f"SELECT item_id, ask_permission FROM item_facts WHERE item_id IN ({ph})",
+                batch,
+            ).fetchall()
+        except Exception:
+            # 列尚未迁移时放行
+            return hits
+        for r in rows:
+            d = dict(r)
+            if ask_permission_visible(d.get("ask_permission")):
+                try:
+                    allowed.add(int(d["item_id"]))
+                except Exception:
+                    pass
+    out = []
+    for h in hits:
+        iid = h.get("item_id")
+        if iid is None or not str(iid).isdigit():
+            out.append(h)
+            continue
+        if int(iid) in allowed:
+            out.append(h)
+    return out
 
 
 def _row_to_hit(r: dict, q: str, score: float | None = None) -> dict:

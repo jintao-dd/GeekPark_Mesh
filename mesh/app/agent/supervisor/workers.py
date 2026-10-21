@@ -42,7 +42,8 @@ PROGRESS_LABEL = {
     "crm": "正在查硅谷 CRM（思琪侧）",
     "research": "正在查飞书资料",
     "calendar": "正在查日历",
-    "published": "正在查已上线周报",
+    "published": "正在查已上线周报 / Mesh数据源",
+    "mesh_corpus": "正在查 Mesh数据源",
     "writer": "正在准备飞书写入",
 }
 

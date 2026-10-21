@@ -15,7 +15,7 @@ _FAKE_HANDS = re.compile(
     re.I,
 )
 _TAG_RE = re.compile(
-    r"\[(?:published|feishu_live|crm_prior|wiki_prior|analysis|system)/[^\]]+\]\s*"
+    r"\[(?:published|mesh_corpus|feishu_live|crm_prior|wiki_prior|analysis|system)/[^\]]+\]\s*"
 )
 # 正文里裸期次 [2026-08-17] → [2026-08-17 期]，避免被读成项目发布日
 _BARE_ISSUE_BRACKET_RE = re.compile(
@@ -61,7 +61,7 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
 2b) 若上下文有「提问者/团队画像」：用它决定**先讲什么、用什么视角**（全员数据同权，画像不是权限）；不要把画像本身复读给用户，也不要当成未在材料里的新事实。
 2c) 若上下文有「个人使用偏好」：仅作排序与文风弱提示；同样不要复读、不要当成本轮新事实；与问句/材料冲突时以问句与材料为准。
 3) 说话像内部同事：少提「口径 / 底库 / 同步 / 排除 / 结构化统计」；需要边界时用一句人话带过（如「按思琪 Takes 能看到的」）。
-4) published = 已上线周报；feishu_live = 飞书现场；crm_prior = 硅谷 CRM（思琪侧 Takes 为主）。禁止把 CRM/飞书说成「周报里记录」。
+4) published = 已上线周报；mesh_corpus / Mesh数据源 = 脱敏过闸条目（含未上线期）；feishu_live = 飞书现场；crm_prior = 硅谷 CRM（思琪侧 Takes 为主）。禁止把 CRM/飞书/Mesh数据源说成「周报里记录」。
 5) 不要输出 JSON、action/tool、open_id/chat_id/budget 等协议词。
 6) 名单/条目用短列表；同主题合并，不要逐条复读材料原文；关键事实要写出来。
 7) 禁止「怎么串起来看 / 我的判断 / 建议下一步」这类套话分段；用户没问建议就不要给建议。
@@ -629,13 +629,18 @@ def materials_block(
             continue
         if len(snippet) > _SNIPPET_CAP:
             snippet = snippet[:_SNIPPET_CAP]
-        bucket = {
-            "published": "已上线周报",
-            "feishu_live": "飞书侧",
-            "crm_prior": "硅谷 CRM（思琪侧）",
-        }.get(r.tier, r.tier or "其他")
-        worker = r.worker or ""
-        parts.append(f"### {bucket}" + (f" · {worker}" if worker else "") + f"\n{snippet}")
+        # materials 已自带「### 已上线周报 / ### Mesh数据源」时勿再包一层，避免双重标题
+        if snippet.lstrip().startswith("### "):
+            parts.append(snippet)
+        else:
+            bucket = {
+                "published": "已上线周报",
+                "mesh_corpus": "Mesh数据源",
+                "feishu_live": "飞书侧",
+                "crm_prior": "硅谷 CRM（思琪侧）",
+            }.get(r.tier, r.tier or "其他")
+            worker = r.worker or ""
+            parts.append(f"### {bucket}" + (f" · {worker}" if worker else "") + f"\n{snippet}")
 
     # 标注未查询的源
     planned = [t.strip() for t in (planned_tools or []) if t.strip()]
@@ -645,8 +650,20 @@ def materials_block(
     missing: list[str] = []
     if has_crm_step and "crm_prior" not in seen_tiers:
         missing.append("硅谷 CRM（思琪侧）：步骤计划了但无返回或返回为空")
-    if has_ask_step and "published" not in seen_tiers:
-        missing.append("已上线周报：步骤计划了但无返回或返回为空")
+    ask_tiers_ok = "published" in seen_tiers or "mesh_corpus" in seen_tiers
+    # 材料正文已含分桶标题也算有返回
+    ask_text_ok = any(
+        r.ok
+        and (
+            "### 已上线周报" in (r.text or "")
+            or "### Mesh数据源" in (r.text or "")
+            or "相关材料如下" in (r.text or "")
+        )
+        for r in envelopes
+        if (r.tool or "") in ("ask.published", "ask.relations_summary")
+    )
+    if has_ask_step and not ask_tiers_ok and not ask_text_ok:
+        missing.append("已上线周报 / Mesh数据源：步骤计划了但无返回或返回为空")
     if has_feishu_step and "feishu_live" not in seen_tiers:
         missing.append("飞书侧：步骤计划了但无返回或返回为空")
     if missing:
@@ -677,6 +694,7 @@ def format_columns(
 ) -> dict[str, str]:
     """规则分栏：仅作 LLM 失败兜底 / trace，不再当默认成文。"""
     facts_pub: list[str] = []
+    facts_mesh: list[str] = []
     facts_live: list[str] = []
     facts_crm: list[str] = []
     facts_other: list[str] = []
@@ -686,11 +704,13 @@ def format_columns(
             blockers.append(_human_error(r.error, r.tool))
             continue
         snippet = _clean_snippet(r.text or "") or "有返回但摘要为空"
-        snippet = re.sub(r"^\[(?:published|feishu_live)/[^\]]+\]\s*", "", snippet)
+        snippet = re.sub(r"^\[(?:published|feishu_live|mesh_corpus)/[^\]]+\]\s*", "", snippet)
         if len(snippet) > _SNIPPET_CAP:
             snippet = snippet[:_SNIPPET_CAP]
         if r.tier == "published":
             facts_pub.append(snippet)
+        elif r.tier == "mesh_corpus":
+            facts_mesh.append(snippet)
         elif r.tier == "feishu_live":
             label = {
                 "org": "组织/群",
@@ -706,6 +726,8 @@ def format_columns(
     fact_parts: list[str] = []
     if facts_pub:
         fact_parts.append("【已上线周报】\n" + "\n".join(facts_pub[:8]))
+    if facts_mesh:
+        fact_parts.append("【Mesh数据源】\n" + "\n".join(facts_mesh[:8]))
     if facts_live:
         fact_parts.append("【飞书侧】\n" + "\n".join(facts_live[:10]))
     if facts_crm:

@@ -283,7 +283,7 @@ def test_materials_from_contexts_includes_team_and_body():
 
 
 def test_materials_unpublished_label_is_short():
-    """未上线条目只用短标签，勿写成长段内部术语。"""
+    """未上线条目进 Mesh数据源桶，勿写成长段内部术语。"""
     from app.agent.adapters import _materials_from_contexts
 
     out = _materials_from_contexts(
@@ -294,17 +294,52 @@ def test_materials_unpublished_label_is_short():
                 "标题": "Akshay Kothari",
                 "内容": "Notion 活动嘉宾，待补充",
                 "归属团队": "硅谷 BD",
-                "语料状态": "尚未上线",
+                "语料状态": "Mesh数据源",
                 "issue_status": "draft",
+                "corpus_bucket": "mesh_corpus",
             }
         ],
         "Akshay 最近有什么记录",
     )
-    assert "（尚未上线）" in out
+    assert "### Mesh数据源" in out
+    assert "Akshay Kothari" in out
     assert "已过滤材料·尚未上线周报" not in out
     assert "根据过闸条目语料" not in out
-    assert "含尚未上线条目" in out
     assert "成文勿" not in out
+
+
+def test_materials_split_published_and_mesh():
+    from app.agent.adapters import _materials_from_contexts
+
+    out = _materials_from_contexts(
+        [
+            {
+                "期号": "2026.10.20",
+                "章节": "接触过的人和公司",
+                "标题": "VibeSay AI",
+                "内容": "Mike 沟通交流，编辑部一手对话，已挂原始记录，可对照后续",
+                "归属团队": "编辑部",
+                "issue_status": "published",
+                "corpus_bucket": "published",
+            },
+            {
+                "期号": "2026.10.27",
+                "章节": "抽取条目",
+                "标题": "连冉 Mike 沟通",
+                "内容": "编辑部连冉与 VibeSay AI Mike 的对话纪要要点，过闸条目尚未进已上线周报",
+                "归属团队": "编辑部",
+                "issue_status": "draft",
+                "corpus_bucket": "mesh_corpus",
+                "语料状态": "Mesh数据源",
+            },
+        ],
+        "连冉和 Mike 最近沟通",
+    )
+    assert "### 已上线周报" in out
+    assert "### Mesh数据源" in out
+    assert "VibeSay AI" in out
+    assert "连冉 Mike" in out
+    assert out.index("### 已上线周报") < out.index("### Mesh数据源")
 
 
 def test_ask_published_allows_cross_team_arg_not_bypass():

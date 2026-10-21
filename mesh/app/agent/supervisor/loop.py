@@ -76,8 +76,12 @@ def dominant_source_tier(envelopes: list[TieredEnvelope], tools_called: list[str
             else:
                 t = "published"
         tiers.append(t)
+    if any(t == "published" for t in tiers) and any(t == "mesh_corpus" for t in tiers):
+        return "mesh_corpus"
     if any(t == "published" for t in tiers):
         return "published"
+    if any(t == "mesh_corpus" for t in tiers):
+        return "mesh_corpus"
     if any(t == "crm_prior" for t in tiers):
         return "crm_prior"
     if any(t == "feishu_live" or t.startswith("feishu") for t in tiers):
