@@ -288,6 +288,66 @@ def _pointer_as_url(pointer: str) -> str:
     return ""
 
 
+def _bare_item_pointer(pointer: str) -> str:
+    try:
+        from ..segment_cache import strip_segment_digest_prefix
+
+        return strip_segment_digest_prefix(pointer or "").strip()
+    except Exception:
+        return (pointer or "").strip()
+
+
+def extract_source_record_block(source_text: str, pointer: str) -> str:
+    """从聚合 sources.text 按 pointer（如「记录2」）切出单条沟通原始字段块。"""
+    bare = _bare_item_pointer(pointer)
+    mnum = re.search(r"记录\s*(\d+)", bare)
+    if not mnum:
+        return ""
+    n = mnum.group(1)
+    m = re.search(
+        rf"#####\s*记录\s*{n}\b.*?(?=\n#####\s*记录\s*\d+|\Z)",
+        source_text or "",
+        re.S,
+    )
+    if not m:
+        return ""
+    return (m.group(0) or "").strip()[:3500]
+
+
+def _fetch_source_record_block(con, source_id: Any, pointer: str) -> str:
+    if con is None or source_id is None or not str(pointer or "").strip():
+        return ""
+    try:
+        sid = int(source_id)
+    except Exception:
+        return ""
+    try:
+        row = con.execute(
+            "SELECT text FROM sources WHERE id=?", (sid,)
+        ).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    try:
+        text = row["text"] if hasattr(row, "keys") else row[0]
+    except Exception:
+        text = ""
+    return extract_source_record_block(str(text or ""), str(pointer or ""))
+
+
+def _body_needs_source_record(body: str) -> bool:
+    """抽取过短或只剩「已挂原始记录」时，应用源记录块补上下文。"""
+    b = (body or "").strip()
+    if len(b) < 80:
+        return True
+    if "已挂原始记录" in b and len(b) < 160:
+        return True
+    if re.fullmatch(r".{0,40}沟通交流[，。]?已挂原始记录.{0,40}", b):
+        return True
+    return False
+
+
 def _linked_title(title: str, urls: list[str]) -> str:
     """标题直接带可点 Markdown 链，避免 mouth 因禁「链接:」字段而丢 URL。"""
     t = (title or "").strip()
@@ -395,7 +455,7 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                 r = con.execute(
                     """
                     SELECT text, raw_snippet, owner_team, team, entities, roles, signals,
-                           source_label, pointer
+                           source_label, pointer, source_id
                     FROM items WHERE id=?
                     """,
                     (int(iid),),
@@ -415,9 +475,20 @@ def _hydrate_contexts(con, contexts: list[dict]) -> list[dict]:
                     rich = snip if len(snip) >= len(text) else text
                     if not rich:
                         rich = snip or text
+                    # 抽取过短：用 sources 里该 pointer 的原始沟通字段块补上下文
+                    if _body_needs_source_record(rich or body):
+                        src_block = _fetch_source_record_block(
+                            con, rd.get("source_id"), str(rd.get("pointer") or "")
+                        )
+                        if src_block and len(src_block) > len(rich or ""):
+                            rich = (
+                                f"{rich}\n\n【源沟通记录】\n{src_block}"
+                                if rich
+                                else f"【源沟通记录】\n{src_block}"
+                            )
                     if rich and (not body or len(rich) > len(body)):
                         # 内部系统：真实正文尽量完整进材料（仅防极端超长条）
-                        row["内容"] = rich[:2500]
+                        row["内容"] = rich[:3500]
                         body = row["内容"]
                     urls = [
                         u

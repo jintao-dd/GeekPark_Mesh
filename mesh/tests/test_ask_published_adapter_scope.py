@@ -435,6 +435,31 @@ def test_materials_splits_published_vs_mesh_corpus(monkeypatch):
     assert "过闸未上线" in out
 
 
+def test_extract_source_record_block_by_pointer():
+    from app.agent.adapters import extract_source_record_block
+
+    src = """
+##### 记录 1
+- **公司名称**: A
+
+##### 记录 2
+- **沟通对象**: Mike
+- **填报人**: 连冉
+- **公司名称**: VibeSay AI
+- **对话主题/要点**: 纪要标题
+- **沟通时间**: 2026/10/13 00:00
+
+##### 记录 3
+- **公司名称**: B
+"""
+    block = extract_source_record_block(src, "记录2")
+    assert "VibeSay AI" in block
+    assert "连冉" in block
+    assert "2026/10/13" in block
+    assert "公司名称**: A" not in block
+    assert "公司名称**: B" not in block
+
+
 def test_hydrate_contexts_fills_body_from_items():
     from app.agent.adapters import _hydrate_contexts
 
@@ -452,6 +477,7 @@ def test_hydrate_contexts_fills_body_from_items():
                         "signals": "[]",
                         "source_label": "",
                         "pointer": "",
+                        "source_id": None,
                     }
 
                 def fetchall(self_inner):
