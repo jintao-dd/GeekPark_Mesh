@@ -312,6 +312,7 @@ body.editor .flag[data-path][contenteditable="true"]{outline:2px solid #fff;box-
 .gate{position:fixed;inset:0;z-index:200;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;text-align:center}
 .gate::before{content:"";position:absolute;inset:-20%;z-index:-1;background:radial-gradient(38% 34% at 30% 30%, rgba(140,196,58,.18), transparent 70%),radial-gradient(34% 30% at 72% 68%, rgba(10,167,159,.12), transparent 70%),#fff;filter:blur(30px)}
 .gate-logo{height:min(38vh,300px);width:auto}
+@media (max-width:640px){.gate-logo{height:min(34vh,220px)}}
 .gate-btn.calbtn{height:56px;padding:0 28px;font-size:17px;border:1.5px solid var(--deep);color:var(--deep);background:#fff;box-shadow:0 10px 30px rgba(20,56,47,.12)}
 .gate-btn.calbtn:hover{background:var(--deep);color:#fff}
 .gate-btn svg{width:20px;height:20px}
