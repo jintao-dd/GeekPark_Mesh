@@ -29,6 +29,89 @@ def test_candidate_different_sources():
     assert set(cands[0]["teams"]) == {"编辑部", "Global Partnership 团队"}
 
 
+def test_overseas_dept_equivalence_no_cross_card():
+    """英文站 / 硅谷 BD / 海外拓展 = 同一海外部门，彼此不成跨队共现卡。"""
+    from app.relation_candidates import relation_cross_team_key
+
+    assert relation_cross_team_key("英文站") == relation_cross_team_key("硅谷 BD 团队")
+    assert relation_cross_team_key("海外拓展") == relation_cross_team_key("英文站")
+    assert relation_cross_team_key("编辑部") != relation_cross_team_key("英文站")
+
+    items = [
+        {
+            "id": 1,
+            "source_id": 10,
+            "owner_team": "英文站",
+            "pointer": "en",
+            "entities": '["Flowtica"]',
+            "text": "英文站发了 Flowtica",
+            "source_label": "英文站",
+            "blocked": 0,
+        },
+        {
+            "id": 2,
+            "source_id": 11,
+            "owner_team": "硅谷 BD 团队",
+            "pointer": "sv",
+            "entities": '["Flowtica"]',
+            "text": "硅谷 BD 跟进 Flowtica",
+            "source_label": "硅谷 BD",
+            "blocked": 0,
+        },
+        {
+            "id": 3,
+            "source_id": 12,
+            "owner_team": "海外拓展",
+            "pointer": "hx",
+            "entities": '["Flowtica"]',
+            "text": "海外拓展侧 Flowtica",
+            "source_label": "海外拓展",
+            "blocked": 0,
+        },
+    ]
+    cands = build_relation_candidates(items)
+    cooc = [c for c in cands if c.get("candidate_kind") == "cooccurrence"]
+    assert cooc == []
+
+    # 海外 × 国内仍可成卡
+    items2 = items[:1] + [
+        {
+            "id": 4,
+            "source_id": 20,
+            "owner_team": "编辑部",
+            "pointer": "ed",
+            "entities": '["Flowtica"]',
+            "text": "编辑部沟通 Flowtica",
+            "source_label": "编辑部",
+            "blocked": 0,
+        },
+    ]
+    cands2 = build_relation_candidates(items2)
+    cooc2 = [c for c in cands2 if c.get("candidate_kind") == "cooccurrence"]
+    assert len(cooc2) == 1
+    assert set(cooc2[0]["teams"]) == {"英文站", "编辑部"}
+
+
+def test_overseas_dept_no_routing_among_themselves():
+    """硅谷 BD roles 指向英文站 → 不算跨部门路由。"""
+    items = [
+        {
+            "id": 1,
+            "source_id": 1,
+            "owner_team": "硅谷 BD 团队",
+            "pointer": "x",
+            "entities": '["Acme"]',
+            "roles": '["英文站"]',
+            "text": "硅谷已沟通 Acme，英文站用得上",
+            "source_label": "硅谷",
+            "blocked": 0,
+        },
+    ]
+    cands = build_relation_candidates(items)
+    routes = [c for c in cands if c.get("candidate_kind") == "routing"]
+    assert routes == []
+
+
 def test_merge_strips_hallucinated_relation():
     items = [
         {"id": 1, "source_id": 10, "owner_team": "编辑部", "pointer": "破壳", "entities": '["破壳创智"]', "text": "编辑部已沟通破壳创智专访选题", "source_label": "编辑部", "blocked": 0},

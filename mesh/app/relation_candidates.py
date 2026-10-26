@@ -28,13 +28,34 @@ _SNIP_LEN = 120
 
 _KNOWN_TEAMS = frozenset({
     "编辑部", "商业化团队", "硅谷 BD 团队", "Global Partnership 团队", "英文站",
-    "品牌创意团队", "社群", "投资团队", "音频播客团队", "视频号团队",
+    "品牌创意团队", "海外拓展", "社群", "投资团队", "音频播客团队", "视频号团队",
     "CEO / 总裁办", "CEO", "总裁办",
 })
-_OVERSEAS_TEAMS = frozenset({"Global Partnership 团队", "硅谷 BD 团队"})
+# 海外接触 → 国内承接 的路由提示口径（含 GP）
+_OVERSEAS_TEAMS = frozenset({
+    "Global Partnership 团队", "硅谷 BD 团队", "英文站", "海外拓展",
+})
+# 成卡跨队等价：英文站 / 思琪线（海外拓展）/ 硅谷 BD = 同一海外部门，彼此不成跨队卡
+_OVERSEAS_DEPT_EQ = frozenset({"英文站", "硅谷 BD 团队", "海外拓展"})
+_OVERSEAS_DEPT_KEY = "海外部门"
 _ROUTE_PHRASE = re.compile(
     r"用得上|可供|对照|承接|联动|采访池|嘉宾|路由|值得关注|可对齐|国内谁用|谁用得上",
 )
+
+
+def relation_cross_team_key(team: str | None) -> str:
+    """跨队成卡用的部门键：海外三标签合并，其余保持规范化队名。"""
+    t = sanitize_owner_team(team) or (str(team or "").strip())
+    if not t:
+        return ""
+    if t in _OVERSEAS_DEPT_EQ:
+        return _OVERSEAS_DEPT_KEY
+    return t
+
+
+def _same_relation_dept(a: str | None, b: str | None) -> bool:
+    ka, kb = relation_cross_team_key(a), relation_cross_team_key(b)
+    return bool(ka and kb and ka == kb)
 _CARD_ACTION_HINT = re.compile(
     r"在跟进的合作|已沟通|尚未接触|对接|采访|合作|投资|路由|用得上|对照|牵线|已接触",
 )
@@ -149,11 +170,15 @@ def _routing_targets(owner: str, roles: list[str], text: str) -> list[str]:
     for r in roles:
         rt = sanitize_owner_team(r) or r
         if rt in _KNOWN_TEAMS and rt != owner and rt not in seen:
+            if _same_relation_dept(owner, rt):
+                continue
             targets.append(rt)
             seen.add(rt)
     if _ROUTE_PHRASE.search(text or ""):
         for team in _KNOWN_TEAMS:
             if team == owner or team in seen:
+                continue
+            if _same_relation_dept(owner, team):
                 continue
             if team in text:
                 targets.append(team)
@@ -241,7 +266,9 @@ def _build_entity_cooccurrence_candidates(items: list[dict]) -> list[dict]:
     raw_cands: list[dict] = []
     for key, team_map in by_entity.items():
         teams = sorted(team_map.keys())
-        if len(teams) < 2:
+        # 英文站 / 硅谷 BD / 海外拓展 算同一海外部门 → 不单独成跨队共现卡
+        cross_depts = {relation_cross_team_key(t) for t in teams if relation_cross_team_key(t)}
+        if len(cross_depts) < 2:
             continue
         entity = display_of.get(key) or key
         if not _provenance_ok_from_team_map(team_map, teams):
@@ -302,7 +329,7 @@ def _coentity_cross_teams(all_items: list[dict], primary: str, co: str) -> bool:
             continue
         names = {canonical_key(n) for n in (row.get("entities") or [])}
         if canonical_key(co) in names:
-            teams_with_co.add(ot)
+            teams_with_co.add(relation_cross_team_key(ot) or ot)
     return len(teams_with_co) >= 2
 
 
@@ -485,12 +512,19 @@ def _build_card_bridge_candidates(
                     hit_keys.add(key)
             for key in hit_keys:
                 team_map = by_key[key]
-                other_teams = sorted(t for t in team_map.keys() if t != card_team)
+                # 同海外部门（英文站/硅谷BD/海外拓展）不算「他队」
+                other_teams = sorted(
+                    t
+                    for t in team_map.keys()
+                    if not _same_relation_dept(t, card_team)
+                )
                 if not other_teams:
                     named = [
                         t
                         for t in _KNOWN_TEAMS
-                        if t != card_team and t in line
+                        if t != card_team
+                        and t in line
+                        and not _same_relation_dept(t, card_team)
                     ]
                     if named:
                         other_teams = named
