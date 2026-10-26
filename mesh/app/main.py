@@ -2162,6 +2162,13 @@ def pipeline_start(request: Request, slug: str, force: int = 0, reextract: int =
     return {"ok": True}
 
 
+@app.post("/admin/issue/{slug}/pipeline/cancel")
+def pipeline_cancel(request: Request, slug: str):
+    auth.require(request, "editor")
+    st = pipeline.cancel(slug)
+    return {"ok": True, **st}
+
+
 @app.get("/admin/issue/{slug}/pipeline/status")
 def pipeline_status(request: Request, slug: str):
     auth.require(request, "editor")
@@ -2800,6 +2807,13 @@ def build_draft(request: Request, slug: str):
 def preview_start(request: Request, slug: str, force: int = 0):
     u = auth.require(request, "editor")
     st = preview_job.start(slug, u["u"], force=bool(force))
+    return {"ok": True, **st}
+
+
+@app.post("/admin/issue/{slug}/preview/cancel")
+def preview_cancel(request: Request, slug: str):
+    auth.require(request, "editor")
+    st = preview_job.cancel(slug)
     return {"ok": True, **st}
 
 

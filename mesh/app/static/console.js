@@ -523,6 +523,47 @@ function hideBusy() {
   document.body.classList.remove('ai-busy');
 }
 
+async function cancelRunningJobs() {
+  const opts = { method: 'POST', headers: JSON_HDR };
+  await Promise.allSettled([
+    fetch(`/admin/issue/${A.slug}/preview/cancel`, opts),
+    fetch(`/admin/issue/${A.slug}/pipeline/cancel`, opts),
+  ]);
+  S.running = false;
+  S.enteredPreview = false;
+  setAutoPreview(false);
+}
+
+async function confirmCancelRestart(body) {
+  return MeshDialog.confirm({
+    title: '取消当前任务？',
+    body: body || '将中断正在进行的挖掘/预览，并立刻重新开始。已写出的部分内容会保留。',
+    okText: '取消并重来',
+    cancelText: '继续等待',
+  });
+}
+
+async function restartPreviewFlow({ remine } = {}) {
+  const wantRemine = !!remine || !A.hasItems || A.sourcesDirty;
+  await cancelRunningJobs();
+  const t2 = $('#to2'); if (t2) t2.disabled = false;
+  if (wantRemine) {
+    setAutoPreview(!remine);
+    showBusy(
+      remine ? '正在重新挖掘…' : '正在挖掘与脱敏…',
+      remine ? '完成后请再点「生成预览」' : '完成后将自动生成要点卡与草稿',
+    );
+    await runMining({
+      force: true,
+      reextract: !!remine && !!A.hasItems,
+      skipConfirm: true,
+    });
+    return;
+  }
+  showBusy('正在生成要点卡与草稿…', '闸门通过后即可进页，请勿关闭页面');
+  await startPreparePreview({ force: true });
+}
+
 async function poll() {
   try {
     const r = await fetch(`/admin/issue/${A.slug}/pipeline/status`, { headers: JSON_HDR });
@@ -588,11 +629,11 @@ async function poll() {
   }
 }
 async function runMining(opts = {}) {
-  if (S.running) return;
   const force = !!opts.force;
+  if (S.running && !force) return;
   // reextract：显式重抽已完成来源；默认 false，避免大聚合文档反复卡在 1/7
   const reextract = opts.reextract !== undefined ? !!opts.reextract : !!(A.hasItems && force);
-  if (A.hasItems && reextract) {
+  if (A.hasItems && reextract && !opts.skipConfirm) {
     const ok = await MeshDialog.confirm({
       title: '重新挖掘',
       body: '当前已经有挖掘结果，再次执行会重跑所有来源（含大文档），可能很慢。确定继续吗？',
@@ -606,6 +647,7 @@ async function runMining(opts = {}) {
       return;
     }
   }
+  if (S.running && force) S.running = false;
   S.running = true;
   $('#gen').style.display = 'none'; $('#to3').style.display = 'none';
   $('#result').classList.remove('on');
@@ -632,15 +674,18 @@ async function runMining(opts = {}) {
   poll();
 }
 const to2 = $('#to2');
-if (to2) to2.onclick = () => {
+if (to2) to2.onclick = async () => {
   if (!A.canWrite) { toast('当前身份不能生成预览'); return; }
   if (!document.querySelectorAll('#frows .frow').length) {
     toast('请先放入素材');
     return;
   }
-  // 忙态下再点：不要强制重挖（否则大文档会再次卡死）
   if (document.body.classList.contains('ai-busy') || S.running) {
-    toast('任务进行中，请稍候。若长时间不动：Ctrl+F5 后直接点「生成预览」。');
+    const ok = await confirmCancelRestart(
+      '当前任务仍在跑。取消后立刻按「生成预览」重新开始，不必等这次结束。',
+    );
+    if (!ok) return;
+    await restartPreviewFlow({ remine: false });
     return;
   }
   to2.disabled = true;
@@ -655,6 +700,33 @@ if (to2) to2.onclick = () => {
   showBusy('正在挖掘与脱敏…', '完成后将自动生成要点卡与草稿');
   // force 仅用于抢占卡住任务；不重抽已 extracted 来源
   runMining({ force: true, reextract: false });
+};
+const remineBtn = $('#remine');
+if (remineBtn) remineBtn.onclick = async () => {
+  if (!A.canWrite) { toast('当前身份不能重新挖掘'); return; }
+  if (!document.querySelectorAll('#frows .frow').length) {
+    toast('请先放入素材');
+    return;
+  }
+  if (document.body.classList.contains('ai-busy') || S.running) {
+    const ok = await confirmCancelRestart(
+      '当前任务仍在跑。取消后立刻重新挖掘（会重跑来源，可能较慢）。',
+    );
+    if (!ok) return;
+    await restartPreviewFlow({ remine: true });
+    return;
+  }
+  setAutoPreview(false);
+  showBusy('正在重新挖掘…', '完成后请再点「生成预览」');
+  await runMining({ force: true, reextract: !!A.hasItems });
+};
+const busyCancel = $('#busyCancelRestart');
+if (busyCancel) busyCancel.onclick = async () => {
+  if (!A.canWrite) return;
+  const ok = await confirmCancelRestart();
+  if (!ok) return;
+  // 与再点「生成预览」一致：有结果则重出预览，否则先挖再出卡
+  await restartPreviewFlow({ remine: false });
 };
 const gen = $('#gen');
 if (gen) gen.onclick = () => runMining({

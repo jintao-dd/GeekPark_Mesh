@@ -290,6 +290,8 @@ h1 .thin{font-weight:300;color:var(--ink2)}
 .busy-tx h3{margin:0 0 6px;font-size:18px;letter-spacing:-.01em}
 .busy-tx p{margin:0;font-size:13.5px;line-height:1.55;color:var(--ink3)}
 .busy-modal{width:min(460px,92vw);padding:32px}
+.busy-actions{margin-top:18px;display:flex;justify-content:flex-end;gap:10px}
+.busy-actions .ghost{font-size:13px}
 
 /* 统一确认/输入对话框 */
 .mesh-dlg-mask{position:fixed;inset:0;background:rgba(20,56,47,.48);display:none;align-items:center;justify-content:center;z-index:80;padding:24px;touch-action:manipulation}

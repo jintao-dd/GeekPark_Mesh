@@ -126,6 +126,36 @@ def get_state(slug: str) -> dict:
     return job_store.get(KIND, slug, _defaults(slug))
 
 
+def cancel(slug: str) -> dict:
+    """取消预览生成：停 job，并清草稿上的 building 旗标（已写出内容保留）。"""
+    st = job_store.cancel(KIND, slug, _defaults(slug), error="已取消")
+    try:
+        con = db.connect()
+        try:
+            r = con.execute("SELECT id, draft_json FROM issues WHERE slug=?", (slug,)).fetchone()
+            if r and r["draft_json"]:
+                try:
+                    data = json.loads(r["draft_json"] or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    data = None
+                if isinstance(data, dict) and (
+                    data.get("_preview_building") or data.get("_preview_partial_ready")
+                ):
+                    data = dict(data)
+                    data.pop("_preview_building", None)
+                    data.pop("_preview_partial_ready", None)
+                    data["_preview_phase"] = "cancelled"
+                    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                    _write_partial_draft(con, int(r["id"]), data, stamp)
+                    with db.write_lock():
+                        db.commit_retry(con)
+        finally:
+            con.close()
+    except Exception:
+        _log.exception("preview cancel: clear building flags failed slug=%s", slug)
+    return get_state(slug)
+
+
 def _set(slug: str, **kw) -> None:
     st = job_store.get(KIND, slug, _new_state(slug))
     st.update(kw)

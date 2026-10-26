@@ -155,13 +155,14 @@
   <div class="actions pushed">
     {% if perms.write %}
     <button class="cta" id="to2" {% if not sources %}disabled{% endif %}>生成预览 <span class="arw">→</span></button>
+    <button class="ghost" id="remine" type="button" {% if not sources %}disabled{% endif %} style="margin-left:10px"{% if not n_items %} title="尚无挖掘结果时与「生成预览」相同，会先跑挖掘"{% endif %}>重新挖掘</button>
     {% if issue.status == 'published' %}
     <form method="post" action="/admin/issue/{{ issue.slug }}/create_revision" id="createRevision" style="display:inline;margin-left:10px">
       <button class="ghost" type="submit" id="to2rev">用线上稿铺底草稿</button>
     </form>
     <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">已上线也可预览改稿；读者与 Ask 仍看线上版，确认上线后才替换</span>
     {% else %}
-    <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">有挖掘结果时直接出预览；素材变更后会先补挖再出卡</span>
+    <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">有挖掘结果时直接出预览；忙时可取消重来，不必等跑完</span>
     {% endif %}
     {% else %}
     <button class="cta" data-go="2" disabled title="需要编辑权限">生成预览 <span class="arw">→</span></button>
@@ -357,6 +358,9 @@
         <h3 id="busyTitle">处理中…</h3>
         <p id="busyHint">模型生成通常需要几十秒到几分钟，请勿关闭或刷新页面。</p>
       </div>
+    </div>
+    <div class="busy-actions">
+      <button type="button" class="ghost" id="busyCancelRestart">取消并重新开始</button>
     </div>
   </div>
 </div>

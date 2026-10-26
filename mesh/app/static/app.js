@@ -938,16 +938,58 @@
     const building=CFG.previewBuilding||/building=1/.test(location.search);
     if(!CFG.isPreview||!CFG.slug||!building)return;
     const note=document.getElementById('buildingNote');
+    const cancelBtn=document.getElementById('cancelPreviewBuild');
     let lastPhase='';
     let fails=0;
+    let stopped=false;
+    function setNoteText(msg){
+      if(!note)return;
+      const btn=document.getElementById('cancelPreviewBuild');
+      // 保留取消按钮：只改文案节点前的文本
+      const text=document.createTextNode(msg+' ');
+      while(note.firstChild && note.firstChild!==btn) note.removeChild(note.firstChild);
+      if(btn) note.insertBefore(text, btn);
+      else note.textContent=msg;
+    }
+    if(cancelBtn&&CFG.canEdit){
+      cancelBtn.addEventListener('click', async ()=>{
+        if(cancelBtn.dataset.busy==='1')return;
+        let ok=true;
+        if(window.MeshDialog){
+          ok=await MeshDialog.confirm({
+            title:'取消生成？',
+            body:'将中断后台生成并回到素材页。已写出的要点卡/草稿会保留，可稍后再点「生成预览」或「重新挖掘」。',
+            okText:'取消并回去',
+            cancelText:'继续等待',
+          });
+        }else{
+          ok=window.confirm('取消后台生成并回素材页？');
+        }
+        if(!ok)return;
+        cancelBtn.dataset.busy='1';
+        cancelBtn.disabled=true;
+        try{
+          await fetch('/admin/issue/'+encodeURIComponent(CFG.slug)+'/preview/cancel',{
+            method:'POST',headers:{Accept:'application/json'},credentials:'same-origin',
+          });
+          stopped=true;
+          location.href='/admin/issue/'+encodeURIComponent(CFG.slug);
+        }catch(e){
+          cancelBtn.dataset.busy='0';
+          cancelBtn.disabled=false;
+          if(window.MeshDialog) await MeshDialog.alert({title:'取消失败',body:String(e.message||e)});
+        }
+      });
+    }
     async function tick(){
+      if(stopped)return;
       try{
         const r=await fetch('/admin/issue/'+encodeURIComponent(CFG.slug)+'/preview/status',{headers:{Accept:'application/json'},credentials:'same-origin'});
         if(!r.ok)throw new Error('status '+r.status);
         const st=await r.json();
         fails=0;
         const msg=st.message||'';
-        if(note&&msg) note.textContent='后台生成中：'+msg+'（完成后自动刷新；完成前请暂缓大改）';
+        if(msg) setNoteText('后台生成中：'+msg+'（完成后自动刷新；完成前请暂缓大改）');
         if(st.phase&&st.phase!==lastPhase){
           lastPhase=st.phase;
           // 阶段切换时刷新 lead/关系（骨架→成稿）
@@ -962,14 +1004,14 @@
           return;
         }
         if(st.error&&!st.running){
-          if(note) note.textContent='生成未完全成功：'+st.error+'（可回素材页重试；本页仍保留已生成内容）';
+          setNoteText('生成未完全成功：'+st.error+'（可回素材页重试；本页仍保留已生成内容）');
           return;
         }
         if(st.running) setTimeout(tick,2000);
       }catch(e){
         fails+=1;
         if(fails<8) setTimeout(tick,3000);
-        else if(note) note.textContent='无法获取生成进度，请刷新页面。';
+        else setNoteText('无法获取生成进度，请刷新页面。');
       }
     }
     setTimeout(tick,1200);

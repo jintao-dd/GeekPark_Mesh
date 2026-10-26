@@ -101,6 +101,11 @@ def get_state(slug: str) -> dict:
     return job_store.get(KIND, slug, _defaults(slug))
 
 
+def cancel(slug: str) -> dict:
+    """取消挖掘管线（抬 token；不启动新任务）。"""
+    return job_store.cancel(KIND, slug, _defaults(slug), error="已取消")
+
+
 def _set(slug, **kw):
     st = job_store.get(KIND, slug, _new_state(slug))
     st.update(kw)

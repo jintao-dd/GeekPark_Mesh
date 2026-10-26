@@ -146,6 +146,23 @@ def patch(kind: str, key: str, defaults: dict, **kw: Any) -> dict:
     return st
 
 
+def cancel(kind: str, key: str, defaults: dict, *, error: str = "已取消") -> dict:
+    """中断运行中任务：抬 token 使旧 worker 失效，并标记非 running。
+
+    未在跑时原样返回；不启动新任务。
+    """
+    st = get(kind, key, defaults)
+    if not st.get("running"):
+        return st
+    out = dict(st)
+    out["token"] = int(out.get("token") or 0) + 1
+    out["running"] = False
+    out["done"] = False
+    out["error"] = error
+    put(kind, key, out)
+    return out
+
+
 def drop(kind: str, key: str) -> None:
     con = db.connect()
     try:
