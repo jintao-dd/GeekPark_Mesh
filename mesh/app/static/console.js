@@ -411,13 +411,20 @@ async function submitUpload() {
     let j = null;
     try { j = await r.json(); } catch (_) {}
     if (!r.ok || !j || !j.ok) {
-      const err = (j && j.error === 'empty') ? '没有读到有效文件' : ((j && j.error) || ('上传失败 HTTP ' + r.status));
-      toast(err);
+      const detail = (j && j.errors && j.errors[0] && j.errors[0].error) || '';
+      const err = (j && j.error === 'empty')
+        ? (detail || '没有读到有效文件')
+        : ((j && j.error) || detail || ('上传失败 HTTP ' + r.status));
+      toast(err, 6000);
       return;
     }
     prependSources(j.sources || []);
     A.sourcesDirty = true; // 新增素材后需重挖，避免「生成预览」误跳过挖掘
-    toast(`已放入 ${j.saved} 个来源，类型与团队已自动识别`);
+    let msg = `已放入 ${j.saved} 个来源，类型与团队已自动识别`;
+    if (j.partial && j.errors && j.errors.length) {
+      msg += `；${j.errors.length} 个跳过（${(j.errors[0].error || '').slice(0, 40)}）`;
+    }
+    toast(msg, j.partial ? 6000 : 3000);
   } catch (e) {
     toast('上传失败：' + (e.message || e));
   } finally {

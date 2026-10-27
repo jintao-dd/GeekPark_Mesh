@@ -1,6 +1,13 @@
 """GeekPark Mesh · 数据接入（文件解析 + RSS 抓取）"""
 import re, json, csv, io, os, datetime, html as _html
+import logging
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree as ET
+
+_log = logging.getLogger("mesh.ingest")
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 # 数据类型（与交接文档 §3 一致）
 SOURCE_TYPES = {
@@ -260,25 +267,98 @@ def _decode_bytes(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _docx_media_stats(data: bytes) -> dict:
+    """统计 docx 内嵌媒体（不读二进制内容）。"""
+    n_files = 0
+    n_bytes = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for info in zf.infolist():
+                name = (info.filename or "").replace("\\", "/")
+                if name.startswith("word/media/") or name.startswith("word/embeddings/"):
+                    n_files += 1
+                    n_bytes += int(info.file_size or 0)
+    except Exception:
+        return {"media_files": 0, "media_bytes": 0}
+    return {"media_files": n_files, "media_bytes": n_bytes}
+
+
+def _docx_text_skip_media(data: bytes) -> str:
+    """只解析 word/document.xml 抽正文，完全不加载嵌入图片/附件。
+
+    大图妙记/社群导出用 python-docx 整包加载会极慢甚至拖垮上传（nginx 499）。
+    """
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = set(zf.namelist())
+        if "word/document.xml" not in names:
+            raise ValueError("docx 缺少 word/document.xml")
+        xml = zf.read("word/document.xml")
+    root = ET.fromstring(xml)
+    parts: list[str] = []
+    for p in root.iter(f"{_W_NS}p"):
+        texts = [((t.text or "") + (t.tail or "")) for t in p.iter(f"{_W_NS}t")]
+        line = "".join(texts).strip()
+        if line:
+            parts.append(line)
+    # 表格单元格若未被上面段落覆盖，再扫一遍 tbl（通常已在 p 里）
+    if not parts:
+        for t in root.iter(f"{_W_NS}t"):
+            s = (t.text or "").strip()
+            if s:
+                parts.append(s)
+    return "\n".join(parts)
+
+
+def _docx_text_python_docx(data: bytes) -> str:
+    """回退：python-docx（仍可能因大图变慢，仅 XML 路径失败时用）。"""
+    import docx
+
+    d = docx.Document(io.BytesIO(data))
+    parts: list[str] = []
+    for p in d.paragraphs:
+        if p.text.strip():
+            parts.append(p.text)
+    for t in d.tables:
+        for row in t.rows:
+            cells = [c.text.strip() for c in row.cells]
+            if any(cells):
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
+
+
 def read_upload(filename: str, data: bytes) -> tuple[str, dict]:
     """把上传文件转成纯文本；返回 (text, meta)"""
     ext = Path(filename).suffix.lower()
     meta = {"ext": ext, "size": len(data)}
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".svg"):
+        meta["error"] = "不支持单独上传图片；请用含文字的 docx/txt/md（docx 内嵌图会自动忽略）"
+        meta["skipped"] = "image"
+        return "", meta
     if ext == ".docx":
+        media = _docx_media_stats(data)
+        meta.update(media)
         try:
-            import docx
-            d = docx.Document(io.BytesIO(data))
-            parts = []
-            for p in d.paragraphs:
-                if p.text.strip(): parts.append(p.text)
-            for t in d.tables:
-                for row in t.rows:
-                    cells = [c.text.strip() for c in row.cells]
-                    if any(cells): parts.append(" | ".join(cells))
-            return "\n".join(parts), meta
-        except Exception as e:
-            meta["error"] = f"docx 解析失败：{e}"
-            return "", meta
+            text = _docx_text_skip_media(data)
+            meta["docx_parser"] = "document_xml"
+            if media.get("media_files"):
+                meta["media_skipped"] = True
+            return text, meta
+        except Exception as e1:
+            _log.warning(
+                "docx xml parse failed name=%s size=%s media=%s: %s; fallback python-docx",
+                filename,
+                len(data),
+                media,
+                e1,
+            )
+            try:
+                text = _docx_text_python_docx(data)
+                meta["docx_parser"] = "python_docx_fallback"
+                meta["docx_xml_error"] = str(e1)[:160]
+                return text, meta
+            except Exception as e2:
+                meta["error"] = f"docx 解析失败：{e2}"
+                return "", meta
     if ext in (".txt", ".md", ".log"):
         return _decode_bytes(data), meta
     if ext == ".csv":
@@ -296,6 +376,9 @@ def read_upload(filename: str, data: bytes) -> tuple[str, dict]:
         return parse_ics(_decode_bytes(data)), meta
     if ext in (".html", ".htm"):
         return html_to_text(_decode_bytes(data)), meta
+    if ext == ".pdf":
+        meta["error"] = "暂不支持 PDF，请导出为 docx 或粘贴文本"
+        return "", meta
     meta["error"] = "不支持的格式（支持 docx/txt/md/csv/json/ics/html）"
     return "", meta
 

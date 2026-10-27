@@ -2208,9 +2208,11 @@ async def upload(
     default_team = (u.get("t") or "").strip()
     saved = 0
     sources_out: list[dict] = []
+    upload_errors: list[dict] = []
     for f in files:
         data = await f.read()
         if not data:
+            upload_errors.append({"filename": _safe_filename(f.filename), "error": "空文件"})
             continue
         filename = _safe_filename(f.filename)
         path = d / filename
@@ -2219,6 +2221,22 @@ async def upload(
             path = d / filename
         path.write_bytes(data)
         text, meta = ingest.read_upload(filename, data)
+        if meta.get("skipped") == "image" or (
+            not (text or "").strip() and meta.get("error")
+        ):
+            upload_errors.append(
+                {
+                    "filename": filename,
+                    "error": meta.get("error") or "无法抽取正文",
+                    "size": meta.get("size") or len(data),
+                    "media_files": meta.get("media_files"),
+                }
+            )
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            continue
         guessed = ingest.infer_source_meta(filename, text, default_team=default_team, filename_only=True)
         use_stype = (stype or "").strip() or guessed["stype"]
         use_team = ingest.canonical_team((team or "").strip() or guessed["team"])
@@ -2278,8 +2296,24 @@ async def upload(
     con.commit(); con.close()
     if wants_json:
         if not saved:
-            return JSONResponse({"ok": False, "error": "empty", "saved": 0, "sources": []}, status_code=400)
-        return JSONResponse({"ok": True, "saved": saved, "sources": sources_out})
+            err = "empty"
+            if upload_errors:
+                err = upload_errors[0].get("error") or "empty"
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": err,
+                    "saved": 0,
+                    "sources": [],
+                    "errors": upload_errors,
+                },
+                status_code=400,
+            )
+        out = {"ok": True, "saved": saved, "sources": sources_out}
+        if upload_errors:
+            out["errors"] = upload_errors
+            out["partial"] = True
+        return JSONResponse(out)
     if not saved:
         return RedirectResponse(f"/admin/issue/{slug}?upload_error=empty", status_code=302)
     return RedirectResponse(f"/admin/issue/{slug}?uploaded={saved}", status_code=302)
