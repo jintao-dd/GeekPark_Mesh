@@ -60,7 +60,7 @@ def _cookie_secure(request: Request | None = None) -> bool:
 FLAG_COLORS = edm.FLAG_COLORS
 TEAM_ORDER = [
     "编辑部", "商业化团队", "硅谷 BD 团队", "Global Partnership 团队", "英文站",
-    "品牌创意团队", "社群", "投资团队", "音频播客团队", "视频号团队", "CEO / 总裁办",
+    "品牌创意团队", "公司大会", "社群", "投资团队", "音频播客团队", "视频号团队", "CEO / 总裁办",
 ]
 
 
