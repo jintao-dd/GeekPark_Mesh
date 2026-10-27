@@ -432,3 +432,57 @@ def test_skip_non_user_sender():
         }
     )
     assert p is None
+
+
+def test_skip_empty_text_even_with_open_id(monkeypatch):
+    """有 open_id 但抽不出正文时不得入队（防 qa 问句空白仍跑 Ask）。"""
+    from app.agent import feishu_bot
+
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+    p = parse_im_message(
+        {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_empty_1",
+                "chat_id": "oc_dm",
+                "chat_type": "p2p",
+                "message_type": "text",
+                "content": '{"text":"   "}',
+            },
+        }
+    )
+    assert p is None
+
+    body = {
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_u"}},
+            "message": {
+                "message_id": "om_empty_2",
+                "chat_id": "oc_dm",
+                "chat_type": "p2p",
+                "message_type": "text",
+                "content": '{"text":""}',
+            },
+        },
+    }
+    out = handle_feishu_event(None, body)
+    assert out.get("skipped") is True
+    assert out.get("reason") == "unsupported_or_empty"
+
+
+def test_skip_non_message_event_callback(monkeypatch):
+    from app.agent import feishu_bot
+
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+    body = {
+        "type": "event_callback",
+        "event": {
+            "type": "user_update",
+            "open_id": "ou_u",
+            "employee_id": "e1",
+        },
+    }
+    out = handle_feishu_event(None, body)
+    assert out.get("skipped") is True
+    assert str(out.get("reason") or "").startswith("non_message_event_callback")

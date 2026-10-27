@@ -332,20 +332,18 @@ def parse_im_message(event: dict[str, Any]) -> dict[str, Any] | None:
             labels.append(f"@{name}" if name else f"@{oid}")
         if labels:
             text = (" ".join(labels) + (" " + text if text else "")).strip()
-    if not text and not open_id:
+    if not text:
+        # 空正文不入队：否则会落库「问：」空白，还去跑 Ask（见 qa#511）。
+        # 图片/文件/表情等非 text|post 上面已 skip；此处覆盖 text/post 抽不出字、
+        # 以及旧版 event_callback 误带 open_id 的空壳回调。
         log.info(
-            "feishu parse skip empty text/open_id msg_type=%s chat=%s message_id=%s",
+            "feishu parse skip empty text msg_type=%s chat=%s open_id=%s message_id=%s",
             msg_type or "-",
             chat_id[:16],
+            (open_id or "")[:16],
             message_id[:24],
         )
         return None
-    if not text:
-        log.info(
-            "feishu parse empty text keep open_id msg_type=%s message_id=%s",
-            msg_type or "-",
-            message_id[:24],
-        )
     channel = "feishu_group" if chat_type == "group" else "feishu_dm"
     return {
         "text": text,
@@ -1506,6 +1504,28 @@ def handle_feishu_event(
             return out
         _spawn_message_job(payload)
         return {"ok": True, "accepted": True, "mode": "async", "source": "card_action"}
+
+    # 旧版壳 type=event_callback：只有内层 event.type 是消息才当提问，
+    # 避免通讯录更新等回调带着 open_id、空正文仍被当成私聊问句。
+    if event_type == "event_callback" and isinstance(event, dict):
+        inner = str(event.get("type") or event.get("event_type") or "").strip().lower()
+        has_msg = bool(event.get("message") or event.get("message_type"))
+        if inner and inner not in (
+            "message",
+            "im.message.receive_v1",
+            "im.message.receive_v2",
+            "im.message.receive",
+        ) and not has_msg:
+            log.info(
+                "feishu skip non-message event_callback inner_type=%s keys=%s",
+                inner,
+                list(event.keys())[:8],
+            )
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": f"non_message_event_callback:{inner}",
+            }
 
     if event_type in (
         "im.message.receive_v1",
