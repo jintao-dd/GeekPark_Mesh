@@ -393,15 +393,86 @@ function prependSources(list) {
   });
 }
 
+let _jszipLoading = null;
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (_jszipLoading) return _jszipLoading;
+  _jszipLoading = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/static/vendor/jszip.min.js?v=3.10.1';
+    s.async = true;
+    s.onload = () => (window.JSZip ? resolve(window.JSZip) : reject(new Error('JSZip missing')));
+    s.onerror = () => reject(new Error('JSZip load failed'));
+    document.head.appendChild(s);
+  });
+  return _jszipLoading;
+}
+
+/** 上传前去掉 docx 内嵌图/嵌入物，避免大文件卡死（nginx 499）。 */
+async function stripDocxMediaClient(file) {
+  const name = file && file.name ? String(file.name) : '';
+  if (!/\.docx$/i.test(name)) return file;
+  // 小于 1.5MB 通常无大图，原样传
+  if ((file.size || 0) < 1.5 * 1024 * 1024) return file;
+  const JSZip = await loadJSZip();
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  let removed = 0;
+  Object.keys(zip.files).forEach((path) => {
+    const p = path.replace(/\\/g, '/');
+    if (p.startsWith('word/media/') || p.startsWith('word/embeddings/')) {
+      zip.remove(path);
+      removed += 1;
+    }
+  });
+  if (!removed) return file;
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+  return new File([blob], name, {
+    type: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    lastModified: file.lastModified || Date.now(),
+  });
+}
+
+async function buildUploadFormData(files) {
+  const fd = new FormData();
+  // 保留表单里非 file 字段（若有）
+  if (upform) {
+    [...upform.querySelectorAll('input,select,textarea')].forEach((el) => {
+      if (!el.name || el.type === 'file') return;
+      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
+      fd.append(el.name, el.value);
+    });
+  }
+  let stripped = 0;
+  for (const f of files) {
+    try {
+      const out = await stripDocxMediaClient(f);
+      if (out !== f) stripped += 1;
+      fd.append('files', out, out.name);
+    } catch (e) {
+      // 去图失败则仍传原文件（服务端会再兜底）
+      fd.append('files', f, f.name);
+    }
+  }
+  return { fd, stripped };
+}
+
 async function submitUpload() {
   if (!A.canWrite) return;
   if (!upform || !fi || !fi.files || !fi.files.length) return;
+  if (drop && drop.classList.contains('uploading')) return;
   const h = $('#drop h3');
-  const nFiles = fi.files.length;
-  if (h) h.textContent = `正在放入 ${nFiles} 个文件…`;
+  const files = [...fi.files];
+  const nFiles = files.length;
+  if (h) h.textContent = `正在准备 ${nFiles} 个文件…`;
   drop && drop.classList.add('busy', 'uploading');
-  const fd = new FormData(upform);
   try {
+    const { fd, stripped } = await buildUploadFormData(files);
+    if (stripped && h) h.textContent = `已去掉图片，正在上传 ${nFiles} 个文件…`;
+    else if (h) h.textContent = `正在放入 ${nFiles} 个文件…`;
     const r = await fetch(upform.action, {
       method: 'POST',
       body: fd,
@@ -421,10 +492,11 @@ async function submitUpload() {
     prependSources(j.sources || []);
     A.sourcesDirty = true; // 新增素材后需重挖，避免「生成预览」误跳过挖掘
     let msg = `已放入 ${j.saved} 个来源，类型与团队已自动识别`;
+    if (stripped) msg += `（上传前已去掉 ${stripped} 个文档的内嵌图）`;
     if (j.partial && j.errors && j.errors.length) {
       msg += `；${j.errors.length} 个跳过（${(j.errors[0].error || '').slice(0, 40)}）`;
     }
-    toast(msg, j.partial ? 6000 : 3000);
+    toast(msg, j.partial || stripped ? 6000 : 3000);
   } catch (e) {
     toast('上传失败：' + (e.message || e));
   } finally {

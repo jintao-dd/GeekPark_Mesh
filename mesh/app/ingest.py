@@ -344,6 +344,22 @@ def read_upload(filename: str, data: bytes) -> tuple[str, dict]:
                 meta["media_skipped"] = True
             return text, meta
         except Exception as e1:
+            media_bytes = int(media.get("media_bytes") or 0)
+            # 大图文档禁止回退 python-docx（会堵死单 worker，客户端表现为 499）
+            if media_bytes >= 2_000_000 or int(media.get("media_files") or 0) >= 8:
+                _log.warning(
+                    "docx xml parse failed on media-heavy file name=%s size=%s media=%s: %s",
+                    filename,
+                    len(data),
+                    media,
+                    e1,
+                )
+                meta["error"] = (
+                    f"docx 解析失败（含图约 {media_bytes // 1024}KB）。"
+                    "请另存为无图版或粘贴文本后重试。"
+                )
+                meta["docx_xml_error"] = str(e1)[:160]
+                return "", meta
             _log.warning(
                 "docx xml parse failed name=%s size=%s media=%s: %s; fallback python-docx",
                 filename,

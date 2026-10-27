@@ -2196,10 +2196,20 @@ async def upload(
     title: str = Form(""),
     channel: str = Form(""),
 ):
+    import asyncio
+    import logging
+
+    _ulog = logging.getLogger("mesh.upload")
     u = auth.require(request, "editor")
     wants_json = (
         request.headers.get("x-mesh-ajax") == "1"
         or "application/json" in (request.headers.get("accept") or "")
+    )
+    _ulog.info(
+        "upload begin slug=%s n_files=%s user=%s",
+        slug,
+        len(files or []),
+        (u or {}).get("u"),
     )
     con = db.connect(); r = con.execute("SELECT id FROM issues WHERE slug=?", (slug,)).fetchone()
     if not r:
@@ -2220,7 +2230,9 @@ async def upload(
             filename = f"{path.stem}-{datetime.datetime.now().strftime('%H%M%S')}{path.suffix}"
             path = d / filename
         path.write_bytes(data)
-        text, meta = ingest.read_upload(filename, data)
+        _ulog.info("upload got file=%s bytes=%s", filename, len(data))
+        # 解析放线程池，避免大 docx 堵死唯一 uvicorn worker
+        text, meta = await asyncio.to_thread(ingest.read_upload, filename, data)
         if meta.get("skipped") == "image" or (
             not (text or "").strip() and meta.get("error")
         ):
