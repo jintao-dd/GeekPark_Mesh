@@ -364,6 +364,17 @@ def _startup():
 
     threading.Thread(target=_bg_kv_purge, daemon=True, name="mesh-kv-purge").start()
 
+    # Notion CRM 底库定时增量（默认 09:00/21:00 Asia/Shanghai）；不碰周报消费锚点
+    def _bg_crm_sync_schedule():
+        try:
+            from . import crm_sync_schedule
+
+            crm_sync_schedule.run_loop()
+        except Exception as e:
+            print(f"[mesh] crm sync schedule stopped: {e}", flush=True)
+
+    threading.Thread(target=_bg_crm_sync_schedule, daemon=True, name="mesh-crm-sync").start()
+
 
 @app.get("/api/repro/status")
 def repro_status(request: Request):
