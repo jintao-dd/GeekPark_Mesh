@@ -360,16 +360,21 @@ footer .upd{font-family:var(--mono);font-size:12px;color:var(--ink4);margin-righ
   .headline .hq,.headline .hl{text-align:center;font-size:15.5px;overflow-wrap:anywhere;word-break:break-word}
   .hero-meta{position:static;flex-direction:column;align-items:center;gap:12px;margin:0 0 22px;width:100%;max-width:100%;min-width:0}
   /* 搜索独占一行；操作钮 2×2 均分，避免「退出」单独掉一行居中 */
-  .hero .tools{width:100%;max-width:100%;display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:stretch;gap:8px;box-sizing:border-box}
+  .hero .tools{position:relative;width:100%;max-width:100%;display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:stretch;gap:8px;box-sizing:border-box}
   .hero .search.big{flex:1 1 100%;margin-bottom:2px;min-width:0;max-width:100%}
   .hero .search.big input{width:100%;max-width:100%;height:46px;font-size:15px;box-sizing:border-box}
-  .hero .tools > .search:not(.big){flex:1 1 calc(50% - 4px);min-width:0;max-width:calc(50% - 4px)}
+  .hero .tools > .search:not(.big){position:static;flex:1 1 calc(50% - 4px);min-width:0;max-width:calc(50% - 4px)}
   .hero .tools > .search:not(.big) .calbtn,
   .hero .tools > .search:not(.big) a.calbtn{
     width:100%;max-width:100%;height:42px;padding:0 8px;font-size:13px;justify-content:center;box-sizing:border-box
   }
   .hero .tools > .search:not(.big) .calbtn img,
   .hero .tools > .search:not(.big) a.calbtn img{width:16px;height:16px}
+  /* 往期下拉：相对整行 tools，勿挂在半宽格子上（否则 360px 面板甩出屏幕只剩一条缝） */
+  .hero .tools > .search:not(.big) .pop{
+    left:0;right:0;width:auto;max-width:none;top:100%;margin-top:8px;
+    max-height:min(60vh,420px);overflow:auto;text-align:left;box-sizing:border-box
+  }
   .kpis{justify-content:center;gap:22px;margin-top:22px;max-width:100%}
   .kpi{text-align:center}
   .kpi b{font-size:32px}
