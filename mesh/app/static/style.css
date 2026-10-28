@@ -345,17 +345,42 @@ footer .upd{font-family:var(--mono);font-size:12px;color:var(--ink4);margin-righ
 .headline .hl{font-size:16.5px;color:var(--ink2);line-height:1.8;margin:0}
 .hero-logo{height:168px;width:auto;display:block;margin-left:-8px;flex:0 0 auto}
 @media (max-width:760px){
+  .wrap{padding:0 16px}
   .hero{padding:44px 0 32px;text-align:center}
   .hero-top{flex-direction:column;align-items:center;gap:22px}
   .hero-logo{height:min(46vw,190px);margin-left:0}
   .headline{max-width:100%}
-  .headline .hq,.headline .hl{text-align:center}
-  .hero-meta{position:static;flex-direction:column;align-items:center;gap:12px;margin:0 0 22px}
-  .hero .tools{width:100%;justify-content:center;flex-wrap:wrap}
-  .hero .search.big{flex:1 1 100%}
-  .hero .search.big input{width:100%;max-width:none}
-  .kpis{justify-content:center;gap:28px}
+  .headline .hq,.headline .hl{text-align:center;font-size:15.5px}
+  .hero-meta{position:static;flex-direction:column;align-items:center;gap:12px;margin:0 0 22px;width:100%}
+  /* 搜索独占一行；操作钮 2×2 均分，避免「退出」单独掉一行居中 */
+  .hero .tools{width:100%;display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:stretch;gap:8px}
+  .hero .search.big{flex:1 1 100%;margin-bottom:2px}
+  .hero .search.big input{width:100%;max-width:none;height:46px;font-size:15px}
+  .hero .tools > .search:not(.big){flex:1 1 calc(50% - 4px);min-width:0;max-width:calc(50% - 4px)}
+  .hero .tools > .search:not(.big) .calbtn,
+  .hero .tools > .search:not(.big) a.calbtn{
+    width:100%;height:42px;padding:0 8px;font-size:13px;justify-content:center;box-sizing:border-box
+  }
+  .hero .tools > .search:not(.big) .calbtn img,
+  .hero .tools > .search:not(.big) a.calbtn img{width:16px;height:16px}
+  .kpis{justify-content:center;gap:22px;margin-top:22px}
   .kpi{text-align:center}
+  .kpi b{font-size:32px}
+  .kpi span{font-size:13px}
+  /* 卡片/章节：桌面字号直接上手机显得挤 */
+  section{padding:56px 0 0}
+  section.tail{padding-bottom:96px}
+  .sec-h{margin-bottom:22px}
+  h2{font-size:28px}
+  .sec-h p{font-size:15px}
+  .card{padding:18px 16px}
+  .card .t{font-size:20px}
+  .card .b{font-size:14.5px}
+  .card .detail ul{font-size:13.5px}
+  .card .flag{font-size:12px;padding:3px 10px;margin-bottom:10px}
+  .ents{gap:6px}
+  .ent{font-size:13px;padding:4px 10px}
+  .ent small{font-size:11.5px}
 }
 .eyebrow{display:inline-block;font-size:13px;font-weight:700;color:#fff;background:var(--deep);border:0;border-radius:var(--r-pill);padding:4px 12px}
 h1{font-size:52px;line-height:1.15;letter-spacing:-.02em;font-weight:800;margin:18px 0 12px}
