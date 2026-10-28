@@ -2788,6 +2788,10 @@ def _build_draft_for_issue(con, r, slug: str) -> dict:
         bundle["item_rows"],
         team_cards=bundle["team_cards"],
     )
+    from .source_record_cite import harden_draft_source_cites
+
+    # 展示层：来源行补裸链 / 去掉无链虚标（读者页 urlize 成 <a>）
+    data = harden_draft_source_cites(data, bundle.get("item_rows") or [])
     data["slug"] = slug
     data["period_label"] = r["period_label"]
     data["version"] = r["version"]

@@ -1356,16 +1356,71 @@ def merge_relations_from_candidates(
 def prepare_draft_bundle(con, issue_id: int, slug: str) -> dict:
     """供 main/preview_job 调用的 draft 输入包。"""
     from . import db
+    from .source_record_cite import harden_item_source_cite
 
     merge_teams = db.draft_teams_for_issue(con, issue_id)
     item_rows = [
         dict(x)
         for x in con.execute(
-            """SELECT id, source_id, owner_team, pointer, entities, roles, text, raw_snippet, source_label, blocked
+            """SELECT id, source_id, owner_team, pointer, entities, roles, text, raw_snippet,
+                      source_label, signals, blocked
                FROM items WHERE issue_id=? AND blocked=0 AND merged_into IS NULL""",
             (issue_id,),
         )
     ]
+    # 预览前再硬化一次：旧条目虚标/缺链也能进草稿与 Ask
+    src_text_cache: dict[int, str] = {}
+    for it in item_rows:
+        sid = it.get("source_id")
+        try:
+            sid_i = int(sid) if sid is not None else None
+        except Exception:
+            sid_i = None
+        src_blob = ""
+        if sid_i is not None:
+            if sid_i not in src_text_cache:
+                try:
+                    row = con.execute(
+                        "SELECT text FROM sources WHERE id=?", (sid_i,)
+                    ).fetchone()
+                except Exception:
+                    row = None
+                src_text_cache[sid_i] = (
+                    str(row["text"] if row and hasattr(row, "keys") else (row[0] if row else ""))
+                    if row
+                    else ""
+                )
+            src_blob = src_text_cache.get(sid_i) or ""
+        before = (
+            str(it.get("source_label") or ""),
+            str(it.get("text") or ""),
+            str(it.get("raw_snippet") or ""),
+            json.dumps(it.get("signals") if isinstance(it.get("signals"), list) else it.get("signals") or [], ensure_ascii=False)
+            if not isinstance(it.get("signals"), str)
+            else str(it.get("signals") or ""),
+        )
+        # signals 可能是 JSON 字符串
+        if isinstance(it.get("signals"), str):
+            try:
+                it["signals"] = json.loads(it["signals"] or "[]")
+            except Exception:
+                it["signals"] = []
+        harden_item_source_cite(it, source_text=src_blob)
+        after_sigs = it.get("signals") if isinstance(it.get("signals"), list) else []
+        after = (
+            str(it.get("source_label") or ""),
+            str(it.get("text") or ""),
+            str(it.get("raw_snippet") or ""),
+            json.dumps(after_sigs, ensure_ascii=False),
+        )
+        if after != before and it.get("id") is not None:
+            try:
+                con.execute(
+                    "UPDATE items SET source_label=?, text=?, raw_snippet=?, signals=? WHERE id=?",
+                    (after[0], after[1], after[2], after[3], int(it["id"])),
+                )
+            except Exception:
+                pass
     team_cards = []
     for team in merge_teams:
         row = con.execute(

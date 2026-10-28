@@ -560,8 +560,13 @@ def extract_items(
                     "source_label": it.get("source_label", ""), "pointer": it.get("pointer", ""), "blocked": blocked, "team": it.get("team") or team})
     # 名单打包 → 一主体一条；⑤区父条不拆；子条仍走硬拦
     from .item_list_split import expand_stage_list_items
+    from .source_record_cite import harden_items_source_cite
     from .zone_hard import apply_hard_blocks
-    return apply_hard_blocks(expand_stage_list_items(out))
+
+    expanded = expand_stage_list_items(out)
+    # 有妙记/文档 URL 则接到 source_label；无链则去掉虚标「有原始记录」
+    harden_items_source_cite(expanded, source_text=text or "")
+    return apply_hard_blocks(expanded)
 
 
 def extract_source(
