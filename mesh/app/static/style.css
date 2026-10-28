@@ -436,6 +436,18 @@ body[data-num="a"] .hrow .ds{height:52px}
 @media (max-width:820px){
   body[data-num] .hrow .num{position:static;height:60px;opacity:1}
   body[data-num] .hrow .ds{position:static;height:34px}
+  /* 章节副标（确定度不一 / 非结论·不追溯发言人）勿挤在标题旁被拆开 */
+  .hrow{flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
+  .hrow h2{flex:1 1 auto;min-width:0}
+  .hrow .k{
+    flex:1 1 100%;
+    margin-left:0;
+    align-self:flex-start;
+    padding-bottom:0;
+    line-height:1.45;
+    letter-spacing:.02em;
+    white-space:normal;
+  }
 }
 /* ===== 卡片 ===== */
 /* min-width:0：避免 grid 子项按内容最小宽度把整页撑出横向滚动（关系卡长句常见） */
