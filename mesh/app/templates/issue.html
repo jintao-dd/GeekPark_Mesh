@@ -68,7 +68,7 @@
         <p class="t" data-path="relations.{{ ri }}.title">{{ r.title }}</p>
         {% if r.body %}<p class="b" data-path="relations.{{ ri }}.body">{{ r.body }}</p>{% endif %}
         {% if r.details %}<div class="detail"><ul>{% for li in r.details %}<li data-path="relations.{{ ri }}.details.{{ loop.index0 }}">{{ li }}</li>{% endfor %}</ul></div>{% endif %}
-        <div class="srcs">{% for s in r.sources %}<p><span class="lab">来源</span><span data-path="relations.{{ ri }}.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div>
+        <div class="srcs">{% for s in r.sources %}<p><span class="lab">来源</span><span data-path="relations.{{ ri }}.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div>
         <div class="deps">{% for t in r.teams %}<span class="dep{% if t.startswith('→') or t.startswith('->') %} dep-sug{% endif %}" data-path="relations.{{ ri }}.teams.{{ loop.index0 }}">{{ t }}</span>{% endfor %}</div>
       </div>
       {% endif %}
@@ -97,7 +97,7 @@
           {% endfor %}
           {% if c.note %}<p class="note" style="margin-top:10px" data-path="contacts.{{ ci }}.note">{{ c.note }}</p>{% endif %}
         </div>
-        <div class="srcs">{% for s in c.sources %}<p><span class="lab">来源</span><span data-path="contacts.{{ ci }}.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div>
+        <div class="srcs">{% for s in c.sources %}<p><span class="lab">来源</span><span data-path="contacts.{{ ci }}.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div>
       </div>
     {% endfor %}
     </div>
@@ -118,7 +118,7 @@
       </div>
       {% endfor %}
     </div>
-    <div class="srcs">{% for s in d.keywords.sources %}<p><span class="lab">来源</span><span data-path="keywords.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div></div>
+    <div class="srcs">{% for s in d.keywords.sources %}<p><span class="lab">来源</span><span data-path="keywords.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div></div>
   </section>
 
   <section id="next">
@@ -137,12 +137,12 @@
       </div>
       {% endfor %}
     </div>
-    <div class="srcs">{% for s in d.plans.sources %}<p><span class="lab">来源</span><span data-path="plans.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div></div>
+    <div class="srcs">{% for s in d.plans.sources %}<p><span class="lab">来源</span><span data-path="plans.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div></div>
   </section>
 
   <section id="views">
     <div class="sec-h"><div class="hrow"><img class="num" src="/static/assets/num_5.png" alt="5"><h2>沟通中提到的看法</h2><span class="k">非结论 · 不追溯发言人</span></div><p>以下来自各团队例会和对话记录里顺口说到的判断，只是当时的一种看法，不代表公司或团队结论，也不对应到任何具体的人。放在这里是因为它们可能对别的团队有启发。</p></div>
-    <div class="list">{% for v in d.views %}<div class="row"><div class="l j" data-path="views.{{ loop.index0 }}.topic">{{ v.topic }}</div><div class="r"><span data-path="views.{{ loop.index0 }}.text">{{ v.text }}</span><div class="s"><span class="lab">来源</span><span data-path="views.{{ loop.index0 }}.source">{{ v.source }}</span></div></div></div>{% endfor %}</div>
+    <div class="list">{% for v in d.views %}<div class="row"><div class="l j" data-path="views.{{ loop.index0 }}.topic">{{ v.topic }}</div><div class="r"><span data-path="views.{{ loop.index0 }}.text">{{ v.text|urlize(target='_blank', rel='noopener noreferrer') }}</span><div class="s"><span class="lab">来源</span><span data-path="views.{{ loop.index0 }}.source">{{ v.source|urlize(target='_blank', rel='noopener noreferrer') }}</span></div></div></div>{% endfor %}</div>
   </section>
 
   <section id="gap">

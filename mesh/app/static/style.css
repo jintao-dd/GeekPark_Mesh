@@ -461,6 +461,10 @@ body[data-num="a"] .hrow .ds{height:52px}
 .card .srcs{margin-top:14px;background:#F4FAEC;border-radius:var(--r-in);padding:10px 14px;font-size:13.5px;color:var(--ink2);min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
 .card .srcs .lab{font-size:11.5px;font-weight:700;color:var(--deep);letter-spacing:.06em;font-family:var(--mono);margin-right:6px}
 .card .srcs p{margin:3px 0;overflow-wrap:anywhere;word-break:break-word}
+.card .srcs a,.card .detail a,.card .b a,.row .s a{
+  color:var(--tif);font-weight:600;text-decoration:underline;text-decoration-color:rgba(10,167,159,.45);
+  overflow-wrap:anywhere;word-break:break-all
+}
 .row .s{grid-column:1/-1;font-size:13px;color:var(--ink4);margin-top:-6px}
 .row .s .lab{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--deep);letter-spacing:.06em;margin-right:6px}
 

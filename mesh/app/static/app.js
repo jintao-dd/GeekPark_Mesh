@@ -21,13 +21,19 @@
       h+=rows.map((r,i)=>'<div class="r"><i data-path="'+base+'.rows.'+i+'.k">'+escTip(r[0])+'</i><span data-path="'+base+'.rows.'+i+'.v">'+escTip(r[1]||'')+'</span></div>').join('');
       if(!rows.length) h+='<div class="r"><span style="color:#6B7280;font-size:12px">暂无详情，可在编辑后新增字段</span></div>';
     }else{
-      h+=rows.map(([k,v])=>'<div class="r"><i>'+escTip(k)+'</i><span>'+escTip(v)+'</span></div>').join('');
+      h+=rows.map(([k,v])=>'<div class="r"><i>'+escTip(k)+'</i><span>'+linkifyEscaped(v)+'</span></div>').join('');
     }
     tip.innerHTML=h;
     tip.classList.add('show');
     moveTip(el);
   }
   function escTip(t){return String(t||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+  /** 纯文本里的 http(s) URL → 可点链接（先转义再替换）。 */
+  function linkifyEscaped(t){
+    return escTip(t).replace(/(https?:\/\/[^\s<&]+)/g,function(u){
+      return '<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>';
+    });
+  }
   function moveTip(el){const r=el.getBoundingClientRect();const w=tip.offsetWidth,h=tip.offsetHeight;
     let x=r.left, y=r.bottom+6; if(x+w>window.innerWidth-12) x=window.innerWidth-12-w; if(y+h>window.innerHeight-12) y=r.top-6-h;
     tip.style.left=x+'px';tip.style.top=y+'px';}
@@ -570,6 +576,11 @@
     }
     function markEditable(){
       function escHtml(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+      function linkifyHtml(t){
+        return escHtml(t).replace(/(https?:\/\/[^\s<&]+)/g,function(u){
+          return '<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>';
+        });
+      }
       function tipFromRows(rows){
         return (rows||[]).map(r=>String(r.k||'')+'::'+String(r.v||'')).join('||');
       }
@@ -681,7 +692,7 @@
                 '<p class="t" data-path="'+path+'.title">'+escHtml(card.title||'新卡片')+'</p>'+
                 '<p class="b" data-path="'+path+'.body">'+escHtml(card.body||'')+'</p>'+
                 '<div class="detail">'+gh+(card.note?'<p class="note" style="margin-top:10px" data-path="'+path+'.note">'+escHtml(card.note)+'</p>':'')+'</div>'+
-                '<div class="srcs">'+(card.sources||[]).map((s,si)=>'<p><span class="lab">来源</span><span data-path="'+path+'.sources.'+si+'">'+escHtml(s)+'</span></p>').join('')+'</div>';
+                '<div class="srcs">'+(card.sources||[]).map((s,si)=>'<p><span class="lab">来源</span><span data-path="'+path+'.sources.'+si+'">'+linkifyHtml(s)+'</span></p>').join('')+'</div>';
               const detail=el.querySelector('.detail');
               groups.forEach((grp,gi)=>{
                 const ents=detail.querySelectorAll('.ents')[gi];
@@ -696,7 +707,7 @@
                 '<span class="flag" data-path="'+path+'.label" title="单击换标签，双击改文字" style="background:'+(COLORS[card.label]||'#344054')+'">'+escHtml(card.label||'已联动')+'</span>'+
                 '<p class="t" data-path="'+path+'.title">'+escHtml(card.title||'新卡片')+'</p>'+
                 '<p class="b" data-path="'+path+'.body">'+escHtml(card.body||'')+'</p>'+
-                '<div class="srcs">'+(card.sources||[]).map((s,si)=>'<p><span class="lab">来源</span><span data-path="'+path+'.sources.'+si+'">'+escHtml(s)+'</span></p>').join('')+'</div>'+
+                '<div class="srcs">'+(card.sources||[]).map((s,si)=>'<p><span class="lab">来源</span><span data-path="'+path+'.sources.'+si+'">'+linkifyHtml(s)+'</span></p>').join('')+'</div>'+
                 '<div class="deps">'+(card.teams||[]).map((t,ti)=>'<span class="dep'+((/^→|^->/.test(String(t||'')))?' dep-sug':'')+'" data-path="'+path+'.teams.'+ti+'">'+escHtml(t)+'</span>').join('')+'</div>';
             }
             g.insertBefore(el, a);
@@ -793,6 +804,8 @@
         startFlagTextEdit(flag);
         return;
       }
+      // 来源里的超链接：点开即可，不要进编辑
+      if(e.target.closest('a[href]')) return;
       // 优先点中的最深一层带 path 的节点（名字 / 小标签 / 来源 / 分组标题 / tip 字段）
       const el=e.target.closest('[data-path]');
       if(!el||el.classList.contains('card')||el.classList.contains('flag')||el.classList.contains('ent'))return;
@@ -809,6 +822,11 @@
       if(v===(el.dataset.orig||'').trim())return;
       if(await save(el.dataset.path,v)){
         if(el.classList.contains('flag')) applyFlagStyle(el,v);
+        // 来源等字段：保存后把 URL 再渲成可点链接
+        if(/\.(sources?\.\d+|source|text)$/.test(el.dataset.path||'') || el.closest('.srcs,.s')){
+          el.innerHTML=String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+            .replace(/(https?:\/\/[^\s<&]+)/g,u=>'<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>');
+        }
         // tip 内改完后，同步回对应 chip 的 data-tip，避免悬停还是旧文案
         const tipHost=el.closest('#tip');
         if(tipHost){
