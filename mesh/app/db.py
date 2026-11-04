@@ -7,7 +7,7 @@ from . import db_conn
 
 _log = logging.getLogger("mesh.db")
 DB_PATH = db_conn.DB_PATH
-SCHEMA_VERSION = "1.9.1"
+SCHEMA_VERSION = "1.9.2"
 _DB_WRITE_LOCK = threading.RLock()
 
 IntegrityError = db_conn.IntegrityError
@@ -287,6 +287,28 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   preset_ids TEXT,
   operator_user_id INTEGER
 );
+CREATE TABLE IF NOT EXISTS feishu_hire_log(
+  id INTEGER PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  event_type TEXT,
+  feishu_open_id TEXT,
+  union_id TEXT,
+  user_id TEXT,
+  display_name TEXT,
+  en_name TEXT,
+  nickname TEXT,
+  employee_no TEXT,
+  employee_type INTEGER,
+  job_title TEXT,
+  join_time INTEGER,
+  department_ids_json TEXT,
+  status_json TEXT,
+  raw_json TEXT,
+  action_status TEXT DEFAULT 'pending',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id);
 CREATE TABLE IF NOT EXISTS crm_sync_state(
   kind TEXT PRIMARY KEY,
   database_id TEXT,
@@ -692,6 +714,16 @@ def migrate(con):
           pushed_at TEXT DEFAULT (datetime('now')),
           mode TEXT, feishu_open_id TEXT, receive_display TEXT, message_id TEXT,
           audience_kind TEXT, content_kind TEXT, preset_ids TEXT, operator_user_id INTEGER)""",
+        """CREATE TABLE IF NOT EXISTS feishu_hire_log(
+          id INTEGER PRIMARY KEY, event_id TEXT UNIQUE, event_type TEXT,
+          feishu_open_id TEXT, union_id TEXT, user_id TEXT,
+          display_name TEXT, en_name TEXT, nickname TEXT, employee_no TEXT,
+          employee_type INTEGER, job_title TEXT, join_time INTEGER,
+          department_ids_json TEXT, status_json TEXT, raw_json TEXT,
+          action_status TEXT DEFAULT 'pending',
+          created_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id)",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,

@@ -1054,6 +1054,7 @@ async def api_feishu_bot_event(request: Request):
 
     - url_verification：回 challenge（支持 Encrypt Key）
     - im.message：立刻 accepted，后台发「思考中」卡片 → Agent → Patch 最终回答
+    - contact.user.created_v3：员工入职监听落库（暂不推送）
     """
     try:
         raw_bytes = await request.body()
@@ -3936,6 +3937,26 @@ def api_admin_push_logs(
             "logs": logs,
         }
     return {"logs": logs}
+
+
+@app.get("/api/admin/hire-events")
+def api_admin_hire_events(
+    request: Request, limit: int = 50, action_status: str = ""
+):
+    """入职监听日志（只读）。action_status=pending|pushed|skipped 可选过滤。"""
+    auth.require(request, "owner")
+    from .agent import hire_events as hire_mod
+
+    con = db.connect()
+    try:
+        rows = hire_mod.list_hire_events(
+            con,
+            limit=limit,
+            action_status=(action_status or "").strip() or None,
+        )
+    finally:
+        con.close()
+    return {"events": rows, "n": len(rows)}
 
 
 @app.get("/admin/push/logs", response_class=HTMLResponse)

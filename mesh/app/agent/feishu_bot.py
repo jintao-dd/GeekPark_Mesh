@@ -1449,6 +1449,7 @@ def handle_feishu_event(
     - url_verification → 回 challenge
     - im.message → 默认异步（立刻 accepted）；sync=True 时同步跑完（单测/联调）
     - card.action.trigger → 追问按钮
+    - contact.user.created_v3 → 入职监听落库（不自动推送）
     - con 在异步路径可忽略（后台自开连接）
     """
     body = body or {}
@@ -1504,6 +1505,26 @@ def handle_feishu_event(
             return out
         _spawn_message_job(payload)
         return {"ok": True, "accepted": True, "mode": "async", "source": "card_action"}
+
+    # 员工入职：只落库监听，不自动推送（文案未定时保持 pending）
+    from . import hire_events as hire_mod
+
+    hire_type = event_type
+    if event_type == "event_callback" and isinstance(event, dict):
+        inner_hire = str(event.get("type") or event.get("event_type") or "").strip()
+        if hire_mod.is_hire_event_type(inner_hire):
+            hire_type = inner_hire
+    if hire_mod.is_hire_event_type(hire_type):
+        _elog(
+            "hire listen type=%s openish=%s",
+            hire_type,
+            bool((event or {}).get("object") if isinstance(event, dict) else False),
+        )
+        return hire_mod.handle_hire_event(
+            event_type=hire_type,
+            event=event if isinstance(event, dict) else {},
+            header=header if isinstance(header, dict) else {},
+        )
 
     # 旧版壳 type=event_callback：只有内层 event.type 是消息才当提问，
     # 避免通讯录更新等回调带着 open_id、空正文仍被当成私聊问句。
