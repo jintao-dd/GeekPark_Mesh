@@ -1175,13 +1175,21 @@ def plan_turn(
     meta["retrieve_scope"] = retrieve_scope
     meta["need_urls"] = need_urls
     meta["need_source_record"] = need_source_record
+    # 推送通道：收件人大多无个人飞书 UAT；wiki/doc 现搜必踩 user_auth_required，
+    # 再被成文说成「飞书步骤跑了但没返回」。周报侧 need_source_record 仍可展开源表。
+    channel = str(getattr(identity, "channel", None) or "").strip().lower()
+    push_skip_feishu_live = channel == "push"
+    if push_skip_feishu_live:
+        meta["push_skip_feishu_live"] = True
     steps = _normalize_steps(data.get("steps"), goal=goal or q)
     if not steps and mode == "work":
         steps = _steps_from_decide_shape(data, goal=goal or q)
     steps = strip_calendar_unless_asked(steps, q)
     steps = strip_directory_unless_roster_asked(steps, q)
     steps = strip_feishu_unless_live_asked(
-        steps, q, keep_for_source_record=need_source_record
+        steps,
+        q,
+        keep_for_source_record=need_source_record and not push_skip_feishu_live,
     )
     steps = normalize_crm_steps(steps)
     if not steps and mode == "work":
@@ -1216,7 +1224,12 @@ def plan_turn(
             if mode == "speak":
                 mode = "work"
     # 要原始记录/地址：源表常无 URL → 补飞书 wiki 现搜（需用户 UAT）
-    if mode not in ("refuse", "confirm_write", "cancel_write") and need_source_record:
+    # push 跳过：全员推无法代收件人授权，硬补只会空转。
+    if (
+        mode not in ("refuse", "confirm_write", "cancel_write")
+        and need_source_record
+        and not push_skip_feishu_live
+    ):
         steps, fs_info = ensure_feishu_for_source_record(
             steps, q, need_source_record=True
         )
@@ -1224,6 +1237,8 @@ def plan_turn(
             meta["source_record_feishu_ensure"] = fs_info
             if mode == "speak":
                 mode = "work"
+    elif push_skip_feishu_live and need_source_record:
+        meta["source_record_feishu_skipped"] = "push_channel"
     # company 内部总览：无对外库信号时剥掉误加 CRM（字段门）
     before_crm_n = sum(1 for s in steps if (s.tool or "").strip() == "crm.search")
     steps = strip_crm_for_company_internal(

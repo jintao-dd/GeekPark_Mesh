@@ -38,6 +38,26 @@ def test_materials_block_no_missing_if_no_step():
     assert "### 本轮未返回材料的源" not in out
 
 
+def test_materials_block_feishu_auth_not_double_missing():
+    """飞书鉴权失败已在 blockers；勿再叠「步骤计划了但无返回」。"""
+    from app.agent.supervisor.types import TieredEnvelope
+
+    pub = _env("published", "- 周报条目")
+    fs_fail = TieredEnvelope(
+        step_id="fs1",
+        worker="research",
+        tool="feishu.search",
+        ok=False,
+        tier="feishu_live",
+        error="user_auth_required",
+    )
+    out = mouth.materials_block(
+        [pub, fs_fail], planned_tools=["ask.published", "feishu.search"]
+    )
+    assert "个人飞书授权" in out
+    assert "飞书侧：步骤计划了但无返回或返回为空" not in out
+
+
 def test_dual_crm_published_detection():
     assert not mouth._envelopes_have_dual_crm_published([_env("published", "- 周报条目")])
     assert not mouth._envelopes_have_dual_crm_published(

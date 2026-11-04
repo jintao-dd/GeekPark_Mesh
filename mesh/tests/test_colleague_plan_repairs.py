@@ -208,3 +208,47 @@ def test_ensure_feishu_skipped_when_flag_off():
     )
     assert info.get("feishu_ensured") is False
     assert len(out) == 1
+
+
+def test_plan_turn_push_skips_feishu_source_record_ensure(monkeypatch):
+    """push 通道：need_source_record 仍可开，但不得硬补 feishu.wiki（无 UAT）。"""
+    from types import SimpleNamespace
+
+    from app.agent.supervisor import plan as planmod
+
+    q = "除了总裁办之外，其它团队的信息或讨论记录中，列出跨部门协作项目。"
+
+    def fake_call(system, user, max_tokens=4000, json_mode=False, task="default"):
+        return {
+            "mode": "work",
+            "band": "ordinary",
+            "goal": q[:80],
+            "need_source_record": True,
+            "retrieve_scope": "company",
+            "steps": [
+                {"id": "s1", "tool": "ask.published", "args": {"query": q[:80]}},
+                {
+                    "id": "s2",
+                    "tool": "feishu.search",
+                    "args": {"query": q[:80], "resource_type": "wiki"},
+                },
+            ],
+        }
+
+    monkeypatch.setattr("app.llm.call", fake_call)
+    monkeypatch.setattr("app.llm.model_for_task", lambda *a, **k: "mock")
+    identity = SimpleNamespace(
+        channel="push",
+        primary_team="CEO / 总裁办",
+        display_hint="",
+        feishu_open_id="",
+        status="bound",
+        person={},
+    )
+    graph, meta = planmod.plan_turn(q, identity=identity)
+    tools = [s.tool for s in graph.steps]
+    assert "ask.published" in tools
+    assert "feishu.search" not in tools
+    assert meta.get("push_skip_feishu_live") is True
+    assert meta.get("source_record_feishu_skipped") == "push_channel"
+    assert graph.need_source_record is True

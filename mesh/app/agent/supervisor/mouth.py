@@ -714,7 +714,14 @@ def materials_block(
     )
     if has_ask_step and not ask_tiers_ok and not ask_text_ok:
         missing.append("已上线周报 / Mesh数据源：步骤计划了但无返回或返回为空")
-    if has_feishu_step and "feishu_live" not in seen_tiers:
+    # 鉴权失败已在 blockers 说清；勿再叠「步骤计划了但无返回」，以免成文误写成链路空转。
+    feishu_auth_blocked = any(
+        (not r.ok)
+        and ("user_auth_required" in (r.error or "") or "user_token_required" in (r.error or ""))
+        for r in envelopes
+        if (r.tool or "").startswith("feishu")
+    )
+    if has_feishu_step and "feishu_live" not in seen_tiers and not feishu_auth_blocked:
         missing.append("飞书侧：步骤计划了但无返回或返回为空")
     if missing:
         parts.append("### 本轮未返回材料的源\n" + "\n".join(f"- {m}" for m in missing))
@@ -825,7 +832,6 @@ def format_columns(
         "OPINION": opinion,
         "SUGGESTION": suggestion,
     }
-
 
 _MATERIALS_DUMP_RE = re.compile(
     r"根据已上线语料|根据过闸条目语料|过闸条目语料|已过滤材料|"
