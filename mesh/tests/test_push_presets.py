@@ -838,6 +838,44 @@ def test_push_section_quality_gate_rules():
     ok, reason = push_service.push_section_quality(dump)
     assert ok is False
     assert reason == "materials_dump"
+    # 今早事故：兜底铅字 + ### 标题行 / 无关书名号
+    thin_dump = (
+        "按已查到的材料，简要回答如下：\n"
+        "- ### 已上线周报\n"
+        "- 《OpenAI 一手好牌打得稀烂》\n"
+        "- [《Brad (Bodi) Yuan》](https://geek.feishu.cn/docx/x)\n"
+    )
+    ok2, reason2 = push_service.push_section_quality(thin_dump)
+    assert ok2 is False
+    assert reason2 == "materials_dump"
+    record_dump = (
+        "按已上线周报，简要如下：\n"
+        "- ### 已上线周报\n"
+        "- ##### 记录 5\n"
+        "- **记录序号**: 5\n"
+        "- **沟通对象**: 郑潜\n"
+    )
+    ok3, reason3 = push_service.push_section_quality(record_dump)
+    assert ok3 is False
+    assert reason3 == "materials_dump"
+    # 元借口壳（硬筛选答不出且无实质列表）
+    meta = (
+        "先说结论：按你给的三个硬条件，现有材料里我先给不出确认名单，"
+        "卡点在人脉库侧基本不写融资阶段和成立时间。"
+    )
+    ok4, reason4 = push_service.push_section_quality(meta)
+    assert ok4 is False
+    assert reason4 == "meta_excuse"
+    # 元借口 + 足够实质要点 → 放过
+    meta_ok = (
+        "硬条件凑不齐，给不出确认名单；能确认的交叉如下：\n"
+        "- Genspark：品牌创意在做预热视频，社群推进硬件稿\n"
+        "- EigenFlux：采访本周进行\n"
+        "- Dream Labs：思琪侧见面谈受访可能性\n"
+        + ("补充交叉细节与材料出处说明。" * 50)
+    )
+    assert len(meta_ok) >= 700
+    assert push_service.push_section_quality(meta_ok)[0] is True
 
 
 def test_build_body_retries_then_degrades(push_db, monkeypatch):
@@ -1002,4 +1040,36 @@ def test_group_push_batches_by_time_gap(push_db):
     assert batches[1]["ok"] == 2
     names = {x["receive_display"] for x in batches[1]["items"]}
     assert names == {"甲", "乙"}
+
+
+def test_audience_cooldown_blocks_second_formal(monkeypatch):
+    monkeypatch.setenv("MESH_PUSH_AUDIENCE_COOLDOWN_S", "600")
+    key = push_service._audience_cooldown_key(
+        audience={"kind": "team", "teams": ["品牌创意团队"], "user_ids": []},
+        content_kind="effective_presets",
+        preset_ids=[],
+    )
+    push_service._mark_audience_sent(key)
+    ok, err = push_service._check_audience_cooldown(key)
+    assert ok is False
+    assert "冷却" in err
+
+
+def test_recent_formal_dup_detects_same_preset(push_db, monkeypatch):
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_USER_DEDUP_S", "1800")
+    uid = _user(con, display="去重甲", team="品牌创意团队", open_id="ou_dedup_a")
+    presets.insert_push_log(
+        con,
+        preset_id=13,
+        user_id=uid,
+        answer_snippet="旧稿",
+        ok=1,
+        mode="formal",
+        receive_display="去重甲",
+        preset_ids="13",
+    )
+    con.commit()
+    assert push_service._recent_formal_dup(con, user_id=uid, preset_ids=[13]) is True
+    assert push_service._recent_formal_dup(con, user_id=uid, preset_ids=[99]) is False
 

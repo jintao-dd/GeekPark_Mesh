@@ -26,6 +26,11 @@ _TOKEN_TTL_S = 600  # 10 分钟
 _COOLDOWN_LOCK = threading.Lock()
 _LAST_COMPANY_FORMAL_AT = 0.0
 _COMPANY_COOLDOWN_S = 600  # 全员正式推冷却 10 分钟
+# 同受众指纹正式推冷却（防短时重复发）；可用 MESH_PUSH_AUDIENCE_COOLDOWN_S 覆盖
+_AUDIENCE_COOLDOWN_S_DEFAULT = 1800  # 30 分钟
+_LAST_AUDIENCE_FORMAL: dict[str, float] = {}
+# 同用户同预设近期已成功推过则跳过（跨进程靠 DB）；可用 MESH_PUSH_USER_DEDUP_S 覆盖
+_USER_DEDUP_S_DEFAULT = 1800
 
 # 用户可见卡片：小纸条简报模板
 PUSH_CARD_TITLE = "Mesh 小纸条"
@@ -247,13 +252,20 @@ def _strip_source_lines(text: str) -> str:
 # 门槛失败后的诚实占位（与 wrap 空 core 同句）；禁止编造业务事实。
 PUSH_DEGRADED_SECTION = "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
 # 诚实空答：有材料时不得假空由 mouth 管；这里允许「真的没有」过闸。
+# 注意：不含「给不出确认名单」等元借口壳——那种要走 meta_excuse 拦下重试。
 _RE_HONEST_EMPTY = re.compile(
-    r"(材料里没有|没有可用记录|查不到|答不了|无法列出|暂无(?:和你)?强相关|"
-    r"没有对应记录|本期没有|这期没有|未找到相关)",
+    r"(材料里没有|没有可用记录|查不到|无法列出|暂无(?:和你)?强相关|"
+    r"没有对应记录|本期没有|这期没有|未找到相关|"
+    r"这轮材料不够，没法直接回答)",
 )
 _RE_GEN_FAIL = re.compile(r"^生成失败")
-# 首轮 + 重试次数（默认再试 1 次；MESH_PUSH_ANSWER_RETRIES=2 再试两次）
-_PUSH_ANSWER_RETRIES_DEFAULT = 1
+# 硬筛选元借口壳：几乎只在抱怨字段/条件，没有实质要点
+_RE_META_EXCUSE = re.compile(
+    r"给不出确认名单|先给不出|凑不齐能逐条成立|卡点在人脉库|"
+    r"三个硬条件|材料里\*\*凑不齐|不像能直接出一份合规清单",
+)
+# 首轮 + 重试次数（默认再试 2 次；MESH_PUSH_ANSWER_RETRIES 可覆盖 0–3）
+_PUSH_ANSWER_RETRIES_DEFAULT = 2
 
 
 def _push_answer_retries() -> int:
@@ -264,6 +276,26 @@ def _push_answer_retries() -> int:
         return max(0, min(3, int(raw)))
     except ValueError:
         return _PUSH_ANSWER_RETRIES_DEFAULT
+
+
+def _audience_cooldown_s() -> int:
+    raw = (os.environ.get("MESH_PUSH_AUDIENCE_COOLDOWN_S") or "").strip()
+    if not raw:
+        return _AUDIENCE_COOLDOWN_S_DEFAULT
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return _AUDIENCE_COOLDOWN_S_DEFAULT
+
+
+def _user_dedup_s() -> int:
+    raw = (os.environ.get("MESH_PUSH_USER_DEDUP_S") or "").strip()
+    if not raw:
+        return _USER_DEDUP_S_DEFAULT
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return _USER_DEDUP_S_DEFAULT
 
 
 def _clean_push_section(ans: str) -> str:
@@ -279,19 +311,33 @@ def _clean_push_section(ans: str) -> str:
     return (ans_text or "").strip() or "（空）"
 
 
+def _looks_like_meta_excuse_shell(text: str) -> bool:
+    """硬筛选题答成「给不出名单」壳且几乎无实质要点 → 不合格。"""
+    t = (text or "").strip()
+    if not t or not _RE_META_EXCUSE.search(t):
+        return False
+    bullets = [
+        ln.strip()
+        for ln in t.splitlines()
+        if ln.strip().startswith(("-", "•", "▶")) or ln.strip().startswith("▶︎")
+    ]
+    # 有足够列表要点且篇幅够 → 视为「有结论+沾边事实」，放过
+    if len(bullets) >= 3 and len(t) >= 700:
+        return False
+    return True
+
+
 def push_section_quality(text: str) -> tuple[bool, str]:
     """小纸条单段成文门槛。返回 (ok, reason)。
 
     过闸：正常要点、诚实空答。
-    不过：生成失败、裸空、材料倒灌/脚手架残留、过短垃圾（非诚实空）。
+    不过：生成失败、裸空、材料倒灌/脚手架残留、元借口壳、过短垃圾。
     """
     t = (text or "").strip()
     if not t or t == "（空）":
         return False, "empty"
     if _RE_GEN_FAIL.search(t):
         return False, "gen_fail"
-    if _RE_HONEST_EMPTY.search(t):
-        return True, "honest_empty"
     try:
         from .agent.supervisor.mouth import _looks_like_materials_dump
 
@@ -299,6 +345,10 @@ def push_section_quality(text: str) -> tuple[bool, str]:
             return False, "materials_dump"
     except Exception:
         pass
+    if _looks_like_meta_excuse_shell(t):
+        return False, "meta_excuse"
+    if _RE_HONEST_EMPTY.search(t):
+        return True, "honest_empty"
     # 仅拦明显废话占位；正常短答（如「答给甲」测试/一句结论）放行
     if t in {"无", "没有", "暂无", "好的", "嗯", "ok", "OK", "N/A"}:
         return False, "too_thin"
@@ -726,6 +776,97 @@ def _mark_company_sent() -> None:
         _LAST_COMPANY_FORMAL_AT = time.time()
 
 
+def _audience_cooldown_key(
+    *,
+    audience: dict[str, Any],
+    content_kind: str,
+    preset_ids: list[int] | None,
+) -> str:
+    """同受众 + 内容种 + 勾选预设 → 冷却指纹。"""
+    kind = str(audience.get("kind") or "")
+    teams = ",".join(audience.get("teams") or [])
+    uids = ",".join(str(x) for x in (audience.get("user_ids") or []))
+    pids = ",".join(str(x) for x in (preset_ids or []))
+    raw = f"{kind}|{teams}|{uids}|{content_kind}|{pids}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _check_audience_cooldown(key: str) -> tuple[bool, str]:
+    cool = _audience_cooldown_s()
+    if cool <= 0 or not key:
+        return True, ""
+    with _COOLDOWN_LOCK:
+        last = float(_LAST_AUDIENCE_FORMAL.get(key) or 0.0)
+        now = time.time()
+        if last and (now - last) < cool:
+            left = int(cool - (now - last))
+            return False, f"同受众正式推冷却中，约 {left} 秒后再试（或传 force_repush）"
+    return True, ""
+
+
+def _mark_audience_sent(key: str) -> None:
+    if not key:
+        return
+    with _COOLDOWN_LOCK:
+        _LAST_AUDIENCE_FORMAL[key] = time.time()
+
+
+def _recent_formal_dup(
+    con,
+    *,
+    user_id: int | None,
+    preset_ids: list[int],
+) -> bool:
+    """该用户在去重窗内是否已成功收到含任一相同预设的正式推。"""
+    window = _user_dedup_s()
+    if window <= 0 or not user_id or not preset_ids:
+        return False
+    try:
+        # SQLite datetime('now') 常为 UTC；业务机也可能写本地时。取更早的 cut 以免漏判。
+        cut_local = time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(time.time() - window)
+        )
+        cut_utc = time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - window)
+        )
+        cut = min(cut_local, cut_utc)
+        rows = con.execute(
+            """
+            SELECT preset_id, preset_ids FROM preset_push_log
+            WHERE mode='formal' AND ok=1 AND user_id=? AND pushed_at>=?
+            ORDER BY id DESC LIMIT 40
+            """,
+            (int(user_id), cut),
+        ).fetchall()
+    except Exception:
+        return False
+    want = {int(x) for x in preset_ids}
+    for r in rows or []:
+        ids: set[int] = set()
+        pid = r["preset_id"] if hasattr(r, "keys") else r[0]
+        try:
+            if pid:
+                ids.add(int(pid))
+        except (TypeError, ValueError):
+            pass
+        raw = ""
+        try:
+            raw = str(r["preset_ids"] if hasattr(r, "keys") else (r[1] if len(r) > 1 else ""))
+        except Exception:
+            raw = ""
+        for part in (raw or "").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                ids.add(int(part))
+            except ValueError:
+                continue
+        if ids & want:
+            return True
+    return False
+
+
 def _send_one_user(
     con,
     *,
@@ -739,6 +880,7 @@ def _send_one_user(
     card_template: str = "blue",
     preset_ids: list[int] | None = None,
     answer_cache: dict | None = None,
+    force_repush: bool = False,
 ) -> dict[str, Any]:
     open_id = (user.get("feishu_open_id") or "").strip()
     display = user.get("display") or user.get("username") or f"user#{user.get('id')}"
@@ -796,6 +938,37 @@ def _send_one_user(
                 "reason": "picked_none",
                 "user_id": user.get("id"),
                 "error": err,
+            }
+        # 正式推去重：同用户同预设短时已成功发过 → 跳过（force_repush 可破）
+        eff_ids = [int(p.get("id") or 0) for p in effective if int(p.get("id") or 0) > 0]
+        if (
+            mode == "formal"
+            and not force_repush
+            and _recent_formal_dup(con, user_id=user.get("id"), preset_ids=eff_ids)
+        ):
+            err = "近期已推过同预设，已跳过（传 force_repush 可强制）"
+            presets.insert_push_log(
+                con,
+                preset_id=eff_ids[0] if eff_ids else 0,
+                user_id=user.get("id"),
+                answer_snippet="",
+                ok=0,
+                error=err,
+                mode=mode,
+                feishu_open_id=open_id,
+                receive_display=str(display),
+                audience_kind=audience_kind,
+                content_kind=content_kind,
+                preset_ids=",".join(str(x) for x in eff_ids),
+                operator_user_id=operator_user_id,
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "recent_dup",
+                "user_id": user.get("id"),
+                "error": err,
+                "preset_ids": eff_ids,
             }
         body, used_ids, err, build_meta = _build_body_from_presets(
             con, user, effective, answer_cache=answer_cache
@@ -898,8 +1071,12 @@ def send_formal_push(
     company_ack: bool = False,
     send_fn: SendFn | None = None,
     preset_ids: list[int] | None = None,
+    force_repush: bool = False,
 ) -> dict[str, Any]:
-    """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。"""
+    """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。
+
+    force_repush：跳过受众冷却与「同用户同预设近期已发」去重（质量补推时用）。
+    """
     if not formal_enabled():
         return {"ok": False, "error": "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）"}
     content_kind = (content_kind or "effective_presets").strip()
@@ -933,8 +1110,16 @@ def send_formal_push(
                 "error": "全员推送需勾选确认影响范围（company_ack）",
             }
         cool_ok, cool_err = _check_company_cooldown()
-        if not cool_ok:
+        if not cool_ok and not force_repush:
             return {"ok": False, "error": cool_err}
+
+    aud_key = _audience_cooldown_key(
+        audience=norm, content_kind=content_kind, preset_ids=pids
+    )
+    if not force_repush:
+        aud_ok, aud_err = _check_audience_cooldown(aud_key)
+        if not aud_ok:
+            return {"ok": False, "error": aud_err}
 
     sender = send_fn or feishu_api.send_message
     sent_ok = 0
@@ -956,6 +1141,7 @@ def send_formal_push(
             card_template="blue",
             preset_ids=pids,
             answer_cache=answer_cache,
+            force_repush=bool(force_repush),
         )
         details.append(one)
         if one.get("ok"):
@@ -965,6 +1151,8 @@ def send_formal_push(
         else:
             failed += 1
 
+    if sent_ok:
+        _mark_audience_sent(aud_key)
     if norm["kind"] == "company" and sent_ok:
         _mark_company_sent()
 
@@ -975,7 +1163,10 @@ def send_formal_push(
     elif not overall_ok and failed:
         err = "全部发送失败"
     elif not overall_ok and skipped and not failed:
-        err = "无人可推送（均无 open_id 或无生效预设）"
+        if any((d.get("reason") == "recent_dup") for d in details):
+            err = "无人可推送（近期已推过同预设；传 force_repush 可强制）"
+        else:
+            err = "无人可推送（均无 open_id 或无生效预设）"
 
     return {
         "ok": overall_ok,
@@ -987,6 +1178,7 @@ def send_formal_push(
         "n_failed": failed,
         "details": details[:50],
         "preset_ids": pids,
+        "force_repush": bool(force_repush),
         "error": err,
     }
 

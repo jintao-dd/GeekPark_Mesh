@@ -139,6 +139,15 @@ _CRM_COMMS_SYNTH_EXTRA = """
    - 规则 6 对本轮放宽：允许按人/按日分条，禁止为「短」把多条 take 压成一句摘要。
 """
 
+# 小纸条 / channel=push：防元借口开场、防脚手架假成文
+_PUSH_SYNTH_EXTRA = """
+24) **小纸条推送成文（本轮 channel=push）**：
+   - 有可用要点时**先列要点**；硬条件凑不齐 / 缺融资阶段等字段的说明最多段末一句，禁止整段以「给不出名单 / 卡点在人脉库 / 三个硬条件」开场当主菜。
+   - 禁止把 Markdown 标题（### / #####）写成列表项；禁止输出「记录序号 / 沟通对象」等表结构字段。
+   - 材料撑不住整题时：一句说明缺口 + 列出仍能确认的交叉/沾边事实；不要只剩元借口或把无关周报标题拼成假答。
+   - 禁止「按已查到的材料，简要回答如下」后只挂《文章标题》——那不算答完问句。
+"""
+
 
 def _envelopes_have_crm_cross(envelopes: list[TieredEnvelope]) -> bool:
     for e in envelopes or []:
@@ -839,11 +848,26 @@ _MATERIALS_DUMP_RE = re.compile(
     r"说明：来自\s*Notion\s*CRM|说明：来自 Notion|"
     r"查询：最近跟进|【硅谷\s*CRM|"
     r"团队\s*[:：]|角色/动作\s*[:：]|"
-    r"【已上线周报】\s*\n\s*[-•]",
+    r"【已上线周报】\s*\n\s*[-•▶︎]|"
+    r"记录序号\s*[:：]|"
+    r"\*\*沟通对象\*\*\s*[:：]|"
+    r"(?:^|\n)\s*[-•▶︎]\s*#{1,6}\s|"
+    r"(?:^|\n)\s*[-•▶︎]\s*#{1,6}\s*已上线周报",
     re.I,
+)
+# LLM 失败兜底铅字： alone 可接受；配标题行/脚手架子弹 → 倾倒
+_FALLBACK_LEAD_RE = re.compile(
+    r"按已查到的材料，简要回答如下|按已上线周报，简要如下"
 )
 # 旧材料里的「链接:」脚手架字段（Markdown 链不算）
 _LEGACY_LINK_FIELD_RE = re.compile(r"链接\s*[:：]\s*https?://", re.I)
+def _iter_bullet_lines(text: str) -> list[str]:
+    out: list[str] = []
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        if s.startswith(("-", "•", "▶")) or s.startswith("▶︎"):
+            out.append(s)
+    return out
 
 
 def _looks_like_materials_dump(text: str) -> bool:
@@ -855,7 +879,7 @@ def _looks_like_materials_dump(text: str) -> bool:
         return True
     if _LEGACY_LINK_FIELD_RE.search(t) and ("团队:" in t or "团队：" in t):
         return True
-    lines = [ln.strip() for ln in t.splitlines() if ln.strip().startswith(("-", "•"))]
+    lines = _iter_bullet_lines(t)
     fieldish = sum(
         1
         for ln in lines
@@ -867,6 +891,27 @@ def _looks_like_materials_dump(text: str) -> bool:
     # 超长 + 大量间隔符，且几乎没有 Markdown 链 → 多半是材料粘贴
     if len(t) > 1400 and t.count("·") >= 12 and t.count("](http") < 2:
         return True
+    # 兜底铅字 + 几乎只有标题/链、无完整句子 → 假成文（今早品牌/总裁办事故）
+    if _FALLBACK_LEAD_RE.search(t):
+        headerish = sum(
+            1
+            for ln in lines
+            if re.search(r"#{1,6}\s|已上线周报|记录\s*\d+|记录序号", ln)
+        )
+        title_only = sum(
+            1
+            for ln in lines
+            if ("《" in ln or "](http" in ln) and "：" not in ln and ":" not in ln[2:]
+        )
+        prose = [
+            ln.strip()
+            for ln in t.splitlines()
+            if ln.strip()
+            and not ln.strip().startswith(("-", "•", "▶"))
+            and not _FALLBACK_LEAD_RE.search(ln)
+        ]
+        if headerish >= 1 or (len(lines) <= 4 and title_only >= 2 and len(prose) <= 1):
+            return True
     return False
 
 
@@ -874,10 +919,15 @@ def _distill_bullets_from_text(blob: str, *, limit: int = 3) -> list[str]:
     """从材料/FACT 里抽短要点；保留完整 Markdown 文章链。"""
     out: list[str] = []
     for raw in (blob or "").splitlines():
-        line = raw.strip().lstrip("-• ").strip()
+        line = raw.strip().lstrip("-•▶︎ ").strip()
         if not line:
             continue
         if line.startswith("【") and line.endswith("】"):
+            continue
+        # 标题行 / 表字段不是可读要点
+        if re.match(r"#{1,6}\s", line) or line in {"已上线周报", "尚未上线周报"}:
+            continue
+        if line.startswith("记录序号") or line.startswith("沟通对象"):
             continue
         if any(
             x in line
@@ -935,8 +985,8 @@ def _fallback_lead(user_text: str) -> str:
     if _looks_like_latest_question(q):
         return "按材料，近期相关有这些："
     if re.search(r"都发了什么|发了哪些|有哪些文章|列出", q):
-        return "按已上线周报，简要如下："
-    return "按已查到的材料，简要回答如下："
+        return "按材料能确认的要点："
+    return "按材料能确认的要点："
 
 
 def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
@@ -948,10 +998,33 @@ def render_work_answer(columns: dict[str, str], *, user_text: str = "") -> str:
     bullets = _distill_bullets_from_text(fact, limit=n)
     if not bullets:
         return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
+    # 只剩书名号/单链标题 → 宁可诚实空，不装成答完；公司名/动作要点保留
+    substance = [b for b in bullets if _bullet_has_substance(b)]
+    if not substance:
+        return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
     lead = _fallback_lead(user_text)
-    out = sanitize(lead + "\n" + "\n".join(f"- {b}" for b in bullets))
+    out = sanitize(lead + "\n" + "\n".join(f"- {b}" for b in substance[:n]))
     out = ensure_material_links(out, fact, user_text)
-    return gate_answer_urls(out, fact)
+    out = gate_answer_urls(out, fact)
+    if _looks_like_materials_dump(out):
+        return sanitize("这轮材料不够，没法直接回答你的问题。你可以换个问法再试。")
+    return out
+
+
+def _bullet_has_substance(b: str) -> bool:
+    """列表项是否有可读要点（排除纯标题行/纯书名号链）。"""
+    s = (b or "").strip()
+    if not s:
+        return False
+    if re.match(r"#{1,6}\s", s) or s in {"已上线周报", "尚未上线周报"}:
+        return False
+    if s.startswith("记录序号") or s.startswith("沟通对象"):
+        return False
+    if re.fullmatch(r"《[^》]{1,80}》", s):
+        return False
+    if re.fullmatch(r"\[[^\]]*《[^》]+》[^\]]*\]\(https?://[^)]+\)", s):
+        return False
+    return True
 
 
 def _history_block(
@@ -1175,6 +1248,10 @@ def synthesize_work(
         system += _DUAL_SOURCE_SYNTH_EXTRA
     if is_crm_comms:
         system += _CRM_COMMS_SYNTH_EXTRA
+    channel = str(getattr(identity, "channel", None) or "").strip().lower()
+    if channel == "push":
+        system += _PUSH_SYNTH_EXTRA
+        meta["push_mouth"] = True
     if company_block:
         system += "\n\n" + company_block
     hist = _history_block(session, retrieve_scope=retrieve_scope)

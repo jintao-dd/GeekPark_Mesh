@@ -388,6 +388,44 @@ def test_materials_dump_detects_guozha_scaffold():
     assert mouth._looks_like_materials_dump("已过滤材料·尚未上线周报 · Akshay")
 
 
+def test_materials_dump_detects_push_fallback_scaffold():
+    """小纸条事故：兜底铅字 + ### / 记录序号 假成文。"""
+    assert mouth._looks_like_materials_dump(
+        "按已查到的材料，简要回答如下：\n"
+        "- ### 已上线周报\n"
+        "- 《OpenAI 一手好牌打得稀烂》\n"
+        "- [《Brad》](https://example.com/x)\n"
+    )
+    assert mouth._looks_like_materials_dump(
+        "按已上线周报，简要如下：\n- **记录序号**: 5\n- **沟通对象**: 郑潜\n"
+    )
+    # 正常成文：有动作要点的列表不算倾倒
+    assert not mouth._looks_like_materials_dump(
+        "有，其它团队提到设计相关：\n"
+        "- 公司大会：舞台方案已定，团队做设计\n"
+        "- 商业化：CES 展区渲染效果图推进中\n"
+    )
+
+
+def test_render_work_answer_rejects_title_only_bullets():
+    """兜底不得把无关书名号包装成「答完了」。"""
+    cols = {
+        "FACT": (
+            "【已上线周报】\n"
+            "- ### 已上线周报\n"
+            "- 《OpenAI 一手好牌打得稀烂》\n"
+            "- [《Brad》](https://about.geekpark.net/x)\n"
+        ),
+        "ANALYSIS": "",
+        "OPINION": "",
+        "SUGGESTION": "",
+    }
+    fb = mouth.render_work_answer(cols, user_text="除了品牌创意，设计相关有哪些？")
+    assert "###" not in fb
+    assert "材料不够" in fb or "没法直接回答" in fb
+    assert not mouth._looks_like_materials_dump(fb)
+
+
 def test_distill_skips_materials_head_scaffold():
     """兜底抽要点时不得把「相关材料如下」头写进答复（S1-Q02 回归）。"""
     fact = (

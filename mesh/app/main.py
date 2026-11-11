@@ -3719,6 +3719,9 @@ def api_admin_push_send(request: Request, payload: dict):
                 confirm_token=str(payload.get("confirm_token") or ""),
                 company_ack=bool(payload.get("company_ack")),
                 preset_ids=pick_ids,
+                force_repush=bool(
+                    payload.get("force_repush") or payload.get("force")
+                ),
             )
         else:
             raise HTTPException(400, "mode 需为 test 或 formal")
