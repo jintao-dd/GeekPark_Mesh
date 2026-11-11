@@ -633,3 +633,13 @@ def backfill_all_group_history(
         "errors": len(errors),
         "chats": results,
     }
+
+
+if __name__ == "__main__":
+    # docker exec … python -m app.agent.group_listen
+    import json
+    import sys
+
+    summary = backfill_all_group_history()
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.exit(0 if summary.get("ok") else 1)
