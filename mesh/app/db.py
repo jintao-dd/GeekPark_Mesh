@@ -498,11 +498,47 @@ def migrate(con):
         ("preset_push_log", "operator_user_id", "INTEGER"),
     ]
     if is_postgres():
+        # 群聊监听表：旧库可能只有表无 msg_create_time
+        try:
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+                  id SERIAL PRIMARY KEY,
+                  event_id TEXT UNIQUE,
+                  message_id TEXT UNIQUE,
+                  chat_id TEXT,
+                  chat_name TEXT,
+                  chat_type TEXT DEFAULT 'group',
+                  speaker_open_id TEXT,
+                  speaker_name TEXT,
+                  speaker_type TEXT,
+                  msg_type TEXT,
+                  text TEXT,
+                  mentions_json TEXT,
+                  members_json TEXT,
+                  member_count INTEGER DEFAULT 0,
+                  bound_team TEXT,
+                  bound_label TEXT,
+                  raw_json TEXT,
+                  msg_create_time TEXT,
+                  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+                )"""
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_chat "
+                "ON feishu_group_msg_log(chat_id, created_at)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker "
+                "ON feishu_group_msg_log(speaker_open_id, created_at)"
+            )
+        except Exception:
+            pass
         pg_add = [
             ("items", "owner_provenance", "TEXT"),
             ("items", "llm_owner_team_hint", "TEXT"),
             ("items", "ask_permission", "TEXT DEFAULT 'all'"),
             ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
+            ("feishu_group_msg_log", "msg_create_time", "TEXT"),
         ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
             try:
