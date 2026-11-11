@@ -417,3 +417,100 @@ def get_user(open_id: str) -> dict[str, Any]:
     )
     user = (data.get("data") or {}).get("user") or {}
     return user if isinstance(user, dict) else {}
+
+
+def list_bot_chats(*, page_size: int = 50, page_token: str = "") -> dict[str, Any]:
+    """GET /open-apis/im/v1/chats — 机器人可见会话。"""
+    from urllib.parse import urlencode
+
+    params: dict[str, Any] = {
+        "page_size": max(1, min(int(page_size or 50), 100)),
+        "user_id_type": "open_id",
+    }
+    if page_token:
+        params["page_token"] = page_token
+    url = f"https://open.feishu.cn/open-apis/im/v1/chats?{urlencode(params)}"
+    data = _api_json("GET", url)
+    body = data.get("data") or {}
+    items_out: list[dict[str, Any]] = []
+    for c in body.get("items") or []:
+        if not isinstance(c, dict):
+            continue
+        items_out.append(
+            {
+                "chat_id": str(c.get("chat_id") or "").strip(),
+                "name": str(c.get("name") or "").strip(),
+                "chat_mode": str(c.get("chat_mode") or "").strip().lower(),
+                "chat_type": str(c.get("chat_type") or "").strip().lower(),
+                "owner_id": str(c.get("owner_id") or "").strip(),
+            }
+        )
+    return {
+        "items": items_out,
+        "page_token": str(body.get("page_token") or ""),
+        "has_more": bool(body.get("has_more")),
+    }
+
+
+def list_all_bot_group_chats(*, max_chats: int = 200) -> list[dict[str, Any]]:
+    """分页拉齐机器人可见群（排除 p2p）。"""
+    out: list[dict[str, Any]] = []
+    token = ""
+    cap = max(1, min(int(max_chats or 200), 500))
+    while len(out) < cap:
+        page = list_bot_chats(page_size=min(50, cap), page_token=token)
+        for c in page.get("items") or []:
+            mode = str(c.get("chat_mode") or "").lower()
+            if mode == "p2p":
+                continue
+            if not c.get("chat_id"):
+                continue
+            out.append(c)
+            if len(out) >= cap:
+                break
+        if not page.get("has_more"):
+            break
+        token = str(page.get("page_token") or "").strip()
+        if not token:
+            break
+    return out
+
+
+def list_chat_messages(
+    chat_id: str,
+    *,
+    page_size: int = 50,
+    page_token: str = "",
+    sort_type: str = "ByCreateTimeAsc",
+    start_time: str = "",
+    end_time: str = "",
+) -> dict[str, Any]:
+    """GET /open-apis/im/v1/messages — 会话历史消息。
+
+    群聊需应用具备「获取群组中所有消息」等权限。
+    """
+    from urllib.parse import urlencode
+
+    cid = (chat_id or "").strip()
+    if not cid:
+        raise ValueError("chat_id required")
+    params: dict[str, Any] = {
+        "container_id_type": "chat",
+        "container_id": cid,
+        "page_size": max(1, min(int(page_size or 50), 50)),
+        "sort_type": (sort_type or "ByCreateTimeAsc").strip() or "ByCreateTimeAsc",
+    }
+    if page_token:
+        params["page_token"] = page_token
+    if start_time:
+        params["start_time"] = str(start_time)
+    if end_time:
+        params["end_time"] = str(end_time)
+    url = f"https://open.feishu.cn/open-apis/im/v1/messages?{urlencode(params)}"
+    data = _api_json("GET", url)
+    body = data.get("data") or {}
+    return {
+        "items": list(body.get("items") or []),
+        "page_token": str(body.get("page_token") or ""),
+        "has_more": bool(body.get("has_more")),
+    }

@@ -327,6 +327,7 @@ CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
   bound_team TEXT,
   bound_label TEXT,
   raw_json TEXT,
+  msg_create_time TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
@@ -752,9 +753,11 @@ def migrate(con):
           speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
           msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
           member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
-          raw_json TEXT, created_at TEXT DEFAULT (datetime('now')))""",
+          raw_json TEXT, msg_create_time TEXT,
+          created_at TEXT DEFAULT (datetime('now')))""",
         "CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at)",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN msg_create_time TEXT",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,

@@ -386,6 +386,7 @@ CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
   bound_team TEXT,
   bound_label TEXT,
   raw_json TEXT,
+  msg_create_time TEXT,
   created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
 );
 CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);

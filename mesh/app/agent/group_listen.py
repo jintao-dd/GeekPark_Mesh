@@ -283,8 +283,8 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
           event_id, message_id, chat_id, chat_name, chat_type,
           speaker_open_id, speaker_name, speaker_type,
           msg_type, text, mentions_json, members_json, member_count,
-          bound_team, bound_label, raw_json
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          bound_team, bound_label, raw_json, msg_create_time
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """
     params = (
         event_id or None,
@@ -303,6 +303,7 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
         row.get("bound_team") or "",
         row.get("bound_label") or "",
         row.get("raw_json") or "",
+        row.get("msg_create_time") or "",
     )
     rid = dbmod.insert_id(con, sql, params)
     try:
@@ -383,4 +384,252 @@ def handle_group_listen(
         "speaker_open_id": enriched.get("speaker_open_id"),
         "speaker_name": enriched.get("speaker_name"),
         "member_count": enriched.get("member_count"),
+    }
+
+
+def _fmt_msg_create_time(raw: Any) -> str:
+    """飞书 create_time 多为秒级时间戳字符串 → 本地可读。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    try:
+        ts = int(s)
+        if ts > 10_000_000_000:  # ms
+            ts = ts // 1000
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+    except Exception:
+        return s[:32]
+
+
+def parse_history_message(
+    item: dict[str, Any] | None,
+    *,
+    chat_id: str = "",
+) -> dict[str, Any] | None:
+    """把 GET /im/v1/messages 的一条转成 listen 行；非 user 跳过。"""
+    item = item if isinstance(item, dict) else {}
+    if item.get("deleted"):
+        return None
+    sender = item.get("sender") or {}
+    if not isinstance(sender, dict):
+        sender = {}
+    sender_type = str(sender.get("sender_type") or "user").strip().lower()
+    if sender_type and sender_type not in ("user",):
+        return None
+
+    cid = str(item.get("chat_id") or chat_id or "").strip()
+    if not cid:
+        return None
+    message_id = str(item.get("message_id") or "").strip()
+    msg_type = str(item.get("msg_type") or item.get("message_type") or "").strip().lower()
+    open_id = str(sender.get("id") or sender.get("open_id") or "").strip()
+    # 历史接口偶发带 name
+    sender_name_hint = str(sender.get("name") or "").strip()
+
+    body = item.get("body") if isinstance(item.get("body"), dict) else {}
+    content = body.get("content") if body else item.get("content")
+    text = _extract_text(content, msg_type or "text")
+    if text:
+        try:
+            from .conversation import normalize_query
+
+            text = normalize_query(text)
+        except Exception:
+            pass
+
+    from . import feishu_bot
+
+    mentions = feishu_bot._parse_mentions(item.get("mentions") or [])  # noqa: SLF001
+    create_raw = item.get("create_time") or item.get("create_time_ms") or ""
+    msg_create_time = _fmt_msg_create_time(create_raw)
+    raw_slim = {
+        "message_id": message_id,
+        "chat_id": cid,
+        "msg_type": msg_type,
+        "create_time": str(create_raw),
+        "sender_open_id": open_id,
+        "source": "history_backfill",
+    }
+    row = {
+        "event_id": f"hist:{message_id}" if message_id else "",
+        "message_id": message_id,
+        "chat_id": cid,
+        "chat_type": "group",
+        "speaker_open_id": open_id,
+        "speaker_type": sender_type or "user",
+        "msg_type": msg_type or "",
+        "text": (text or "")[:4000],
+        "mentions_json": json.dumps(mentions, ensure_ascii=False)[:4000],
+        "raw_json": json.dumps(raw_slim, ensure_ascii=False)[:8000],
+        "msg_create_time": msg_create_time,
+    }
+    if sender_name_hint:
+        row["speaker_name"] = sender_name_hint
+    return row
+
+
+def backfill_chat_history(
+    con,
+    chat_id: str,
+    *,
+    max_pages: int = 200,
+    page_size: int = 50,
+    chat_name_hint: str = "",
+) -> dict[str, Any]:
+    """拉取单个群历史并幂等写入。返回统计。"""
+    cid = (chat_id or "").strip()
+    if not cid:
+        return {"ok": False, "error": "chat_id_required", "scanned": 0, "inserted": 0}
+
+    base = {
+        "chat_id": cid,
+        "chat_type": "group",
+        "chat_name": (chat_name_hint or "").strip(),
+    }
+    enriched_ctx = enrich_row(base, con=con)
+    chat_name = enriched_ctx.get("chat_name") or chat_name_hint or ""
+    members_json = enriched_ctx.get("members_json") or "[]"
+    member_count = int(enriched_ctx.get("member_count") or 0)
+    bound_team = enriched_ctx.get("bound_team") or ""
+    bound_label = enriched_ctx.get("bound_label") or ""
+
+    scanned = 0
+    inserted = 0
+    skipped = 0
+    dup = 0
+    pages = 0
+    token = ""
+    err = ""
+    cap_pages = max(1, min(int(max_pages or 200), 500))
+    psz = max(1, min(int(page_size or 50), 50))
+
+    for _ in range(cap_pages):
+        try:
+            page = feishu_api.list_chat_messages(
+                cid,
+                page_size=psz,
+                page_token=token,
+                sort_type="ByCreateTimeAsc",
+            )
+        except Exception as e:
+            err = str(e)[:300]
+            log.warning("backfill list_messages failed chat=%s: %s", cid[:16], e)
+            break
+        pages += 1
+        items = page.get("items") or []
+        for item in items:
+            scanned += 1
+            parsed = parse_history_message(item, chat_id=cid)
+            if not parsed:
+                skipped += 1
+                continue
+            speaker = str(parsed.get("speaker_open_id") or "").strip()
+            speaker_name = str(parsed.get("speaker_name") or "").strip()
+            if not speaker_name and speaker:
+                # 先从成员快照找
+                try:
+                    for m in json.loads(members_json):
+                        if str(m.get("open_id") or "").strip() == speaker:
+                            speaker_name = str(m.get("name") or "").strip()
+                            break
+                except Exception:
+                    pass
+                if not speaker_name:
+                    speaker_name = _cached_user_name(speaker)
+            row = {
+                **parsed,
+                "chat_name": chat_name,
+                "speaker_name": speaker_name,
+                "members_json": members_json,
+                "member_count": member_count,
+                "bound_team": bound_team,
+                "bound_label": bound_label,
+            }
+            _, ins = record_group_message(con, row)
+            if ins:
+                inserted += 1
+            else:
+                dup += 1
+        if not page.get("has_more"):
+            break
+        token = str(page.get("page_token") or "").strip()
+        if not token:
+            break
+        time.sleep(0.05)
+
+    out = {
+        "ok": not err,
+        "chat_id": cid,
+        "chat_name": chat_name,
+        "pages": pages,
+        "scanned": scanned,
+        "inserted": inserted,
+        "duplicates": dup,
+        "skipped": skipped,
+        "member_count": member_count,
+        "error": err or None,
+    }
+    log.info(
+        "group history backfill chat=%s(%s) pages=%s scanned=%s inserted=%s dup=%s skip=%s err=%s",
+        cid[:16],
+        chat_name or "-",
+        pages,
+        scanned,
+        inserted,
+        dup,
+        skipped,
+        err or "-",
+    )
+    return out
+
+
+def backfill_all_group_history(
+    *,
+    max_pages_per_chat: int = 200,
+    max_chats: int = 200,
+    chat_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """对机器人可见的全部群（或指定 chat_ids）回填历史。"""
+    from .. import db
+
+    wanted = [str(x).strip() for x in (chat_ids or []) if str(x).strip()]
+    if wanted:
+        chats = [{"chat_id": c, "name": ""} for c in wanted]
+    else:
+        try:
+            chats = feishu_api.list_all_bot_group_chats(max_chats=max_chats)
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300], "chats": []}
+
+    con = db.connect()
+    results: list[dict[str, Any]] = []
+    try:
+        for c in chats:
+            cid = str(c.get("chat_id") or "").strip()
+            if not cid:
+                continue
+            results.append(
+                backfill_chat_history(
+                    con,
+                    cid,
+                    max_pages=max_pages_per_chat,
+                    chat_name_hint=str(c.get("name") or ""),
+                )
+            )
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+    inserted = sum(int(r.get("inserted") or 0) for r in results)
+    scanned = sum(int(r.get("scanned") or 0) for r in results)
+    errors = [r for r in results if r.get("error")]
+    return {
+        "ok": len(errors) == 0,
+        "n_chats": len(results),
+        "scanned": scanned,
+        "inserted": inserted,
+        "errors": len(errors),
+        "chats": results,
     }

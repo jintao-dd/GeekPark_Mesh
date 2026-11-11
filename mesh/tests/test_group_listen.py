@@ -54,7 +54,8 @@ def _sqlite_con(path):
           speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
           msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
           member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
-          raw_json TEXT, created_at TEXT DEFAULT (datetime('now')))"""
+          raw_json TEXT, msg_create_time TEXT,
+          created_at TEXT DEFAULT (datetime('now')))"""
     )
     c.execute(
         """CREATE TABLE IF NOT EXISTS feishu_chat_bindings(
@@ -211,3 +212,100 @@ def test_bot_records_listen_even_without_at(monkeypatch, tmp_path):
     assert len(rows) == 1
     assert rows[0]["chat_name"] == "测试群"
     assert rows[0]["speaker_name"] == "发言人"
+
+
+def test_parse_history_message():
+    item = {
+        "message_id": "om_hist_1",
+        "msg_type": "text",
+        "create_time": "1730700000",
+        "chat_id": "oc_group_1",
+        "sender": {"id": "ou_hist", "sender_type": "user", "name": "历史甲"},
+        "body": {"content": json.dumps({"text": "历史一句"}, ensure_ascii=False)},
+        "mentions": [],
+    }
+    row = gl.parse_history_message(item)
+    assert row is not None
+    assert row["message_id"] == "om_hist_1"
+    assert row["speaker_open_id"] == "ou_hist"
+    assert row["speaker_name"] == "历史甲"
+    assert row["text"] == "历史一句"
+    assert row["msg_create_time"]
+    assert row["event_id"].startswith("hist:")
+
+
+def test_parse_history_skips_bot():
+    item = {
+        "message_id": "om_bot",
+        "msg_type": "text",
+        "chat_id": "oc_group_1",
+        "sender": {"id": "ou_bot", "sender_type": "app"},
+        "body": {"content": "{\"text\":\"bot\"}"},
+    }
+    assert gl.parse_history_message(item) is None
+
+
+def test_backfill_chat_history(tmp_path, monkeypatch):
+    from app import db
+
+    con = _sqlite_con(tmp_path / "bf.db")
+    monkeypatch.setattr(
+        db,
+        "insert_id",
+        lambda c, sql, params: (
+            c.execute(sql, params),
+            c.execute("SELECT last_insert_rowid()").fetchone()[0],
+        )[1],
+    )
+    monkeypatch.setattr(gl.feishu_api, "get_chat", lambda cid: {"name": "回填群"})
+    monkeypatch.setattr(
+        gl.feishu_api,
+        "list_all_chat_members",
+        lambda cid, max_members=500: [
+            {"open_id": "ou_a", "name": "甲"},
+            {"open_id": "ou_b", "name": "乙"},
+        ],
+    )
+
+    page1 = {
+        "items": [
+            {
+                "message_id": "om_a",
+                "msg_type": "text",
+                "create_time": "1730700000",
+                "chat_id": "oc_bf",
+                "sender": {"id": "ou_a", "sender_type": "user"},
+                "body": {"content": "{\"text\":\"第一条\"}"},
+            },
+            {
+                "message_id": "om_b",
+                "msg_type": "text",
+                "create_time": "1730700100",
+                "chat_id": "oc_bf",
+                "sender": {"id": "ou_b", "sender_type": "user"},
+                "body": {"content": "{\"text\":\"第二条\"}"},
+            },
+        ],
+        "page_token": "",
+        "has_more": False,
+    }
+    monkeypatch.setattr(
+        gl.feishu_api,
+        "list_chat_messages",
+        lambda *a, **k: page1,
+    )
+    gl._CHAT_CACHE.clear()
+    gl._USER_CACHE.clear()
+
+    out = gl.backfill_chat_history(con, "oc_bf", max_pages=5)
+    assert out["ok"] is True
+    assert out["inserted"] == 2
+    assert out["chat_name"] == "回填群"
+    # idempotent
+    out2 = gl.backfill_chat_history(con, "oc_bf", max_pages=5)
+    assert out2["inserted"] == 0
+    assert out2["duplicates"] == 2
+    rows = gl.list_group_messages(con, chat_id="oc_bf")
+    assert len(rows) == 2
+    names = {r["speaker_name"] for r in rows}
+    assert names == {"甲", "乙"}

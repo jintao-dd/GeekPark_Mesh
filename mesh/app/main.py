@@ -3982,6 +3982,33 @@ def api_admin_group_messages(
     return {"messages": rows, "n": len(rows)}
 
 
+@app.post("/api/admin/group-messages/backfill")
+async def api_admin_group_messages_backfill(request: Request):
+    """回填机器人可见群的历史消息（幂等）。body 可选 chat_ids / max_pages。"""
+    auth.require(request, "owner")
+    from .agent import group_listen as group_listen_mod
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    chat_ids = payload.get("chat_ids") or []
+    if isinstance(chat_ids, str):
+        chat_ids = [chat_ids]
+    if not isinstance(chat_ids, list):
+        chat_ids = []
+    max_pages = int(payload.get("max_pages") or 200)
+    max_chats = int(payload.get("max_chats") or 200)
+    out = group_listen_mod.backfill_all_group_history(
+        max_pages_per_chat=max_pages,
+        max_chats=max_chats,
+        chat_ids=[str(x) for x in chat_ids] if chat_ids else None,
+    )
+    return out
+
+
 @app.get("/admin/push/logs", response_class=HTMLResponse)
 def push_logs_page(request: Request):
     auth.require(request, "owner")
