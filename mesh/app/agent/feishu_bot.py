@@ -1555,6 +1555,24 @@ def handle_feishu_event(
         "message",
         "im.message.receive",
     ) or (isinstance(event, dict) and (event.get("message") or event.get("message_type"))):
+        # 群聊 listen-only：先于 @ 门 / 空正文 skip，落库「哪个群、谁、成员」
+        try:
+            from . import group_listen as group_listen_mod
+
+            listen_out = group_listen_mod.handle_group_listen(
+                event=event if isinstance(event, dict) else {},
+                header=header if isinstance(header, dict) else {},
+            )
+            if listen_out.get("accepted"):
+                _elog(
+                    "group_listen chat=%s speaker=%s members=%s",
+                    listen_out.get("chat_id"),
+                    listen_out.get("speaker_name") or listen_out.get("speaker_open_id"),
+                    listen_out.get("member_count"),
+                )
+        except Exception as e:
+            log.warning("group_listen failed: %s", e)
+
         payload = parse_im_message(event)
         if not payload:
             # 可诊断：msg_type / sender_type / 是否有 content，便于定位「有回调无回复」

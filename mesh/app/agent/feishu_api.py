@@ -329,3 +329,91 @@ def cardkit_enabled() -> bool:
     """FEISHU_CARDKIT=0 可关；默认开（失败时业务层回退旧卡）。"""
     flag = (os.environ.get("FEISHU_CARDKIT") or "1").strip().lower()
     return flag not in ("0", "false", "no", "off")
+
+
+def get_chat(chat_id: str) -> dict[str, Any]:
+    """GET /open-apis/im/v1/chats/:chat_id → 群基础信息（name 等）。"""
+    cid = (chat_id or "").strip()
+    if not cid:
+        raise ValueError("chat_id required")
+    data = _api_json("GET", f"https://open.feishu.cn/open-apis/im/v1/chats/{cid}")
+    return data.get("data") or {}
+
+
+def list_chat_members(
+    chat_id: str,
+    *,
+    page_size: int = 100,
+    page_token: str = "",
+) -> dict[str, Any]:
+    """GET /open-apis/im/v1/chats/:chat_id/members（open_id）。
+
+    返回 {"items":[{"open_id","name",...}], "page_token", "has_more"}。
+    """
+    cid = (chat_id or "").strip()
+    if not cid:
+        raise ValueError("chat_id required")
+    params = {
+        "member_id_type": "open_id",
+        "page_size": max(1, min(int(page_size or 100), 100)),
+    }
+    if page_token:
+        params["page_token"] = page_token
+    # _api_json 不带 query；拼到 URL
+    from urllib.parse import urlencode
+
+    url = (
+        f"https://open.feishu.cn/open-apis/im/v1/chats/{cid}/members"
+        f"?{urlencode(params)}"
+    )
+    data = _api_json("GET", url)
+    body = data.get("data") or {}
+    items_out: list[dict[str, Any]] = []
+    for m in body.get("items") or []:
+        if not isinstance(m, dict):
+            continue
+        oid = str(m.get("member_id") or m.get("open_id") or "").strip()
+        name = str(m.get("name") or "").strip()
+        items_out.append(
+            {
+                "open_id": oid,
+                "name": name,
+                "member_id_type": str(m.get("member_id_type") or "open_id"),
+            }
+        )
+    return {
+        "items": items_out,
+        "page_token": str(body.get("page_token") or ""),
+        "has_more": bool(body.get("has_more")),
+        "member_total": body.get("member_total"),
+    }
+
+
+def list_all_chat_members(chat_id: str, *, max_members: int = 500) -> list[dict[str, Any]]:
+    """分页拉齐群成员，上限 max_members。"""
+    out: list[dict[str, Any]] = []
+    token = ""
+    cap = max(1, min(int(max_members or 500), 2000))
+    while len(out) < cap:
+        page = list_chat_members(chat_id, page_size=min(100, cap - len(out)), page_token=token)
+        items = page.get("items") or []
+        out.extend(items)
+        if not page.get("has_more"):
+            break
+        token = str(page.get("page_token") or "").strip()
+        if not token:
+            break
+    return out[:cap]
+
+
+def get_user(open_id: str) -> dict[str, Any]:
+    """GET /open-apis/contact/v3/users/:user_id?user_id_type=open_id"""
+    oid = (open_id or "").strip()
+    if not oid:
+        raise ValueError("open_id required")
+    data = _api_json(
+        "GET",
+        f"https://open.feishu.cn/open-apis/contact/v3/users/{oid}?user_id_type=open_id",
+    )
+    user = (data.get("data") or {}).get("user") or {}
+    return user if isinstance(user, dict) else {}

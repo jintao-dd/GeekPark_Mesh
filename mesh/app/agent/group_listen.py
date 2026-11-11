@@ -1,0 +1,386 @@
+"""飞书群聊消息 listen-only：落库群身份、成员快照、发言人。
+
+与入职监听同模式：只记不答。问答路径仍由 feishu_bot @ 门控制。
+
+运维前提（开放平台）：
+- 订阅 im.message.receive_v1
+- 开启「接收群聊中所有消息」（否则只能收到 @ 机器人的）
+- 应用需有读群信息 / 成员 / 通讯录权限
+开关：MESH_FEISHU_GROUP_LISTEN=0 可关（默认开）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from typing import Any
+
+from . import feishu_api
+
+log = logging.getLogger("mesh.group_listen")
+
+# chat_id → {at, chat_name, members, member_count}
+_CHAT_CACHE: dict[str, dict[str, Any]] = {}
+_CHAT_CACHE_LOCK = threading.Lock()
+_CHAT_CACHE_TTL_SEC = 600.0
+
+# open_id → {at, name}
+_USER_CACHE: dict[str, dict[str, Any]] = {}
+_USER_CACHE_LOCK = threading.Lock()
+_USER_CACHE_TTL_SEC = 1800.0
+
+
+def listen_enabled() -> bool:
+    flag = (os.environ.get("MESH_FEISHU_GROUP_LISTEN") or "1").strip().lower()
+    return flag not in ("0", "false", "no", "off")
+
+
+def _extract_text(content: Any, msg_type: str) -> str:
+    from . import feishu_bot
+
+    if isinstance(content, dict):
+        if msg_type == "post":
+            return feishu_bot._extract_post_text(content)  # noqa: SLF001
+        return str(content.get("text") or "").strip() or feishu_bot._extract_post_text(content)
+    raw = str(content or "")
+    if msg_type == "post":
+        return feishu_bot._extract_post_text(raw)
+    return feishu_bot._extract_text(raw)
+
+
+def parse_group_message(
+    event: dict[str, Any] | None,
+    *,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """抽出群消息 listen 行；非群 / bot 发言返回 None。空正文也可记。"""
+    event = event if isinstance(event, dict) else {}
+    header = header if isinstance(header, dict) else {}
+
+    msg = event.get("message") or {}
+    if isinstance(msg, str):
+        try:
+            msg = json.loads(msg)
+        except Exception:
+            msg = {}
+    if not isinstance(msg, dict):
+        msg = {}
+    if not msg and event.get("message_type") and (event.get("chat_id") or event.get("content") is not None):
+        msg = event
+
+    sender = event.get("sender") or {}
+    if isinstance(sender, str):
+        try:
+            sender = json.loads(sender)
+        except Exception:
+            sender = {}
+    if not isinstance(sender, dict):
+        sender = {}
+    sender_id = sender.get("sender_id") or {}
+    if isinstance(sender_id, str):
+        try:
+            sender_id = json.loads(sender_id)
+        except Exception:
+            sender_id = {}
+    if not isinstance(sender_id, dict):
+        sender_id = {}
+    if not sender_id and event.get("open_id"):
+        sender_id = {"open_id": event.get("open_id")}
+
+    sender_type = str(sender.get("sender_type") or event.get("sender_type") or "user").strip().lower()
+    if sender_type and sender_type not in ("user",):
+        return None
+
+    chat_type = str(msg.get("chat_type") or event.get("chat_type") or "").strip().lower()
+    if chat_type and chat_type != "group":
+        return None
+    # 缺 chat_type 时：有 chat_id 且不是纯 p2p 私聊标记才收；无 chat_type 的旧回调靠 channel 推断
+    chat_id = str(msg.get("chat_id") or event.get("chat_id") or "").strip()
+    if not chat_id:
+        return None
+    if chat_type == "p2p":
+        return None
+    # 私聊 chat_id 通常也存在；强制要求 chat_type==group，否则缺省时不记私聊
+    if not chat_type:
+        # 开放平台 v2 群消息必带 chat_type=group；缺省保守跳过
+        return None
+
+    open_id = str(
+        sender_id.get("open_id")
+        or sender_id.get("user_id")
+        or event.get("open_id")
+        or ""
+    ).strip()
+    msg_type = str(msg.get("message_type") or event.get("message_type") or "").strip().lower()
+    message_id = str(msg.get("message_id") or event.get("message_id") or "").strip()
+    content = msg.get("content") if "content" in msg else event.get("content")
+    text = _extract_text(content, msg_type or "text")
+    if text:
+        try:
+            from .conversation import normalize_query
+
+            text = normalize_query(text)
+        except Exception:
+            pass
+
+    from . import feishu_bot
+
+    mentions = feishu_bot._parse_mentions(msg.get("mentions") or event.get("mentions") or [])  # noqa: SLF001
+
+    event_id = str(header.get("event_id") or event.get("event_id") or "").strip()
+    raw_slim = {
+        "message_id": message_id,
+        "chat_id": chat_id,
+        "chat_type": chat_type,
+        "msg_type": msg_type,
+        "sender_open_id": open_id,
+        "mentions": mentions[:20],
+    }
+    return {
+        "event_id": event_id,
+        "message_id": message_id,
+        "chat_id": chat_id,
+        "chat_type": chat_type or "group",
+        "speaker_open_id": open_id,
+        "speaker_type": sender_type or "user",
+        "msg_type": msg_type or "",
+        "text": (text or "")[:4000],
+        "mentions_json": json.dumps(mentions, ensure_ascii=False)[:4000],
+        "raw_json": json.dumps(raw_slim, ensure_ascii=False)[:8000],
+    }
+
+
+def _cached_chat_context(chat_id: str) -> dict[str, Any]:
+    cid = (chat_id or "").strip()
+    now = time.time()
+    with _CHAT_CACHE_LOCK:
+        hit = _CHAT_CACHE.get(cid)
+        if hit and (now - float(hit.get("at") or 0)) < _CHAT_CACHE_TTL_SEC:
+            return {
+                "chat_name": hit.get("chat_name") or "",
+                "members": list(hit.get("members") or []),
+                "member_count": int(hit.get("member_count") or 0),
+            }
+
+    chat_name = ""
+    members: list[dict[str, Any]] = []
+    try:
+        info = feishu_api.get_chat(cid)
+        chat_name = str(info.get("name") or "").strip()
+        if not chat_name and isinstance(info.get("i18n_names"), dict):
+            i18n = info["i18n_names"]
+            chat_name = str(i18n.get("zh_cn") or i18n.get("en_us") or "").strip()
+    except Exception as e:
+        log.warning("group_listen get_chat failed chat=%s: %s", cid[:16], e)
+
+    try:
+        members = feishu_api.list_all_chat_members(cid, max_members=500)
+    except Exception as e:
+        log.warning("group_listen list_members failed chat=%s: %s", cid[:16], e)
+
+    out = {
+        "chat_name": chat_name,
+        "members": members,
+        "member_count": len(members),
+    }
+    with _CHAT_CACHE_LOCK:
+        _CHAT_CACHE[cid] = {"at": now, **out}
+    return out
+
+
+def _cached_user_name(open_id: str) -> str:
+    oid = (open_id or "").strip()
+    if not oid:
+        return ""
+    now = time.time()
+    with _USER_CACHE_LOCK:
+        hit = _USER_CACHE.get(oid)
+        if hit and (now - float(hit.get("at") or 0)) < _USER_CACHE_TTL_SEC:
+            return str(hit.get("name") or "")
+    name = ""
+    try:
+        user = feishu_api.get_user(oid)
+        name = str(
+            user.get("name")
+            or user.get("nickname")
+            or user.get("en_name")
+            or ""
+        ).strip()
+    except Exception as e:
+        log.debug("group_listen get_user failed oid=%s: %s", oid[:16], e)
+    with _USER_CACHE_LOCK:
+        _USER_CACHE[oid] = {"at": now, "name": name}
+    return name
+
+
+def enrich_row(row: dict[str, Any], con=None) -> dict[str, Any]:
+    """补群名、成员快照、发言人姓名；可选读 feishu_chat_bindings.team。"""
+    out = dict(row or {})
+    cid = str(out.get("chat_id") or "").strip()
+    ctx = _cached_chat_context(cid) if cid else {"chat_name": "", "members": [], "member_count": 0}
+    out["chat_name"] = ctx.get("chat_name") or ""
+    members = ctx.get("members") or []
+    out["members_json"] = json.dumps(members, ensure_ascii=False)[:20000]
+    out["member_count"] = int(ctx.get("member_count") or len(members))
+
+    speaker = str(out.get("speaker_open_id") or "").strip()
+    speaker_name = ""
+    for m in members:
+        if str(m.get("open_id") or "").strip() == speaker:
+            speaker_name = str(m.get("name") or "").strip()
+            break
+    if not speaker_name and speaker:
+        speaker_name = _cached_user_name(speaker)
+    out["speaker_name"] = speaker_name
+
+    team = ""
+    label = ""
+    if con is not None and cid:
+        try:
+            r = con.execute(
+                "SELECT team, label FROM feishu_chat_bindings WHERE chat_id=?",
+                (cid,),
+            ).fetchone()
+            if r:
+                team = str(r["team"] or "").strip()
+                label = str(r["label"] or "").strip()
+        except Exception:
+            pass
+    out["bound_team"] = team
+    out["bound_label"] = label
+    if label and not out.get("chat_name"):
+        out["chat_name"] = label
+    return out
+
+
+def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
+    """写入 feishu_group_msg_log。按 message_id / event_id 幂等。"""
+    if not row:
+        return None, False
+    message_id = str(row.get("message_id") or "").strip()
+    event_id = str(row.get("event_id") or "").strip()
+    if message_id:
+        exists = con.execute(
+            "SELECT id FROM feishu_group_msg_log WHERE message_id=?",
+            (message_id,),
+        ).fetchone()
+        if exists:
+            return int(exists["id"]), False
+    if event_id:
+        exists = con.execute(
+            "SELECT id FROM feishu_group_msg_log WHERE event_id=?",
+            (event_id,),
+        ).fetchone()
+        if exists:
+            return int(exists["id"]), False
+
+    from .. import db as dbmod
+
+    sql = """
+        INSERT INTO feishu_group_msg_log(
+          event_id, message_id, chat_id, chat_name, chat_type,
+          speaker_open_id, speaker_name, speaker_type,
+          msg_type, text, mentions_json, members_json, member_count,
+          bound_team, bound_label, raw_json
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """
+    params = (
+        event_id or None,
+        message_id or None,
+        row.get("chat_id") or "",
+        row.get("chat_name") or "",
+        row.get("chat_type") or "group",
+        row.get("speaker_open_id") or "",
+        row.get("speaker_name") or "",
+        row.get("speaker_type") or "user",
+        row.get("msg_type") or "",
+        row.get("text") or "",
+        row.get("mentions_json") or "[]",
+        row.get("members_json") or "[]",
+        int(row.get("member_count") or 0),
+        row.get("bound_team") or "",
+        row.get("bound_label") or "",
+        row.get("raw_json") or "",
+    )
+    rid = dbmod.insert_id(con, sql, params)
+    try:
+        con.commit()
+    except Exception:
+        pass
+    return int(rid), True
+
+
+def list_group_messages(
+    con,
+    *,
+    limit: int = 50,
+    chat_id: str | None = None,
+) -> list[dict]:
+    lim = max(1, min(int(limit or 50), 200))
+    cid = (chat_id or "").strip()
+    if cid:
+        rows = con.execute(
+            """
+            SELECT * FROM feishu_group_msg_log
+            WHERE chat_id=?
+            ORDER BY id DESC LIMIT ?
+            """,
+            (cid, lim),
+        ).fetchall()
+    else:
+        rows = con.execute(
+            "SELECT * FROM feishu_group_msg_log ORDER BY id DESC LIMIT ?",
+            (lim,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def handle_group_listen(
+    *,
+    event: dict[str, Any] | None,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """解析 → 富化 → 落库。失败不抛到 webhook。"""
+    if not listen_enabled():
+        return {"ok": True, "skipped": True, "reason": "group_listen_off"}
+    parsed = parse_group_message(event, header=header)
+    if not parsed:
+        return {"ok": True, "skipped": True, "reason": "not_group_or_empty"}
+
+    from .. import db
+
+    con = db.connect()
+    try:
+        enriched = enrich_row(parsed, con=con)
+        rid, inserted = record_group_message(con, enriched)
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+    log.info(
+        "group msg recorded id=%s inserted=%s chat=%s(%s) speaker=%s(%s) members=%s msg_type=%s",
+        rid,
+        inserted,
+        (enriched.get("chat_id") or "")[:16],
+        enriched.get("chat_name") or "-",
+        (enriched.get("speaker_open_id") or "")[:16],
+        enriched.get("speaker_name") or "-",
+        enriched.get("member_count"),
+        enriched.get("msg_type") or "-",
+    )
+    return {
+        "ok": True,
+        "accepted": True,
+        "mode": "group_listen",
+        "log_id": rid,
+        "inserted": inserted,
+        "chat_id": enriched.get("chat_id"),
+        "chat_name": enriched.get("chat_name"),
+        "speaker_open_id": enriched.get("speaker_open_id"),
+        "speaker_name": enriched.get("speaker_name"),
+        "member_count": enriched.get("member_count"),
+    }

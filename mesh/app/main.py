@@ -3962,6 +3962,26 @@ def api_admin_hire_events(
     return {"events": rows, "n": len(rows)}
 
 
+@app.get("/api/admin/group-messages")
+def api_admin_group_messages(
+    request: Request, limit: int = 50, chat_id: str = ""
+):
+    """群聊监听日志（只读）。含 chat_id/群名、发言人、成员快照。"""
+    auth.require(request, "owner")
+    from .agent import group_listen as group_listen_mod
+
+    con = db.connect()
+    try:
+        rows = group_listen_mod.list_group_messages(
+            con,
+            limit=limit,
+            chat_id=(chat_id or "").strip() or None,
+        )
+    finally:
+        con.close()
+    return {"messages": rows, "n": len(rows)}
+
+
 @app.get("/admin/push/logs", response_class=HTMLResponse)
 def push_logs_page(request: Request):
     auth.require(request, "owner")

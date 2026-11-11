@@ -309,6 +309,28 @@ CREATE TABLE IF NOT EXISTS feishu_hire_log(
 );
 CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id);
+CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+  id INTEGER PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  message_id TEXT UNIQUE,
+  chat_id TEXT,
+  chat_name TEXT,
+  chat_type TEXT DEFAULT 'group',
+  speaker_open_id TEXT,
+  speaker_name TEXT,
+  speaker_type TEXT,
+  msg_type TEXT,
+  text TEXT,
+  mentions_json TEXT,
+  members_json TEXT,
+  member_count INTEGER DEFAULT 0,
+  bound_team TEXT,
+  bound_label TEXT,
+  raw_json TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at);
 CREATE TABLE IF NOT EXISTS crm_sync_state(
   kind TEXT PRIMARY KEY,
   database_id TEXT,
@@ -724,6 +746,15 @@ def migrate(con):
           created_at TEXT DEFAULT (datetime('now')))""",
         "CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id)",
+        """CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+          id INTEGER PRIMARY KEY, event_id TEXT UNIQUE, message_id TEXT UNIQUE,
+          chat_id TEXT, chat_name TEXT, chat_type TEXT DEFAULT 'group',
+          speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
+          msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
+          member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
+          raw_json TEXT, created_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at)",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,

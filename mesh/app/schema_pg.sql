@@ -368,6 +368,29 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   operator_user_id INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+  id SERIAL PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  message_id TEXT UNIQUE,
+  chat_id TEXT,
+  chat_name TEXT,
+  chat_type TEXT DEFAULT 'group',
+  speaker_open_id TEXT,
+  speaker_name TEXT,
+  speaker_type TEXT,
+  msg_type TEXT,
+  text TEXT,
+  mentions_json TEXT,
+  members_json TEXT,
+  member_count INTEGER DEFAULT 0,
+  bound_team TEXT,
+  bound_label TEXT,
+  raw_json TEXT,
+  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+);
+CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at);
+
 CREATE TABLE IF NOT EXISTS mesh_jobs(
   job_kind TEXT NOT NULL,
   job_key TEXT NOT NULL,
