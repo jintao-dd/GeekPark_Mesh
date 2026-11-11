@@ -878,8 +878,8 @@ def test_push_section_quality_gate_rules():
     assert push_service.push_section_quality(meta_ok)[0] is True
 
 
-def test_build_body_retries_then_degrades(push_db, monkeypatch):
-    """门槛不过先重试，仍差则降级占位，不把烂稿发出去。"""
+def test_build_body_retries_until_pass_or_abort(push_db, monkeypatch):
+    """门槛不过就重生成；用尽仍差 → 不发占位稿，返回 quality_gate_failed。"""
     con = push_db
     monkeypatch.setenv("MESH_PUSH_ANSWER_RETRIES", "1")
     uid = _user(
@@ -905,20 +905,33 @@ def test_build_body_retries_then_degrades(push_db, monkeypatch):
         del date_all, force_refresh
         q = presets.render_question(preset, user)
         calls["n"] += 1
-        # 两轮都失败 → 触发降级
+        # 两轮都失败 → 中止推送，不发占位
         ans = "生成失败（boom）"
         if answer_cache is not None:
             answer_cache[(q.strip(), (user.get("team") or "").strip())] = ans
         return q, ans
 
     monkeypatch.setattr("app.presets.answer_preset", flaky_answer)
-    body, ids, err, meta = push_service._build_body_from_presets(con, user, [pd])
-    assert err == ""
+    cache: dict = {}
+    body, ids, err, meta = push_service._build_body_from_presets(
+        con, user, [pd], answer_cache=cache
+    )
+    assert body == ""
     assert ids == [pid]
     assert calls["n"] == 2  # 首轮 + 1 次重试
-    assert push_service.PUSH_DEGRADED_SECTION in body
-    assert meta["degraded_reasons"]
-    assert "gen_fail" in meta["degraded_reasons"][0]
+    assert err.startswith("quality_gate_failed")
+    assert meta["quality_fail_reasons"]
+    assert "gen_fail" in meta["quality_fail_reasons"][0]
+    # 同队第二人吃失败缓存，不再烧 token
+    uid2 = _user(con, display="乙", team="品牌创意团队", open_id="ou_fail_cache2")
+    user2 = dict(con.execute("SELECT * FROM users WHERE id=?", (uid2,)).fetchone())
+    # 个人预设不适用乙；换用同一 pd 仅测缓存键（问句+team）
+    body2, _i2, err2, _m2 = push_service._build_body_from_presets(
+        con, user2, [pd], answer_cache=cache
+    )
+    assert body2 == ""
+    assert err2.startswith("quality_gate_failed")
+    assert calls["n"] == 2
 
 
 def test_build_body_retry_recovers_good_draft(push_db, monkeypatch):

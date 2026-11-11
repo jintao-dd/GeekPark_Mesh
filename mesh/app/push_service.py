@@ -249,8 +249,10 @@ def _strip_source_lines(text: str) -> str:
     return "\n".join(lines).rstrip()
 
 
-# 门槛失败后的诚实占位（与 wrap 空 core 同句）；禁止编造业务事实。
+# 旧降级占位文案保留常量（兼容测试/日志引用）；正式推不再用它发出。
 PUSH_DEGRADED_SECTION = "（这期暂无和你强相关的条目，去 What's New 翻翻别处的进展吧）"
+# 队级缓存：同题用尽重试仍不过关 → 标记失败，同批其余人不再烧 token
+_QUALITY_FAIL_CACHE_PREFIX = "\0QUALITY_FAIL:"
 # 诚实空答：有材料时不得假空由 mouth 管；这里允许「真的没有」过闸。
 # 注意：不含「给不出确认名单」等元借口壳——那种要走 meta_excuse 拦下重试。
 _RE_HONEST_EMPTY = re.compile(
@@ -264,8 +266,8 @@ _RE_META_EXCUSE = re.compile(
     r"给不出确认名单|先给不出|凑不齐能逐条成立|卡点在人脉库|"
     r"三个硬条件|材料里\*\*凑不齐|不像能直接出一份合规清单",
 )
-# 首轮 + 重试次数（默认再试 2 次；MESH_PUSH_ANSWER_RETRIES 可覆盖 0–3）
-_PUSH_ANSWER_RETRIES_DEFAULT = 2
+# 不过关则重生成：默认最多再试 5 次（共 6 轮）；MESH_PUSH_ANSWER_RETRIES 可覆盖 0–10
+_PUSH_ANSWER_RETRIES_DEFAULT = 5
 
 
 def _push_answer_retries() -> int:
@@ -273,10 +275,9 @@ def _push_answer_retries() -> int:
     if not raw:
         return _PUSH_ANSWER_RETRIES_DEFAULT
     try:
-        return max(0, min(3, int(raw)))
+        return max(0, min(10, int(raw)))
     except ValueError:
         return _PUSH_ANSWER_RETRIES_DEFAULT
-
 
 def _audience_cooldown_s() -> int:
     raw = (os.environ.get("MESH_PUSH_AUDIENCE_COOLDOWN_S") or "").strip()
@@ -368,18 +369,33 @@ def _answer_preset_gated(
     *,
     answer_cache: dict | None = None,
 ) -> tuple[str, bool, str]:
-    """同题成文 + 门槛 + 重试；仍不过则降级为诚实占位。
+    """同题成文 + 门槛：不过关就重生成，直到过关或用尽上限。
 
-    返回 (section_text, degraded, reason)。
-    降级/合格结果都会写回 answer_cache，保证同队同题只定一份稿。
+    返回 (section_text, quality_failed, reason)。
+    - quality_failed=False：section 已过关，可推送。
+    - quality_failed=True：用尽重试仍不过 → 空正文，**不得推送**。
+    合格稿与失败标记都会写 answer_cache，同队同题只定一次。
     """
+    key = _cache_key_for_preset(preset, user)
+    if answer_cache is not None and key in answer_cache:
+        cached = answer_cache[key]
+        if isinstance(cached, str) and cached.startswith(_QUALITY_FAIL_CACHE_PREFIX):
+            reason = cached[len(_QUALITY_FAIL_CACHE_PREFIX) :] or "quality_fail"
+            return "", True, reason
+        if isinstance(cached, str):
+            ok, reason = push_section_quality(cached)
+            if ok:
+                return cached, False, reason
+            # 缓存里是烂稿 → 清掉再生成
+            answer_cache.pop(key, None)
+
     retries = _push_answer_retries()
     last_reason = "unknown"
     q = ""
     for attempt in range(retries + 1):
         force = attempt > 0
         if force and answer_cache is not None:
-            answer_cache.pop(_cache_key_for_preset(preset, user), None)
+            answer_cache.pop(key, None)
         try:
             q, ans = presets.answer_preset(
                 con,
@@ -394,27 +410,24 @@ def _answer_preset_gated(
             ans = f"生成失败（{e}）"
             # 异常结果不要污染队级缓存
             if answer_cache is not None:
-                answer_cache.pop(_cache_key_for_preset(preset, user), None)
+                answer_cache.pop(key, None)
         ans_text = _clean_push_section(ans)
         ok, reason = push_section_quality(ans_text)
         if ok:
             if answer_cache is not None:
-                key = _cache_key_for_preset(preset, user)
-                answer_cache[key] = ans_text
+                cache_key = key if key[0] else (q.strip(), key[1])
+                answer_cache[cache_key] = ans_text
             return ans_text, False, reason
         last_reason = reason
-        # 不合格稿从缓存踢掉，避免整队复用烂底稿
+        # 不合格稿从缓存踢掉，继续重生成
         if answer_cache is not None:
-            answer_cache.pop(_cache_key_for_preset(preset, user), None)
+            answer_cache.pop(key, None)
 
-    degraded = PUSH_DEGRADED_SECTION
+    # 用尽仍不过关：记失败标记，禁止推送占位稿
     if answer_cache is not None:
-        # 用问句 key 缓存降级稿，同队后续人直接拿占位、不再烧 token
-        key = _cache_key_for_preset(preset, user)
-        if not key[0] and q:
-            key = (q.strip(), key[1])
-        answer_cache[key] = degraded
-    return degraded, True, last_reason
+        cache_key = key if key[0] else ((q or "").strip(), key[1])
+        answer_cache[cache_key] = _QUALITY_FAIL_CACHE_PREFIX + str(last_reason)
+    return "", True, last_reason
 
 
 def _build_body_from_presets(
@@ -422,9 +435,11 @@ def _build_body_from_presets(
 ) -> tuple[str, list[int], str, dict[str, Any]]:
     """跑生效预设，拼卡片正文。返回 (markdown, preset_ids, error, meta)。
 
-    meta.degraded_reasons：各段门槛失败降级原因（可写 push log）。
+    任一段门槛用尽仍不过关 → error 非空，正文为空（不发低质/占位稿）。
+    meta.quality_fail_reasons：失败原因（可写 push log）。
+    meta.degraded_reasons：兼容旧字段，等同 quality_fail_reasons。
     """
-    meta: dict[str, Any] = {"degraded_reasons": []}
+    meta: dict[str, Any] = {"degraded_reasons": [], "quality_fail_reasons": []}
     if not effective:
         return "", [], "该用户无生效预设（个人/部门/公司默认皆空）", meta
     parts: list[str] = []
@@ -432,11 +447,19 @@ def _build_body_from_presets(
     for pd in effective:
         pid = int(pd.get("id") or 0)
         ids.append(pid)
-        section, degraded, reason = _answer_preset_gated(
+        section, quality_failed, reason = _answer_preset_gated(
             con, pd, user, answer_cache=answer_cache
         )
-        if degraded:
-            meta["degraded_reasons"].append(f"preset:{pid}:{reason}")
+        if quality_failed:
+            tag = f"preset:{pid}:{reason}"
+            meta["quality_fail_reasons"].append(tag)
+            meta["degraded_reasons"].append(tag)
+            return (
+                "",
+                ids,
+                f"quality_gate_failed:{reason}（已重试仍不过关，未推送）",
+                meta,
+            )
         parts.append(section)
     body = "\n\n---\n\n".join(parts)
     if len(body) > 12000:
@@ -974,9 +997,14 @@ def _send_one_user(
             con, user, effective, answer_cache=answer_cache
         )
         if err:
+            skip_reason = (
+                "quality_fail"
+                if str(err).startswith("quality_gate_failed")
+                else "no_presets"
+            )
             presets.insert_push_log(
                 con,
-                preset_id=0,
+                preset_id=used_ids[0] if used_ids else 0,
                 user_id=user.get("id"),
                 answer_snippet="",
                 ok=0,
@@ -986,14 +1014,16 @@ def _send_one_user(
                 receive_display=str(display),
                 audience_kind=audience_kind,
                 content_kind=content_kind,
+                preset_ids=",".join(str(x) for x in used_ids),
                 operator_user_id=operator_user_id,
             )
             return {
                 "ok": False,
                 "skipped": True,
-                "reason": "no_presets",
+                "reason": skip_reason,
                 "user_id": user.get("id"),
                 "error": err,
+                "preset_ids": used_ids,
             }
         # 轻量个人投影：同题队级底稿只改外壳称呼，不重写成文
         body = wrap_push_body(str(display), body, con=con)
