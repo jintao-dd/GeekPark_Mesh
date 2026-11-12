@@ -238,7 +238,7 @@ def test_build_join_announce_rejoin_uses_total_only():
         inserted=1,
         scanned=264,
         total=205,
-        variant=7,
+        variant=5,
     )
     assert "205" in t
     assert "264" not in t
@@ -249,13 +249,14 @@ def test_build_join_announce_rejoin_uses_total_only():
 
 
 def test_build_join_announce_variants_all_usable():
-    for i in range(8):
+    for i in range(7):
         t = gl.build_join_announce_text(
             chat_name="测试群", inserted=12, scanned=12, total=12, variant=i
         )
         assert "@我" in t
         assert "Mesh" in t
-        assert "记事本模式开启" not in t  # 排除过短的第 9 版
+        assert "来帮你们留底" not in t  # 已去掉原第 6 版
+        assert "记事本模式开启" not in t
 
 
 def test_build_join_announce_text_error():
