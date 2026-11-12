@@ -5,6 +5,7 @@
 运维前提（开放平台）：
 - 订阅 im.message.receive_v1
 - 订阅 im.chat.member.bot.added_v1（进群自动回填历史）
+- 订阅 im.chat.member.user.added_v1 / deleted_v1（花名册进退群更新）
 - 开启「接收群聊中所有消息」（否则只能收到 @ 机器人的）
 - 应用需有读群信息 / 成员 / 通讯录 / 发消息权限
 开关：MESH_FEISHU_GROUP_LISTEN=0 可关（默认开）。
@@ -27,6 +28,20 @@ _BOT_ADDED_TYPES = frozenset(
     {
         "im.chat.member.bot.added_v1",
         "im.chat.member.bot.added",
+    }
+)
+_USER_ADDED_TYPES = frozenset(
+    {
+        "im.chat.member.user.added_v1",
+        "im.chat.member.user.added",
+    }
+)
+_USER_REMOVED_TYPES = frozenset(
+    {
+        "im.chat.member.user.deleted_v1",
+        "im.chat.member.user.deleted",
+        "im.chat.member.user.withdrawn_v1",
+        "im.chat.member.user.withdrawn",
     }
 )
 
@@ -55,6 +70,183 @@ def join_announce_enabled() -> bool:
 def is_bot_added_event_type(event_type: str | None) -> bool:
     t = (event_type or "").strip().lower()
     return t in {x.lower() for x in _BOT_ADDED_TYPES}
+
+
+def is_user_added_event_type(event_type: str | None) -> bool:
+    t = (event_type or "").strip().lower()
+    return t in {x.lower() for x in _USER_ADDED_TYPES}
+
+
+def is_user_removed_event_type(event_type: str | None) -> bool:
+    t = (event_type or "").strip().lower()
+    return t in {x.lower() for x in _USER_REMOVED_TYPES}
+
+
+def invalidate_chat_cache(chat_id: str = "") -> None:
+    cid = (chat_id or "").strip()
+    with _CHAT_CACHE_LOCK:
+        if cid:
+            _CHAT_CACHE.pop(cid, None)
+        else:
+            _CHAT_CACHE.clear()
+
+
+def _extract_member_users(event: dict[str, Any]) -> list[dict[str, str]]:
+    """从成员变更事件抽出 [{open_id, name}, ...]。"""
+    out: list[dict[str, str]] = []
+    users = event.get("users") or event.get("members") or []
+    if isinstance(users, dict):
+        users = [users]
+    if not isinstance(users, list):
+        users = []
+    for u in users:
+        if not isinstance(u, dict):
+            continue
+        uid = u.get("user_id") if isinstance(u.get("user_id"), dict) else {}
+        if not isinstance(uid, dict):
+            uid = {}
+        oid = str(
+            uid.get("open_id")
+            or u.get("open_id")
+            or u.get("member_id")
+            or ""
+        ).strip()
+        name = str(u.get("name") or "").strip()
+        if oid:
+            out.append({"open_id": oid, "name": name})
+    # 少数形态：单人摊在根上
+    if not out:
+        uid = event.get("user_id") if isinstance(event.get("user_id"), dict) else {}
+        oid = str(
+            (uid or {}).get("open_id")
+            or event.get("open_id")
+            or ""
+        ).strip()
+        if oid:
+            out.append({"open_id": oid, "name": str(event.get("name") or "").strip()})
+    return out
+
+
+def parse_chat_member_change(
+    event: dict[str, Any] | None,
+    *,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    event = event if isinstance(event, dict) else {}
+    header = header if isinstance(header, dict) else {}
+    chat_id = str(event.get("chat_id") or "").strip()
+    if not chat_id:
+        return None
+    users = _extract_member_users(event)
+    if not users:
+        return None
+    chat_name = str(event.get("name") or event.get("chat_name") or "").strip()
+    return {
+        "event_id": str(header.get("event_id") or event.get("event_id") or "").strip(),
+        "chat_id": chat_id,
+        "chat_name": chat_name,
+        "users": users,
+    }
+
+
+def handle_user_added_event(
+    *,
+    event: dict[str, Any] | None,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """用户进群 → 更新本群花名册 + person_map。"""
+    if not listen_enabled():
+        return {"ok": True, "skipped": True, "reason": "group_listen_off"}
+    parsed = parse_chat_member_change(event, header=header)
+    if not parsed:
+        return {"ok": True, "skipped": True, "reason": "member_added_parse_empty"}
+
+    from .. import db
+    from . import group_roster as roster
+
+    cid = parsed["chat_id"]
+    invalidate_chat_cache(cid)
+    con = db.connect()
+    n = 0
+    try:
+        chat_name = parsed.get("chat_name") or ""
+        if not chat_name:
+            try:
+                chat_name = str(feishu_api.get_chat(cid).get("name") or "").strip()
+            except Exception:
+                pass
+        for u in parsed["users"]:
+            oid = u["open_id"]
+            name = u.get("name") or ""
+            contact = None
+            try:
+                contact = feishu_api.get_user(oid)
+                name = str(contact.get("name") or name).strip() or name
+            except Exception:
+                contact = None
+            roster.upsert_chat_roster(
+                con,
+                chat_id=cid,
+                open_id=oid,
+                display_name=name,
+                chat_name=chat_name,
+            )
+            roster.upsert_person_from_contact(
+                con, oid, display_name=name, contact=contact, auto_bind_user=True
+            )
+            n += 1
+        con.commit()
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+    log.info("roster user added chat=%s n=%s", cid[:16], n)
+    return {
+        "ok": True,
+        "accepted": True,
+        "mode": "roster_user_added",
+        "chat_id": cid,
+        "n": n,
+    }
+
+
+def handle_user_removed_event(
+    *,
+    event: dict[str, Any] | None,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """用户退群 → 从本群花名册移除（保留 person_map）。"""
+    if not listen_enabled():
+        return {"ok": True, "skipped": True, "reason": "group_listen_off"}
+    parsed = parse_chat_member_change(event, header=header)
+    if not parsed:
+        return {"ok": True, "skipped": True, "reason": "member_removed_parse_empty"}
+
+    from .. import db
+    from . import group_roster as roster
+
+    cid = parsed["chat_id"]
+    invalidate_chat_cache(cid)
+    con = db.connect()
+    n = 0
+    try:
+        for u in parsed["users"]:
+            if roster.remove_chat_roster(con, chat_id=cid, open_id=u["open_id"]):
+                n += 1
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+    log.info("roster user removed chat=%s n=%s", cid[:16], n)
+    return {
+        "ok": True,
+        "accepted": True,
+        "mode": "roster_user_removed",
+        "chat_id": cid,
+        "n": n,
+    }
 
 
 def _parse_content_obj(content: Any) -> Any:

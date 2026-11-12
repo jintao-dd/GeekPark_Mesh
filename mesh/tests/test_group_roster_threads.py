@@ -54,6 +54,77 @@ def test_roster_auto_bind_user(tmp_path, monkeypatch):
     assert pm["user_id"] == 9
 
 
+def test_thread_window_defaults_one_day(monkeypatch):
+    monkeypatch.delenv("MESH_GROUP_THREAD_WINDOW_SEC", raising=False)
+    monkeypatch.delenv("MESH_GROUP_THREAD_EXTEND_SEC", raising=False)
+    assert threads.thread_window_sec() == 86400
+    assert threads.thread_extend_sec() == 259200
+
+
+def test_context_extends_when_prev_in_thread():
+    # 上一轮已是 context，隔 36h 仍可并入（放宽窗 3 天）
+    a = {
+        "message_id": "om_a",
+        "speaker_open_id": "ou_a",
+        "speaker_name": "甲",
+        "parent_id": "",
+        "mentions_json": "[]",
+        "msg_create_time": "2026-01-01 10:00:00",
+        "thread_id": "om_a",
+        "talking_with_json": "[]",
+        "talk_infer_method": "context",
+    }
+    b = {
+        "message_id": "om_b",
+        "speaker_open_id": "ou_b",
+        "speaker_name": "乙",
+        "parent_id": "",
+        "mentions_json": "[]",
+        "msg_create_time": "2026-01-02 22:00:00",  # +36h
+    }
+    f = threads.infer_one(b, prev=a, parent=None, id_to_msg={"om_a": a})
+    assert f["talk_infer_method"] == "context"
+    assert f["thread_id"] == "om_a"
+
+
+def test_roster_user_added_and_removed(tmp_path, monkeypatch):
+    con_path = tmp_path / "mem.db"
+    from app import db
+
+    monkeypatch.setattr(db, "connect", lambda: _sqlite_con(con_path))
+    monkeypatch.setattr(gl.feishu_api, "get_chat", lambda cid: {"name": "变动群"})
+    monkeypatch.setattr(
+        gl.feishu_api,
+        "get_user",
+        lambda oid: {"name": "新人甲", "union_id": "un_x"},
+    )
+
+    added = gl.handle_user_added_event(
+        event={
+            "chat_id": "oc_m",
+            "users": [{"user_id": {"open_id": "ou_new"}, "name": "新人"}],
+        },
+        header={"event_id": "ea1", "event_type": "im.chat.member.user.added_v1"},
+    )
+    assert added.get("accepted") is True
+    con = _sqlite_con(con_path)
+    rows = roster.list_chat_roster(con, "oc_m")
+    assert any(r["open_id"] == "ou_new" for r in rows)
+
+    removed = gl.handle_user_removed_event(
+        event={
+            "chat_id": "oc_m",
+            "users": [{"user_id": {"open_id": "ou_new"}, "name": "新人"}],
+        },
+        header={"event_id": "er1", "event_type": "im.chat.member.user.deleted_v1"},
+    )
+    assert removed.get("accepted") is True
+    rows2 = roster.list_chat_roster(con, "oc_m")
+    assert not any(r["open_id"] == "ou_new" for r in rows2)
+    # person_map 仍保留
+    assert gl.get_person_map(con, "ou_new") is not None
+
+
 def test_infer_reply_mention_context():
     # reply
     parent = {

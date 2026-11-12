@@ -1544,6 +1544,25 @@ def handle_feishu_event(
             header=header if isinstance(header, dict) else {},
         )
 
+    # 用户进退群 → 更新花名册
+    member_type = event_type
+    if event_type == "event_callback" and isinstance(event, dict):
+        inner_mem = str(event.get("type") or event.get("event_type") or "").strip()
+        if group_listen_mod.is_user_added_event_type(
+            inner_mem
+        ) or group_listen_mod.is_user_removed_event_type(inner_mem):
+            member_type = inner_mem
+    if group_listen_mod.is_user_added_event_type(member_type):
+        return group_listen_mod.handle_user_added_event(
+            event=event if isinstance(event, dict) else {},
+            header=header if isinstance(header, dict) else {},
+        )
+    if group_listen_mod.is_user_removed_event_type(member_type):
+        return group_listen_mod.handle_user_removed_event(
+            event=event if isinstance(event, dict) else {},
+            header=header if isinstance(header, dict) else {},
+        )
+
     # 旧版壳 type=event_callback：只有内层 event.type 是消息才当提问，
     # 避免通讯录更新等回调带着 open_id、空正文仍被当成私聊问句。
     if event_type == "event_callback" and isinstance(event, dict):

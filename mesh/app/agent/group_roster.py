@@ -15,6 +15,28 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def remove_chat_roster(con, *, chat_id: str, open_id: str) -> bool:
+    """成员退群：只删本群 roster，保留 person_map（人还在公司）。"""
+    cid = (chat_id or "").strip()
+    oid = (open_id or "").strip()
+    if not cid or not oid or con is None:
+        return False
+    try:
+        con.execute(
+            "DELETE FROM feishu_chat_roster WHERE chat_id=? AND open_id=?",
+            (cid, oid),
+        )
+        con.commit()
+        return True
+    except Exception as e:
+        log.debug("remove_chat_roster failed: %s", e)
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return False
+
+
 def upsert_chat_roster(
     con,
     *,

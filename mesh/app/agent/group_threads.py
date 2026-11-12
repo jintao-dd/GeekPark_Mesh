@@ -12,11 +12,34 @@ log = logging.getLogger("mesh.group_threads")
 
 
 def thread_window_sec() -> int:
-    raw = (os.environ.get("MESH_GROUP_THREAD_WINDOW_SEC") or "900").strip()
+    """基础上下文窗：默认 1 天。"""
+    raw = (os.environ.get("MESH_GROUP_THREAD_WINDOW_SEC") or "86400").strip()
     try:
-        return max(60, min(int(raw), 86400))
+        return max(60, min(int(raw), 7 * 86400))
     except Exception:
-        return 900
+        return 86400
+
+
+def thread_extend_sec() -> int:
+    """上一轮已在对话线程中时的放宽窗：默认 3 天（不少于基础窗）。"""
+    base = thread_window_sec()
+    raw = (os.environ.get("MESH_GROUP_THREAD_EXTEND_SEC") or "259200").strip()
+    try:
+        ext = max(60, min(int(raw), 7 * 86400))
+    except Exception:
+        ext = 259200
+    return max(base, ext)
+
+
+def _effective_window_sec(prev: dict[str, Any] | None, base: int | None = None) -> int:
+    win = int(base if base is not None else thread_window_sec())
+    if not prev:
+        return win
+    method = str(prev.get("talk_infer_method") or "").strip().lower()
+    # 已有有效对话串时放宽，避免跨半天/隔夜接话被切断
+    if method and method != "none":
+        return max(win, thread_extend_sec())
+    return win
 
 
 def _parse_ts(row: dict[str, Any]) -> float:
@@ -77,7 +100,8 @@ def infer_one(
     window_sec: int | None = None,
 ) -> dict[str, Any]:
     """对单条消息推断 thread_id / talking_with / method。返回要写回的字段。"""
-    win = int(window_sec if window_sec is not None else thread_window_sec())
+    base_win = int(window_sec if window_sec is not None else thread_window_sec())
+    win = _effective_window_sec(prev, base_win)
     mid = str(msg.get("message_id") or "").strip()
     speaker = str(msg.get("speaker_open_id") or "").strip()
     parent_id = str(msg.get("parent_id") or "").strip()
