@@ -221,6 +221,20 @@ def test_join_announce_default_off(monkeypatch):
     assert gl.join_announce_enabled() is True
 
 
+def test_build_join_announce_text_ok():
+    t = gl.build_join_announce_text(chat_name="Mesh测试", inserted=75, scanned=82)
+    assert "Mesh测试" in t
+    assert "75" in t
+    assert "@我" in t
+    assert "公司情报检索" not in t
+
+
+def test_build_join_announce_text_error():
+    t = gl.build_join_announce_text(chat_name="X群", error="boom")
+    assert "人到了" in t
+    assert "@我" in t
+
+
 def test_parse_bot_added_event():
     header = {"event_id": "evt_join_1", "event_type": "im.chat.member.bot.added_v1"}
     event = {

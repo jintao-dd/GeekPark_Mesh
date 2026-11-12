@@ -680,6 +680,33 @@ def parse_bot_added_event(
     }
 
 
+def build_join_announce_text(
+    *,
+    chat_name: str = "",
+    inserted: int = 0,
+    scanned: int = 0,
+    error: str = "",
+) -> str:
+    """进群短提示文案（亲切、轻搞怪；默认不发送，需显式打开开关）。"""
+    gname = (chat_name or "").strip() or "本群"
+    if (error or "").strip():
+        return (
+            f"嗨，「{gname}」我人到了，旧账暂时没翻完——"
+            f"不过新消息我会继续默默记着。急着问事就 @我。"
+        )
+    n = max(0, int(inserted or 0))
+    # 同步量很少时别报「0/0」扫兴
+    if n <= 0:
+        sync_bit = "群里好像还没什么可翻的旧账，那我就从现在开始听。"
+    else:
+        sync_bit = f"刚才把历史翻了一遍，大约记了 {n} 条，保证不抢麦、不剧透。"
+    return (
+        f"嗨，「{gname}」我来蹭个座位。\n"
+        f"{sync_bit}\n"
+        f"平时当透明人；想问公司近况、谁在推什么，直接 @我。"
+    )
+
+
 def _announce_join(chat_id: str, *, chat_name: str = "", backfill: dict[str, Any] | None = None) -> None:
     if not join_announce_enabled():
         return
@@ -687,20 +714,12 @@ def _announce_join(chat_id: str, *, chat_name: str = "", backfill: dict[str, Any
     if not cid:
         return
     bf = backfill or {}
-    inserted = int(bf.get("inserted") or 0)
-    scanned = int(bf.get("scanned") or 0)
-    err = str(bf.get("error") or "").strip()
-    gname = (chat_name or bf.get("chat_name") or "").strip() or "本群"
-    if err:
-        body = (
-            f"Mesh 已加入「{gname}」。历史同步遇到问题，实时消息仍会记录；"
-            f"需要问答请 @我。"
-        )
-    else:
-        body = (
-            f"Mesh 已加入「{gname}」：会静默记录群消息用于公司情报检索"
-            f"（本次同步约 {inserted}/{scanned} 条），需要问答请 @我。"
-        )
+    body = build_join_announce_text(
+        chat_name=chat_name or str(bf.get("chat_name") or ""),
+        inserted=int(bf.get("inserted") or 0),
+        scanned=int(bf.get("scanned") or 0),
+        error=str(bf.get("error") or ""),
+    )
     try:
         feishu_api.send_message(
             receive_id=cid,
