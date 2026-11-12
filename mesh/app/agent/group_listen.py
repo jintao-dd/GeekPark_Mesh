@@ -758,6 +758,132 @@ def list_group_messages(
     return [_attach_person_and_reply(con, dict(r)) for r in rows]
 
 
+def _resource_type_for_media(mtype: str) -> str:
+    t = (mtype or "").strip().lower()
+    return "image" if t == "image" else "file"
+
+
+def archive_message_media(
+    *,
+    log_id: int | None,
+    message_id: str,
+    chat_id: str,
+    media: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """从飞书拉媒体 → 七牛 → 回写 media_json（含 url）。失败不抛。"""
+    from . import object_store
+
+    mid = (message_id or "").strip()
+    cid = (chat_id or "").strip()
+    items = [m for m in (media or []) if isinstance(m, dict)]
+    if not mid or not items:
+        return items
+    if not object_store.qiniu_configured():
+        return items
+
+    updated: list[dict[str, Any]] = []
+    changed = False
+    for m in items:
+        out = dict(m)
+        if str(out.get("url") or "").strip():
+            updated.append(out)
+            continue
+        key = str(out.get("key") or "").strip()
+        if not key:
+            updated.append(out)
+            continue
+        mtype = str(out.get("type") or "file").strip().lower() or "file"
+        try:
+            blob, ctype = feishu_api.download_message_resource(
+                mid,
+                key,
+                resource_type=_resource_type_for_media(mtype),
+            )
+            obj_key = object_store.build_object_key(
+                chat_id=cid,
+                message_id=mid,
+                media_key=key,
+                mtype=mtype,
+                file_name=str(out.get("file_name") or ""),
+                mime=ctype,
+            )
+            url = object_store.upload_bytes(blob, key=obj_key, mime=ctype)
+            out["url"] = url
+            out["object_key"] = obj_key
+            out["archived_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            changed = True
+        except Exception as e:
+            out["archive_error"] = str(e)[:200]
+            log.warning(
+                "media archive failed msg=%s key=%s: %s",
+                mid[:20],
+                key[:24],
+                e,
+            )
+        updated.append(out)
+
+    if changed and log_id:
+        try:
+            from .. import db
+
+            con = db.connect()
+            try:
+                con.execute(
+                    "UPDATE feishu_group_msg_log SET media_json=? WHERE id=?",
+                    (json.dumps(updated, ensure_ascii=False)[:8000], int(log_id)),
+                )
+                con.commit()
+            finally:
+                con.close()
+        except Exception as e:
+            log.warning("media_json update failed id=%s: %s", log_id, e)
+    return updated
+
+
+def schedule_media_archive(
+    *,
+    log_id: int | None,
+    message_id: str,
+    chat_id: str,
+    media_json: str | list | None,
+) -> None:
+    """后台归档，不堵 webhook。"""
+    from . import object_store
+
+    if not object_store.media_archive_enabled():
+        return
+    if isinstance(media_json, list):
+        media = [m for m in media_json if isinstance(m, dict)]
+    else:
+        media = _safe_json_list(media_json)
+        if not media:
+            raw = str(media_json or "").strip()
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                    media = [m for m in parsed if isinstance(m, dict)] if isinstance(parsed, list) else []
+                except Exception:
+                    media = []
+    if not media or not (message_id or "").strip():
+        return
+    # 已有 url 则跳过
+    if all(str(m.get("url") or "").strip() for m in media):
+        return
+
+    def _run() -> None:
+        try:
+            archive_message_media(
+                log_id=log_id,
+                message_id=message_id,
+                chat_id=chat_id,
+                media=media,
+            )
+        except Exception as e:
+            log.warning("schedule_media_archive crashed: %s", e)
+
+    threading.Thread(target=_run, name="mesh-media-archive", daemon=True).start()
+
+
 def handle_group_listen(
     *,
     event: dict[str, Any] | None,
@@ -781,6 +907,14 @@ def handle_group_listen(
             con.close()
         except Exception:
             pass
+
+    if inserted and enriched.get("media_json"):
+        schedule_media_archive(
+            log_id=rid,
+            message_id=str(enriched.get("message_id") or ""),
+            chat_id=str(enriched.get("chat_id") or ""),
+            media_json=enriched.get("media_json"),
+        )
 
     log.info(
         "group msg recorded id=%s inserted=%s chat=%s(%s) speaker=%s(%s) members=%s msg_type=%s",
@@ -973,9 +1107,21 @@ def backfill_chat_history(
                 "bound_team": bound_team,
                 "bound_label": bound_label,
             }
-            _, ins = record_group_message(con, row)
+            rid, ins = record_group_message(con, row)
             if ins:
                 inserted += 1
+                try:
+                    from . import object_store as _os
+
+                    if _os.media_archive_history_enabled() and row.get("media_json"):
+                        schedule_media_archive(
+                            log_id=rid,
+                            message_id=str(row.get("message_id") or ""),
+                            chat_id=cid,
+                            media_json=row.get("media_json"),
+                        )
+                except Exception:
+                    pass
             else:
                 dup += 1
         if not page.get("has_more"):

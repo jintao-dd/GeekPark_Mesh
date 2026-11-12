@@ -4027,6 +4027,15 @@ def api_admin_feishu_persons(request: Request, limit: int = 200):
     return {"persons": rows, "n": len(rows)}
 
 
+@app.get("/api/admin/media-archive/status")
+def api_admin_media_archive_status(request: Request):
+    """七牛媒体归档开关与桶配置（不含密钥）。"""
+    auth.require(request, "owner")
+    from .agent import object_store
+
+    return object_store.archive_status()
+
+
 @app.post("/api/admin/feishu-persons/bind")
 async def api_admin_feishu_persons_bind(request: Request):
     """手工绑定 open_id → users.id；user_id 空/0 表示解绑。"""

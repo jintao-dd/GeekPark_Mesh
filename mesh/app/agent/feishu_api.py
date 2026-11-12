@@ -514,3 +514,52 @@ def list_chat_messages(
         "page_token": str(body.get("page_token") or ""),
         "has_more": bool(body.get("has_more")),
     }
+
+
+def download_message_resource(
+    message_id: str,
+    file_key: str,
+    *,
+    resource_type: str = "image",
+) -> tuple[bytes, str]:
+    """GET /im/v1/messages/:message_id/resources/:file_key
+
+    resource_type: image | file（视频/文件用 file）。
+    返回 (bytes, content_type)。
+    """
+    from urllib.parse import quote
+
+    mid = (message_id or "").strip()
+    key = (file_key or "").strip()
+    if not mid or not key:
+        raise ValueError("message_id and file_key required")
+    typ = (resource_type or "image").strip().lower()
+    if typ not in ("image", "file"):
+        typ = "file"
+    url = (
+        f"https://open.feishu.cn/open-apis/im/v1/messages/"
+        f"{quote(mid, safe='')}/resources/{quote(key, safe='')}"
+        f"?type={typ}"
+    )
+    r = _feishu_session().get(url, headers=_auth_headers(), timeout=90)
+    ctype = (r.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()
+    # 飞书错误时常返回 JSON
+    if r.status_code >= 400:
+        raise FeishuApiError(
+            f"feishu download resource failed: {r.text[:300]}",
+            code=r.status_code,
+            data={},
+        )
+    if "application/json" in ctype.lower() and r.content[:1] == b"{":
+        try:
+            data = r.json()
+        except Exception:
+            data = {}
+        code = int(data.get("code") or 0)
+        if code != 0:
+            raise FeishuApiError(
+                f"feishu download resource code={code}: {data}",
+                code=code,
+                data=data,
+            )
+    return r.content or b"", ctype or "application/octet-stream"
