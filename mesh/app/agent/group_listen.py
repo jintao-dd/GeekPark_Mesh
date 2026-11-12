@@ -714,7 +714,7 @@ def build_join_announce_text(
         ),
         # 2
         (
-            f"新群打卡成功，{hist_alt}\n"
+            f"Mesh 新群打卡成功，{hist_alt}\n"
             f"平时当透明人；想问公司近况、谁在推什么，直接 @我。"
         ),
         # 3
@@ -732,7 +732,7 @@ def build_join_announce_text(
         ),
         # 5
         (
-            f"新群报道：人到了，嘴很严。\n"
+            f"Mesh 新群报道：人到了，嘴很严。\n"
             f"{'刚把聊天记录过了一遍（约 ' + str(n) + ' 条），' if n else ''}"
             f"保证不外传、不刷屏。\n"
             f"有事 @我；没事当我不存在。"
@@ -746,7 +746,7 @@ def build_join_announce_text(
         ),
         # 7
         (
-            f"打卡成功。我已把「以前发生过什么」大致摸清"
+            f"Mesh 打卡成功。我已把「以前发生过什么」大致摸清"
             f"{('（约 ' + str(n) + ' 条）') if n else ''}。\n"
             f"平时隐身；你们聊，我听着。\n"
             f"卡壳了就 @我。"

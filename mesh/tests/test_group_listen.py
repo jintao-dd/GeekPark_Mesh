@@ -235,6 +235,7 @@ def test_build_join_announce_variants_all_usable():
     for i in range(8):
         t = gl.build_join_announce_text(chat_name="测试群", inserted=12, variant=i)
         assert "@我" in t
+        assert "Mesh" in t
         assert "记事本模式开启" not in t  # 排除过短的第 9 版
 
 
