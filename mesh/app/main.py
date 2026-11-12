@@ -4067,6 +4067,101 @@ async def api_admin_feishu_persons_bind(request: Request):
     return out
 
 
+@app.post("/api/admin/feishu-roster/sync")
+async def api_admin_feishu_roster_sync(request: Request):
+    """同步飞书群成员花名册（open_id 对齐 + 自动绑 users.feishu_open_id）。"""
+    auth.require(request, "owner")
+    from .agent import group_roster
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    chat_ids = payload.get("chat_ids") or []
+    if isinstance(chat_ids, str):
+        chat_ids = [chat_ids]
+    if not isinstance(chat_ids, list):
+        chat_ids = []
+    max_chats = int(payload.get("max_chats") or 200)
+    enrich = payload.get("enrich_contact")
+    if enrich is None:
+        enrich = True
+    out = group_roster.sync_roster(
+        chat_ids=[str(x) for x in chat_ids] if chat_ids else None,
+        max_chats=max_chats,
+        enrich_contact=bool(enrich),
+    )
+    return out
+
+
+@app.get("/api/admin/feishu-roster")
+def api_admin_feishu_roster(request: Request, chat_id: str = "", limit: int = 500):
+    """某群花名册：open_id / 显示名 / Mesh 绑定状态。"""
+    auth.require(request, "owner")
+    from .agent import group_roster
+
+    cid = (chat_id or "").strip()
+    if not cid:
+        raise HTTPException(400, "chat_id_required")
+    con = db.connect()
+    try:
+        rows = group_roster.list_chat_roster(con, cid, limit=limit)
+    finally:
+        con.close()
+    return {"chat_id": cid, "members": rows, "n": len(rows)}
+
+
+@app.post("/api/admin/group-messages/infer-threads")
+async def api_admin_group_messages_infer_threads(request: Request):
+    """按群重算消息线程 / 对话对象（确定性规则）。"""
+    auth.require(request, "owner")
+    from .agent import group_threads
+    from .agent import feishu_api as feishu_api_mod
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    chat_id = str(payload.get("chat_id") or "").strip()
+    chat_ids = payload.get("chat_ids") or ([] if chat_id else None)
+    if isinstance(chat_ids, str):
+        chat_ids = [chat_ids]
+    if chat_id:
+        targets = [chat_id]
+    elif isinstance(chat_ids, list) and chat_ids:
+        targets = [str(x).strip() for x in chat_ids if str(x).strip()]
+    else:
+        try:
+            chats = feishu_api_mod.list_all_bot_group_chats(max_chats=200)
+            targets = [
+                str(c.get("chat_id") or "").strip()
+                for c in chats
+                if str(c.get("chat_id") or "").strip()
+            ]
+        except Exception as e:
+            raise HTTPException(500, f"list_chats_failed:{e}")
+    limit = int(payload.get("limit") or 5000)
+    con = db.connect()
+    results = []
+    try:
+        for cid in targets:
+            results.append(
+                group_threads.infer_threads_for_chat(con, cid, limit=limit)
+            )
+    finally:
+        con.close()
+    return {
+        "ok": True,
+        "chats": len(results),
+        "results": results[:100],
+        "updated": sum(int(r.get("updated") or 0) for r in results),
+    }
+
+
 @app.get("/admin/push/logs", response_class=HTMLResponse)
 def push_logs_page(request: Request):
     auth.require(request, "owner")

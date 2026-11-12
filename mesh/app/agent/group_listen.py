@@ -586,8 +586,9 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
           speaker_open_id, speaker_name, speaker_type,
           msg_type, text, mentions_json, members_json, member_count,
           bound_team, bound_label, raw_json, msg_create_time,
-          parent_id, root_id, media_json
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          parent_id, root_id, media_json,
+          thread_id, talking_with_json, talk_infer_method
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """
     params = (
         event_id or None,
@@ -610,6 +611,9 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
         row.get("parent_id") or "",
         row.get("root_id") or "",
         row.get("media_json") or "",
+        row.get("thread_id") or "",
+        row.get("talking_with_json") or "",
+        row.get("talk_infer_method") or "",
     )
     rid = dbmod.insert_id(con, sql, params)
     try:
@@ -620,6 +624,19 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
                 speaker,
                 display_name=str(row.get("speaker_name") or ""),
             )
+            # 顺带记入本群 roster
+            try:
+                from . import group_roster as roster
+
+                roster.upsert_chat_roster(
+                    con,
+                    chat_id=str(row.get("chat_id") or ""),
+                    open_id=speaker,
+                    display_name=str(row.get("speaker_name") or ""),
+                    chat_name=str(row.get("chat_name") or ""),
+                )
+            except Exception:
+                pass
         for m in _safe_json_list(row.get("mentions_json")):
             mid = str(m.get("open_id") or m.get("id") or "").strip()
             mname = str(m.get("name") or m.get("key") or "").strip()
@@ -631,6 +648,15 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
         con.commit()
     except Exception:
         pass
+    # 增量线程推断
+    try:
+        from . import group_threads as threads
+
+        infer_row = dict(row)
+        infer_row["id"] = int(rid)
+        threads.infer_message_incremental(con, infer_row)
+    except Exception as e:
+        log.debug("thread infer after insert failed: %s", e)
     return int(rid), True
 
 
@@ -709,8 +735,11 @@ def _attach_person_and_reply(con, row: dict[str, Any]) -> dict[str, Any]:
             pass
     out["reply_to"] = reply_to
 
-    # 对话对象约定：回复优先，否则 @
-    if reply_to:
+    # 优先用库内推断结果；否则回退回复 / @
+    stored_tw = _safe_json_list(out.get("talking_with_json"))
+    if stored_tw:
+        out["talking_with"] = stored_tw
+    elif reply_to:
         out["talking_with"] = [
             {
                 "open_id": reply_to.get("speaker_open_id"),
@@ -729,6 +758,8 @@ def _attach_person_and_reply(con, row: dict[str, Any]) -> dict[str, Any]:
         ]
     else:
         out["talking_with"] = []
+    out["thread_id"] = str(out.get("thread_id") or "").strip()
+    out["talk_infer_method"] = str(out.get("talk_infer_method") or "").strip()
     return out
 
 

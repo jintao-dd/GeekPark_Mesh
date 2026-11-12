@@ -55,7 +55,8 @@ def _sqlite_con(path):
           msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
           member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
           raw_json TEXT, msg_create_time TEXT, parent_id TEXT, root_id TEXT,
-          media_json TEXT,
+          media_json TEXT, thread_id TEXT, talking_with_json TEXT,
+          talk_infer_method TEXT,
           created_at TEXT DEFAULT (datetime('now')))"""
     )
     c.execute(
@@ -66,8 +67,16 @@ def _sqlite_con(path):
     c.execute(
         """CREATE TABLE IF NOT EXISTS feishu_person_map(
           open_id TEXT PRIMARY KEY, display_name TEXT, user_id INTEGER,
-          crm_person_id TEXT, note TEXT,
+          crm_person_id TEXT, note TEXT, union_id TEXT, employee_no TEXT,
+          department_ids_json TEXT, avatar_url TEXT, synced_at TEXT,
           updated_at TEXT DEFAULT (datetime('now')))"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS feishu_chat_roster(
+          chat_id TEXT NOT NULL, open_id TEXT NOT NULL,
+          display_name TEXT, chat_name TEXT, member_role TEXT,
+          updated_at TEXT DEFAULT (datetime('now')),
+          PRIMARY KEY (chat_id, open_id))"""
     )
     c.execute(
         """CREATE TABLE IF NOT EXISTS users(
