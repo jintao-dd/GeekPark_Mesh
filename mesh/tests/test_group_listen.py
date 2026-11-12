@@ -214,6 +214,61 @@ def test_bot_records_listen_even_without_at(monkeypatch, tmp_path):
     assert rows[0]["speaker_name"] == "发言人"
 
 
+def test_parse_bot_added_event():
+    header = {"event_id": "evt_join_1", "event_type": "im.chat.member.bot.added_v1"}
+    event = {
+        "chat_id": "oc_new_group",
+        "name": "新项目群",
+        "operator_id": {"open_id": "ou_op"},
+        "external": False,
+    }
+    row = gl.parse_bot_added_event(event, header=header)
+    assert row is not None
+    assert row["chat_id"] == "oc_new_group"
+    assert row["chat_name"] == "新项目群"
+    assert row["operator_open_id"] == "ou_op"
+    assert gl.is_bot_added_event_type("im.chat.member.bot.added_v1")
+
+
+def test_handle_bot_added_schedules_backfill(monkeypatch):
+    calls = []
+
+    def fake_schedule(chat_id, *, chat_name=""):
+        calls.append((chat_id, chat_name))
+
+    monkeypatch.setattr(gl, "schedule_join_backfill", fake_schedule)
+    out = gl.handle_bot_added_event(
+        event={"chat_id": "oc_x", "name": "X群"},
+        header={"event_id": "e1", "event_type": "im.chat.member.bot.added_v1"},
+    )
+    assert out.get("accepted") is True
+    assert out.get("mode") == "group_join_backfill"
+    assert calls == [("oc_x", "X群")]
+
+
+def test_bot_added_via_feishu_event(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        gl,
+        "schedule_join_backfill",
+        lambda chat_id, *, chat_name="": calls.append((chat_id, chat_name)),
+    )
+    body = {
+        "schema": "2.0",
+        "header": {
+            "event_id": "evt_ba",
+            "event_type": "im.chat.member.bot.added_v1",
+            "token": "",
+            "app_id": "cli_x",
+            "tenant_key": "t",
+        },
+        "event": {"chat_id": "oc_join", "name": "接入群"},
+    }
+    out = feishu_bot.handle_feishu_event(None, body)
+    assert out.get("mode") == "group_join_backfill"
+    assert calls == [("oc_join", "接入群")]
+
+
 def test_parse_history_message():
     item = {
         "message_id": "om_hist_1",

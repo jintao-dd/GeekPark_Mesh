@@ -4,9 +4,11 @@
 
 运维前提（开放平台）：
 - 订阅 im.message.receive_v1
+- 订阅 im.chat.member.bot.added_v1（进群自动回填历史）
 - 开启「接收群聊中所有消息」（否则只能收到 @ 机器人的）
-- 应用需有读群信息 / 成员 / 通讯录权限
+- 应用需有读群信息 / 成员 / 通讯录 / 发消息权限
 开关：MESH_FEISHU_GROUP_LISTEN=0 可关（默认开）。
+进群提示：MESH_FEISHU_GROUP_JOIN_ANNOUNCE=0 可关（默认开，仅一条短说明，无按钮交互）。
 """
 from __future__ import annotations
 
@@ -20,6 +22,13 @@ from typing import Any
 from . import feishu_api
 
 log = logging.getLogger("mesh.group_listen")
+
+_BOT_ADDED_TYPES = frozenset(
+    {
+        "im.chat.member.bot.added_v1",
+        "im.chat.member.bot.added",
+    }
+)
 
 # chat_id → {at, chat_name, members, member_count}
 _CHAT_CACHE: dict[str, dict[str, Any]] = {}
@@ -35,6 +44,17 @@ _USER_CACHE_TTL_SEC = 1800.0
 def listen_enabled() -> bool:
     flag = (os.environ.get("MESH_FEISHU_GROUP_LISTEN") or "1").strip().lower()
     return flag not in ("0", "false", "no", "off")
+
+
+def join_announce_enabled() -> bool:
+    """进群后是否发一条知情短提示。默认开；=0 可关。"""
+    flag = (os.environ.get("MESH_FEISHU_GROUP_JOIN_ANNOUNCE") or "1").strip().lower()
+    return flag not in ("0", "false", "no", "off")
+
+
+def is_bot_added_event_type(event_type: str | None) -> bool:
+    t = (event_type or "").strip().lower()
+    return t in {x.lower() for x in _BOT_ADDED_TYPES}
 
 
 def _extract_text(content: Any, msg_type: str) -> str:
@@ -632,6 +652,137 @@ def backfill_all_group_history(
         "inserted": inserted,
         "errors": len(errors),
         "chats": results,
+    }
+
+
+def parse_bot_added_event(
+    event: dict[str, Any] | None,
+    *,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """抽出机器人进群事件的 chat_id / 群名。"""
+    event = event if isinstance(event, dict) else {}
+    header = header if isinstance(header, dict) else {}
+    chat_id = str(event.get("chat_id") or "").strip()
+    if not chat_id:
+        return None
+    name = str(event.get("name") or "").strip()
+    if not name and isinstance(event.get("i18n_names"), dict):
+        i18n = event["i18n_names"]
+        name = str(i18n.get("zh_cn") or i18n.get("en_us") or "").strip()
+    op = event.get("operator_id") if isinstance(event.get("operator_id"), dict) else {}
+    return {
+        "event_id": str(header.get("event_id") or event.get("event_id") or "").strip(),
+        "chat_id": chat_id,
+        "chat_name": name,
+        "operator_open_id": str(op.get("open_id") or "").strip(),
+        "external": bool(event.get("external")),
+    }
+
+
+def _announce_join(chat_id: str, *, chat_name: str = "", backfill: dict[str, Any] | None = None) -> None:
+    if not join_announce_enabled():
+        return
+    cid = (chat_id or "").strip()
+    if not cid:
+        return
+    bf = backfill or {}
+    inserted = int(bf.get("inserted") or 0)
+    scanned = int(bf.get("scanned") or 0)
+    err = str(bf.get("error") or "").strip()
+    gname = (chat_name or bf.get("chat_name") or "").strip() or "本群"
+    if err:
+        body = (
+            f"Mesh 已加入「{gname}」。历史同步遇到问题，实时消息仍会记录；"
+            f"需要问答请 @我。"
+        )
+    else:
+        body = (
+            f"Mesh 已加入「{gname}」：会静默记录群消息用于公司情报检索"
+            f"（本次同步约 {inserted}/{scanned} 条），需要问答请 @我。"
+        )
+    try:
+        feishu_api.send_message(
+            receive_id=cid,
+            receive_id_type="chat_id",
+            msg_type="text",
+            content={"text": body},
+        )
+    except Exception as e:
+        log.warning("group join announce failed chat=%s: %s", cid[:16], e)
+
+
+def _run_join_backfill(chat_id: str, *, chat_name: str = "") -> dict[str, Any]:
+    from .. import db
+
+    con = db.connect()
+    try:
+        return backfill_chat_history(
+            con,
+            chat_id,
+            max_pages=200,
+            chat_name_hint=chat_name,
+        )
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def schedule_join_backfill(chat_id: str, *, chat_name: str = "") -> None:
+    """后台回填 + 可选进群短提示（不阻塞 webhook）。"""
+
+    def _run() -> None:
+        cid = (chat_id or "").strip()
+        if not cid:
+            return
+        try:
+            out = _run_join_backfill(cid, chat_name=chat_name)
+        except Exception as e:
+            log.warning("join backfill crashed chat=%s: %s", cid[:16], e)
+            out = {"ok": False, "error": str(e)[:300], "inserted": 0, "scanned": 0}
+        try:
+            _announce_join(cid, chat_name=chat_name, backfill=out)
+        except Exception as e:
+            log.warning("join announce wrapper failed: %s", e)
+
+    threading.Thread(
+        target=_run,
+        name="mesh-group-join-backfill",
+        daemon=True,
+    ).start()
+
+
+def handle_bot_added_event(
+    *,
+    event: dict[str, Any] | None,
+    header: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """机器人进群：异步回填该群历史；可选发一条知情短提示（无按钮交互）。"""
+    if not listen_enabled():
+        return {"ok": True, "skipped": True, "reason": "group_listen_off"}
+    parsed = parse_bot_added_event(event, header=header)
+    if not parsed:
+        return {"ok": True, "skipped": True, "reason": "bot_added_parse_empty"}
+
+    schedule_join_backfill(
+        parsed["chat_id"],
+        chat_name=str(parsed.get("chat_name") or ""),
+    )
+    log.info(
+        "bot added → schedule backfill chat=%s(%s) operator=%s",
+        parsed["chat_id"][:16],
+        parsed.get("chat_name") or "-",
+        (parsed.get("operator_open_id") or "")[:16],
+    )
+    return {
+        "ok": True,
+        "accepted": True,
+        "mode": "group_join_backfill",
+        "chat_id": parsed["chat_id"],
+        "chat_name": parsed.get("chat_name") or "",
+        "announce": join_announce_enabled(),
     }
 
 

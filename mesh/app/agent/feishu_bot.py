@@ -1526,6 +1526,24 @@ def handle_feishu_event(
             header=header if isinstance(header, dict) else {},
         )
 
+    # 机器人进群：异步回填该群历史（可选一条知情短提示）
+    from . import group_listen as group_listen_mod
+
+    bot_added_type = event_type
+    if event_type == "event_callback" and isinstance(event, dict):
+        inner_bot = str(event.get("type") or event.get("event_type") or "").strip()
+        if group_listen_mod.is_bot_added_event_type(inner_bot):
+            bot_added_type = inner_bot
+    if group_listen_mod.is_bot_added_event_type(bot_added_type):
+        _elog(
+            "bot added chat=%s",
+            (event or {}).get("chat_id") if isinstance(event, dict) else "",
+        )
+        return group_listen_mod.handle_bot_added_event(
+            event=event if isinstance(event, dict) else {},
+            header=header if isinstance(header, dict) else {},
+        )
+
     # 旧版壳 type=event_callback：只有内层 event.type 是消息才当提问，
     # 避免通讯录更新等回调带着 open_id、空正文仍被当成私聊问句。
     if event_type == "event_callback" and isinstance(event, dict):
