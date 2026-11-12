@@ -8,7 +8,7 @@
 - 开启「接收群聊中所有消息」（否则只能收到 @ 机器人的）
 - 应用需有读群信息 / 成员 / 通讯录 / 发消息权限
 开关：MESH_FEISHU_GROUP_LISTEN=0 可关（默认开）。
-进群提示：MESH_FEISHU_GROUP_JOIN_ANNOUNCE=0 可关（默认开，仅一条短说明，无按钮交互）。
+进群提示：MESH_FEISHU_GROUP_JOIN_ANNOUNCE=1 可开（默认关；开启后仅一条短说明，无按钮交互）。
 """
 from __future__ import annotations
 
@@ -47,9 +47,9 @@ def listen_enabled() -> bool:
 
 
 def join_announce_enabled() -> bool:
-    """进群后是否发一条知情短提示。默认开；=0 可关。"""
-    flag = (os.environ.get("MESH_FEISHU_GROUP_JOIN_ANNOUNCE") or "1").strip().lower()
-    return flag not in ("0", "false", "no", "off")
+    """进群后是否发一条知情短提示。默认关；=1 可开。"""
+    flag = (os.environ.get("MESH_FEISHU_GROUP_JOIN_ANNOUNCE") or "0").strip().lower()
+    return flag in ("1", "true", "yes", "on")
 
 
 def is_bot_added_event_type(event_type: str | None) -> bool:

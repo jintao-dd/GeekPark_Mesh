@@ -214,6 +214,13 @@ def test_bot_records_listen_even_without_at(monkeypatch, tmp_path):
     assert rows[0]["speaker_name"] == "发言人"
 
 
+def test_join_announce_default_off(monkeypatch):
+    monkeypatch.delenv("MESH_FEISHU_GROUP_JOIN_ANNOUNCE", raising=False)
+    assert gl.join_announce_enabled() is False
+    monkeypatch.setenv("MESH_FEISHU_GROUP_JOIN_ANNOUNCE", "1")
+    assert gl.join_announce_enabled() is True
+
+
 def test_parse_bot_added_event():
     header = {"event_id": "evt_join_1", "event_type": "im.chat.member.bot.added_v1"}
     event = {
