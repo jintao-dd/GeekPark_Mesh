@@ -241,6 +241,7 @@ def test_build_join_announce_rejoin_uses_total_only():
         variant=7,
     )
     assert "205" in t
+    assert "264" not in t
     assert "新同步" not in t
     assert "新补" not in t
     assert "大约记了 1 条" not in t

@@ -698,8 +698,16 @@ def build_join_announce_text(
         return (
             f"Mesh 人到了，旧账还在翻——新消息我会先记着。急着问就 @我。"
         )
-    # 对外只报总量：库总量优先，否则用本次扫描量
-    n = max(0, int(total or 0), int(scanned or 0), int(inserted or 0))
+    # 对外只报总量：库内 total 优先，否则 scanned，再否则 inserted
+    total_i = max(0, int(total or 0))
+    scanned_i = max(0, int(scanned or 0))
+    inserted_i = max(0, int(inserted or 0))
+    if total_i > 0:
+        n = total_i
+    elif scanned_i > 0:
+        n = scanned_i
+    else:
+        n = inserted_i
 
     if n <= 0:
         hist = "群里暂时没什么旧账可翻，那我就从现在开始听。"
