@@ -691,44 +691,23 @@ def build_join_announce_text(
 ) -> str:
     """进群短提示文案（亲切、轻搞怪；默认不发送，需显式打开开关）。
 
-    条数口径：优先用库内总量 / 扫过条数，不能只用「本次新插入」
-    （重进群时 inserted 常为 0/1，会误报成「只记了 1 条」）。
+    条数口径：对外只报总量（库内 total，否则 scanned）。
     """
     gname = (chat_name or "").strip() or "本群"
     if (error or "").strip():
         return (
             f"Mesh 人到了，旧账还在翻——新消息我会先记着。急着问就 @我。"
         )
-    inserted_i = max(0, int(inserted or 0))
-    scanned_i = max(0, int(scanned or 0))
-    total_i = max(0, int(total or 0))
-    # 对外展示「掌握了多少」：库总量与本次扫描取大
-    known = max(total_i, scanned_i, inserted_i)
+    # 对外只报总量：库总量优先，否则用本次扫描量
+    n = max(0, int(total or 0), int(scanned or 0), int(inserted or 0))
 
-    if known <= 0:
+    if n <= 0:
         hist = "群里暂时没什么旧账可翻，那我就从现在开始听。"
         hist_alt = "历史几乎是空的，我从现在起接着记。"
-    elif inserted_i > 0 and known > inserted_i:
-        hist = (
-            f"刚才又把历史翻了一遍，新同步 {inserted_i} 条"
-            f"（本群已掌握约 {known} 条），保证不抢麦、不剧透。"
-        )
-        hist_alt = (
-            f"聊天记录核对完毕：新补 {inserted_i} 条，"
-            f"库里一共约 {known} 条，保证不外传。"
-        )
-    elif inserted_i > 0:
-        hist = f"刚才把历史翻了一遍，大约记了 {known} 条，保证不抢麦、不剧透。"
-        hist_alt = f"聊天记录我已偷偷背完（约 {known} 条），保证不外传。"
     else:
-        # 重进群：全是重复，但仍应报「已掌握多少」
-        hist = (
-            f"历史我刚又核对过（约 {known} 条都在库里），"
-            f"没有新的要补，保证不抢麦、不剧透。"
-        )
-        hist_alt = f"聊天记录早就齐了（约 {known} 条），保证不外传。"
+        hist = f"刚才把历史翻了一遍，大约记了 {n} 条，保证不抢麦、不剧透。"
+        hist_alt = f"聊天记录我已偷偷背完（约 {n} 条），保证不外传。"
 
-    n = known
     templates = (
         # 1
         (
@@ -750,7 +729,7 @@ def build_join_announce_text(
         # 4
         (
             f"大家好，我是 Mesh，群里的隐形记事员。\n"
-            f"{'本群已掌握约 ' + str(n) + ' 条历史；' if n else ''}"
+            f"{'历史已同步约 ' + str(n) + ' 条；' if n else ''}"
             f"我不抢麦，只怕你们漏线索。\n"
             f"需要情报时 @我。"
         ),
@@ -764,7 +743,7 @@ def build_join_announce_text(
         # 6
         (
             f"Mesh 入座。不是来聊天的，是来帮你们留底的。\n"
-            f"{('约 ' + str(n) + ' 条旧账已在库；') if n else ''}"
+            f"{('约 ' + str(n) + ' 条旧账已入库；') if n else ''}"
             f"实时消息也会默默接着记。\n"
             f"想问公司近况，直接 @我。"
         ),
@@ -778,7 +757,7 @@ def build_join_announce_text(
         # 8
         (
             f"嗨，我是 Mesh——公司情报的随身小本本。\n"
-            f"{('本群历史约掌握 ' + str(n) + ' 条，') if n else ''}"
+            f"{('本群历史约记了 ' + str(n) + ' 条，') if n else ''}"
             f"不剧透、不水群。\n"
             f"问进展、问人对齐，@我。"
         ),

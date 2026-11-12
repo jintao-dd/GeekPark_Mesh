@@ -231,8 +231,8 @@ def test_build_join_announce_text_ok():
     assert "公司情报检索" not in t
 
 
-def test_build_join_announce_rejoin_not_one():
-    """重进群时 inserted 很小，文案应按库总量/扫描量报，不能说只记了 1 条。"""
+def test_build_join_announce_rejoin_uses_total_only():
+    """重进群时对外只报总量，不报本次插入 1 条。"""
     t = gl.build_join_announce_text(
         chat_name="百事可乐畅饮群",
         inserted=1,
@@ -240,8 +240,9 @@ def test_build_join_announce_rejoin_not_one():
         total=205,
         variant=7,
     )
-    assert "205" in t or "264" in t
-    assert "约记了 1 条" not in t
+    assert "205" in t
+    assert "新同步" not in t
+    assert "新补" not in t
     assert "大约记了 1 条" not in t
     assert "本群历史约记了 1 条" not in t
 
