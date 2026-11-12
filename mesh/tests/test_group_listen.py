@@ -222,11 +222,20 @@ def test_join_announce_default_off(monkeypatch):
 
 
 def test_build_join_announce_text_ok():
-    t = gl.build_join_announce_text(chat_name="Mesh测试", inserted=75, scanned=82)
-    assert "Mesh测试" in t
+    t = gl.build_join_announce_text(
+        chat_name="Mesh测试", inserted=75, scanned=82, variant=0
+    )
+    assert "透明记事本" in t
     assert "75" in t
     assert "@我" in t
     assert "公司情报检索" not in t
+
+
+def test_build_join_announce_variants_all_usable():
+    for i in range(8):
+        t = gl.build_join_announce_text(chat_name="测试群", inserted=12, variant=i)
+        assert "@我" in t
+        assert "记事本模式开启" not in t  # 排除过短的第 9 版
 
 
 def test_build_join_announce_text_error():

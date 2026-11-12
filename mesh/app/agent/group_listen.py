@@ -686,25 +686,86 @@ def build_join_announce_text(
     inserted: int = 0,
     scanned: int = 0,
     error: str = "",
+    variant: int | None = None,
 ) -> str:
-    """进群短提示文案（亲切、轻搞怪；默认不发送，需显式打开开关）。"""
+    """进群短提示文案（亲切、轻搞怪；默认不发送，需显式打开开关）。
+
+    成功文案在多版之间轮换（不含过短的那版）；失败用固定兜底。
+    """
     gname = (chat_name or "").strip() or "本群"
     if (error or "").strip():
         return (
-            f"嗨，「{gname}」我人到了，旧账暂时没翻完——"
-            f"不过新消息我会继续默默记着。急着问事就 @我。"
+            f"Mesh 人到了，旧账还在翻——新消息我会先记着。急着问就 @我。"
         )
     n = max(0, int(inserted or 0))
-    # 同步量很少时别报「0/0」扫兴
     if n <= 0:
-        sync_bit = "群里好像还没什么可翻的旧账，那我就从现在开始听。"
+        hist = "群里暂时没什么旧账可翻，那我就从现在开始听。"
+        hist_alt = "历史几乎是空的，我从现在起接着记。"
     else:
-        sync_bit = f"刚才把历史翻了一遍，大约记了 {n} 条，保证不抢麦、不剧透。"
-    return (
-        f"嗨，「{gname}」我来蹭个座位。\n"
-        f"{sync_bit}\n"
-        f"平时当透明人；想问公司近况、谁在推什么，直接 @我。"
+        hist = f"刚才把历史翻了一遍，大约记了 {n} 条，保证不抢麦、不剧透。"
+        hist_alt = f"聊天记录我已偷偷背完（约 {n} 条），保证不外传。"
+
+    templates = (
+        # 1
+        (
+            f"Mesh 报到！不是来水群的，是来当透明记事本的。\n"
+            f"{hist}\n"
+            f"平时当透明人；想问公司近况、谁在推什么，直接 @我。"
+        ),
+        # 2
+        (
+            f"新群打卡成功，{hist_alt}\n"
+            f"平时当透明人；想问公司近况、谁在推什么，直接 @我。"
+        ),
+        # 3
+        (
+            f"Mesh 溜进来了。\n"
+            f"{hist}\n"
+            f"问近况、问谁在推什么，@我就行。"
+        ),
+        # 4
+        (
+            f"大家好，我是 Mesh，群里的隐形记事员。\n"
+            f"{'历史已同步约 ' + str(n) + ' 条；' if n else ''}"
+            f"我不抢麦，只怕你们漏线索。\n"
+            f"需要情报时 @我。"
+        ),
+        # 5
+        (
+            f"新群报道：人到了，嘴很严。\n"
+            f"{'刚把聊天记录过了一遍（约 ' + str(n) + ' 条），' if n else ''}"
+            f"保证不外传、不刷屏。\n"
+            f"有事 @我；没事当我不存在。"
+        ),
+        # 6
+        (
+            f"Mesh 入座。不是来聊天的，是来帮你们留底的。\n"
+            f"{('约 ' + str(n) + ' 条旧账已入库；') if n else ''}"
+            f"实时消息也会默默接着记。\n"
+            f"想问公司近况，直接 @我。"
+        ),
+        # 7
+        (
+            f"打卡成功。我已把「以前发生过什么」大致摸清"
+            f"{('（约 ' + str(n) + ' 条）') if n else ''}。\n"
+            f"平时隐身；你们聊，我听着。\n"
+            f"卡壳了就 @我。"
+        ),
+        # 8
+        (
+            f"嗨，我是 Mesh——公司情报的随身小本本。\n"
+            f"{('本群历史约记了 ' + str(n) + ' 条，') if n else ''}"
+            f"不剧透、不水群。\n"
+            f"问进展、问人对齐，@我。"
+        ),
     )
+    if variant is None:
+        # 用 chat 名 + 条数做稳定轮换，同群重复进不会每次乱跳太多
+        seed = abs(hash(f"{gname}|{n}"))
+        idx = seed % len(templates)
+    else:
+        idx = int(variant) % len(templates)
+    return templates[idx]
 
 
 def _announce_join(chat_id: str, *, chat_name: str = "", backfill: dict[str, Any] | None = None) -> None:
