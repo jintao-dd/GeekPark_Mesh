@@ -20,9 +20,17 @@ import requests
 
 log = logging.getLogger("mesh.object_store")
 
-_UPLOAD_HOST = "https://upload.qiniup.com"
+# frontier-1 在华北 z1；可用 MESH_QINIU_UPLOAD_HOST 覆盖
+_DEFAULT_UPLOAD_HOST = "https://up-z1.qiniup.com"
 _DEFAULT_BLOCK = 4 * 1024 * 1024  # 七牛块大小 4MiB
 _DEFAULT_THRESHOLD = 4 * 1024 * 1024
+
+
+def _upload_host() -> str:
+    return (
+        (os.environ.get("MESH_QINIU_UPLOAD_HOST") or "").strip().rstrip("/")
+        or _DEFAULT_UPLOAD_HOST
+    )
 
 
 def qiniu_configured() -> bool:
@@ -162,7 +170,7 @@ def build_object_key(
 def _normalize_upload_host(host: str | None) -> str:
     h = (host or "").strip().rstrip("/")
     if not h:
-        return _UPLOAD_HOST
+        return _upload_host()
     if h.startswith("http://") or h.startswith("https://"):
         return h
     return "https://" + h
@@ -206,7 +214,7 @@ def _upload_form(data: bytes, *, key: str, mime: str, token: str) -> None:
     form = {"token": token, "key": key}
     r = _request_with_retries(
         "POST",
-        _UPLOAD_HOST,
+        _upload_host(),
         retries=_upload_retries(),
         data=form,
         files=files,
@@ -224,7 +232,7 @@ def _upload_form(data: bytes, *, key: str, mime: str, token: str) -> None:
 
 def _upload_resumable(data: bytes, *, key: str, mime: str, token: str) -> None:
     """七牛分片：mkblk → mkfile，块默认 4MiB。"""
-    host = _UPLOAD_HOST
+    host = _upload_host()
     block = _block_size()
     retries = _upload_retries()
     size = len(data)
@@ -255,7 +263,10 @@ def _upload_resumable(data: bytes, *, key: str, mime: str, token: str) -> None:
             raise RuntimeError(f"qiniu_mkblk_no_ctx:{str(body)[:200]}")
         ctxs.append(str(body["ctx"]))
         if body.get("host"):
-            host = _normalize_upload_host(str(body.get("host") or ""))
+            # 响应 host 可能指回错误大区；仅接受同区或显式配置
+            cand = _normalize_upload_host(str(body.get("host") or ""))
+            if "up-z1" in cand or cand.rstrip("/") == host.rstrip("/"):
+                host = cand
         offset += chunk_len
 
     enc_key = _urlsafe_b64(key.encode("utf-8"))
@@ -332,4 +343,5 @@ def archive_status() -> dict[str, Any]:
         "chunk_threshold": _chunk_threshold(),
         "block_size": _block_size(),
         "upload_retries": _upload_retries(),
+        "upload_host": _upload_host(),
     }

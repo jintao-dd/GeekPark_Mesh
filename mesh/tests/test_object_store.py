@@ -26,6 +26,7 @@ def test_upload_bytes_mocked(monkeypatch):
     monkeypatch.setenv("MESH_QINIU_BUCKET", "frontier-1")
     monkeypatch.setenv("MESH_QINIU_DOMAIN", "https://frontier.geekpark.net")
     monkeypatch.setenv("MESH_QINIU_PREFIX", "Most/mesh-feishu/")
+    monkeypatch.setenv("MESH_QINIU_UPLOAD_HOST", "https://up-z1.qiniup.com")
 
     class _Resp:
         status_code = 200
@@ -34,9 +35,16 @@ def test_upload_bytes_mocked(monkeypatch):
         def json(self):
             return {"key": "Most/mesh-feishu/x"}
 
-    monkeypatch.setattr(osstore.requests, "request", lambda *a, **k: _Resp())
+    seen = {}
+
+    def fake_request(method, url, **kwargs):
+        seen["url"] = url
+        return _Resp()
+
+    monkeypatch.setattr(osstore.requests, "request", fake_request)
     url = osstore.upload_bytes(b"hello", key="Most/mesh-feishu/oc/om/a.jpg", mime="image/jpeg")
     assert url.startswith("https://frontier.geekpark.net/Most/mesh-feishu/")
+    assert "up-z1.qiniup.com" in seen["url"]
 
 
 def test_upload_resumable_for_video(monkeypatch):
