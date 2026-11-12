@@ -807,7 +807,12 @@ def archive_message_media(
                 file_name=str(out.get("file_name") or ""),
                 mime=ctype,
             )
-            url = object_store.upload_bytes(blob, key=obj_key, mime=ctype)
+            url = object_store.upload_bytes(
+                blob,
+                key=obj_key,
+                mime=ctype,
+                force_resumable=(mtype in ("media", "video") or ctype.startswith("video/")),
+            )
             out["url"] = url
             out["object_key"] = obj_key
             out["archived_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
