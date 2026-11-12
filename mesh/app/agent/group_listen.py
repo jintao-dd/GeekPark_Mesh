@@ -57,6 +57,19 @@ def is_bot_added_event_type(event_type: str | None) -> bool:
     return t in {x.lower() for x in _BOT_ADDED_TYPES}
 
 
+def _parse_content_obj(content: Any) -> Any:
+    if isinstance(content, dict):
+        return content
+    raw = str(content or "").strip()
+    if not raw:
+        return {}
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, (dict, list)) else {}
+    except Exception:
+        return {}
+
+
 def _extract_text(content: Any, msg_type: str) -> str:
     from . import feishu_bot
 
@@ -68,6 +81,117 @@ def _extract_text(content: Any, msg_type: str) -> str:
     if msg_type == "post":
         return feishu_bot._extract_post_text(raw)
     return feishu_bot._extract_text(raw)
+
+
+def _extract_media(content: Any, msg_type: str) -> list[dict[str, Any]]:
+    """抽出飞书媒体元数据（image_key / file_key），不落二进制。"""
+    obj = _parse_content_obj(content)
+    out: list[dict[str, Any]] = []
+    mt = (msg_type or "").strip().lower()
+
+    def _push(*, mtype: str, key: str = "", file_name: str = "", duration: Any = None) -> None:
+        key = str(key or "").strip()
+        if not key and not file_name:
+            return
+        item: dict[str, Any] = {"type": mtype}
+        if key:
+            item["key"] = key
+        fn = str(file_name or "").strip()
+        if fn:
+            item["file_name"] = fn
+        if duration is not None and str(duration).strip() != "":
+            try:
+                item["duration"] = int(duration)
+            except Exception:
+                item["duration"] = str(duration)
+        out.append(item)
+
+    if isinstance(obj, dict):
+        if mt == "image" or obj.get("image_key"):
+            _push(mtype="image", key=str(obj.get("image_key") or ""))
+        if mt in ("file", "audio", "media") or obj.get("file_key"):
+            mtype = mt if mt in ("file", "audio", "media") else "file"
+            if mt == "media" or str(obj.get("file_type") or "").lower() in ("mp4", "video"):
+                mtype = "media"
+            _push(
+                mtype=mtype,
+                key=str(obj.get("file_key") or ""),
+                file_name=str(obj.get("file_name") or obj.get("name") or ""),
+                duration=obj.get("duration"),
+            )
+        # post 内嵌图 / 媒体
+        blocks = obj.get("content")
+        if isinstance(blocks, list):
+            for row in blocks:
+                if not isinstance(row, list):
+                    continue
+                for cell in row:
+                    if not isinstance(cell, dict):
+                        continue
+                    tag = str(cell.get("tag") or "").strip().lower()
+                    if tag in ("img", "image"):
+                        _push(
+                            mtype="image",
+                            key=str(cell.get("image_key") or cell.get("file_key") or ""),
+                        )
+                    elif tag in ("media", "video"):
+                        _push(
+                            mtype="media",
+                            key=str(cell.get("file_key") or cell.get("image_key") or ""),
+                            file_name=str(cell.get("file_name") or ""),
+                            duration=cell.get("duration"),
+                        )
+                    elif tag == "file":
+                        _push(
+                            mtype="file",
+                            key=str(cell.get("file_key") or ""),
+                            file_name=str(cell.get("file_name") or ""),
+                        )
+    # 去重
+    seen: set[str] = set()
+    uniq: list[dict[str, Any]] = []
+    for m in out:
+        sig = f"{m.get('type')}|{m.get('key')}|{m.get('file_name')}"
+        if sig in seen:
+            continue
+        seen.add(sig)
+        uniq.append(m)
+    return uniq[:20]
+
+
+def _media_placeholder(media: list[dict[str, Any]], msg_type: str) -> str:
+    """纯媒体无正文时的可读占位。"""
+    mt = (msg_type or "").strip().lower()
+    if media:
+        kinds = {str(m.get("type") or "") for m in media}
+        names = [str(m.get("file_name") or "").strip() for m in media if m.get("file_name")]
+        if "image" in kinds and kinds <= {"image"}:
+            return "[图片]" if len(media) == 1 else f"[图片×{len(media)}]"
+        if "media" in kinds:
+            return "[视频]"
+        if "audio" in kinds:
+            return "[语音]"
+        if "file" in kinds:
+            return f"[文件:{names[0]}]" if names else "[文件]"
+    if mt == "image":
+        return "[图片]"
+    if mt in ("media", "video"):
+        return "[视频]"
+    if mt == "audio":
+        return "[语音]"
+    if mt == "file":
+        return "[文件]"
+    if mt == "sticker":
+        return "[贴纸]"
+    return ""
+
+
+def _resolve_text_and_media(content: Any, msg_type: str) -> tuple[str, list[dict[str, Any]]]:
+    text = _extract_text(content, msg_type or "text")
+    media = _extract_media(content, msg_type or "")
+    if not (text or "").strip():
+        text = _media_placeholder(media, msg_type or "")
+    return (text or "").strip(), media
 
 
 def parse_group_message(
@@ -135,9 +259,11 @@ def parse_group_message(
     ).strip()
     msg_type = str(msg.get("message_type") or event.get("message_type") or "").strip().lower()
     message_id = str(msg.get("message_id") or event.get("message_id") or "").strip()
+    parent_id = str(msg.get("parent_id") or event.get("parent_id") or "").strip()
+    root_id = str(msg.get("root_id") or event.get("root_id") or "").strip()
     content = msg.get("content") if "content" in msg else event.get("content")
-    text = _extract_text(content, msg_type or "text")
-    if text:
+    text, media = _resolve_text_and_media(content, msg_type or "text")
+    if text and not text.startswith("["):
         try:
             from .conversation import normalize_query
 
@@ -150,13 +276,24 @@ def parse_group_message(
     mentions = feishu_bot._parse_mentions(msg.get("mentions") or event.get("mentions") or [])  # noqa: SLF001
 
     event_id = str(header.get("event_id") or event.get("event_id") or "").strip()
+    create_raw = (
+        header.get("create_time")
+        or msg.get("create_time")
+        or event.get("create_time")
+        or ""
+    )
+    msg_create_time = _fmt_msg_create_time(create_raw)
     raw_slim = {
         "message_id": message_id,
         "chat_id": chat_id,
         "chat_type": chat_type,
         "msg_type": msg_type,
+        "parent_id": parent_id,
+        "root_id": root_id,
         "sender_open_id": open_id,
         "mentions": mentions[:20],
+        "media": media[:10],
+        "create_time": str(create_raw),
     }
     return {
         "event_id": event_id,
@@ -169,6 +306,10 @@ def parse_group_message(
         "text": (text or "")[:4000],
         "mentions_json": json.dumps(mentions, ensure_ascii=False)[:4000],
         "raw_json": json.dumps(raw_slim, ensure_ascii=False)[:8000],
+        "msg_create_time": msg_create_time,
+        "parent_id": parent_id,
+        "root_id": root_id,
+        "media_json": json.dumps(media, ensure_ascii=False)[:8000] if media else "",
     }
 
 
@@ -235,6 +376,142 @@ def _cached_user_name(open_id: str) -> str:
     return name
 
 
+def upsert_person_map(
+    con,
+    open_id: str,
+    *,
+    display_name: str = "",
+    user_id: int | None = None,
+    crm_person_id: str | None = None,
+    note: str | None = None,
+    bind_user: bool = False,
+) -> None:
+    """写入/刷新 feishu_person_map。bind_user=True 时更新 user_id（可解绑传 None）。"""
+    oid = (open_id or "").strip()
+    if not oid or con is None:
+        return
+    name = (display_name or "").strip()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        existing = con.execute(
+            "SELECT open_id, display_name, user_id, crm_person_id, note "
+            "FROM feishu_person_map WHERE open_id=?",
+            (oid,),
+        ).fetchone()
+    except Exception:
+        existing = None
+
+    if existing:
+        prev_name = str(existing["display_name"] or "").strip()
+        prev_uid = existing["user_id"]
+        prev_crm = str(existing["crm_person_id"] or "").strip()
+        prev_note = str(existing["note"] or "").strip()
+        new_name = name or prev_name
+        if bind_user:
+            new_uid = user_id
+        else:
+            new_uid = prev_uid if user_id is None else user_id
+        new_crm = prev_crm if crm_person_id is None else str(crm_person_id or "").strip()
+        new_note = prev_note if note is None else str(note or "").strip()
+        try:
+            con.execute(
+                """
+                UPDATE feishu_person_map
+                SET display_name=?, user_id=?, crm_person_id=?, note=?, updated_at=?
+                WHERE open_id=?
+                """,
+                (new_name, new_uid, new_crm, new_note, now, oid),
+            )
+            con.commit()
+        except Exception as e:
+            log.debug("person_map update failed oid=%s: %s", oid[:16], e)
+        return
+
+    try:
+        con.execute(
+            """
+            INSERT INTO feishu_person_map(
+              open_id, display_name, user_id, crm_person_id, note, updated_at
+            ) VALUES (?,?,?,?,?,?)
+            """,
+            (
+                oid,
+                name,
+                user_id if bind_user else user_id,
+                (crm_person_id or "") if crm_person_id is not None else "",
+                (note or "") if note is not None else "",
+                now,
+            ),
+        )
+        con.commit()
+    except Exception as e:
+        log.debug("person_map insert failed oid=%s: %s", oid[:16], e)
+
+
+def get_person_map(con, open_id: str) -> dict[str, Any] | None:
+    oid = (open_id or "").strip()
+    if not oid or con is None:
+        return None
+    try:
+        r = con.execute(
+            "SELECT * FROM feishu_person_map WHERE open_id=?",
+            (oid,),
+        ).fetchone()
+        return dict(r) if r else None
+    except Exception:
+        return None
+
+
+def list_person_map(con, *, limit: int = 200) -> list[dict[str, Any]]:
+    lim = max(1, min(int(limit or 200), 500))
+    try:
+        rows = con.execute(
+            """
+            SELECT p.*, u.username AS bound_username, u.display AS bound_display
+            FROM feishu_person_map p
+            LEFT JOIN users u ON u.id = p.user_id
+            ORDER BY p.updated_at DESC
+            LIMIT ?
+            """,
+            (lim,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        try:
+            rows = con.execute(
+                "SELECT * FROM feishu_person_map ORDER BY updated_at DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception:
+            return []
+
+
+def bind_person_to_user(con, open_id: str, user_id: int | None) -> dict[str, Any]:
+    """手工绑定 open_id → Mesh users.id；user_id=None 解绑。"""
+    oid = (open_id or "").strip()
+    if not oid:
+        return {"ok": False, "error": "open_id_required"}
+    uid: int | None
+    if user_id is None or user_id == "" or int(user_id or 0) <= 0:
+        uid = None
+    else:
+        uid = int(user_id)
+        u = con.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+        if not u:
+            return {"ok": False, "error": "user_not_found"}
+    existing = get_person_map(con, oid) or {}
+    upsert_person_map(
+        con,
+        oid,
+        display_name=str(existing.get("display_name") or ""),
+        user_id=uid,
+        bind_user=True,
+    )
+    row = get_person_map(con, oid) or {"open_id": oid, "user_id": uid}
+    return {"ok": True, "person": row}
+
+
 def enrich_row(row: dict[str, Any], con=None) -> dict[str, Any]:
     """补群名、成员快照、发言人姓名；可选读 feishu_chat_bindings.team。"""
     out = dict(row or {})
@@ -246,11 +523,16 @@ def enrich_row(row: dict[str, Any], con=None) -> dict[str, Any]:
     out["member_count"] = int(ctx.get("member_count") or len(members))
 
     speaker = str(out.get("speaker_open_id") or "").strip()
-    speaker_name = ""
-    for m in members:
-        if str(m.get("open_id") or "").strip() == speaker:
-            speaker_name = str(m.get("name") or "").strip()
-            break
+    speaker_name = str(out.get("speaker_name") or "").strip()
+    if not speaker_name:
+        for m in members:
+            if str(m.get("open_id") or "").strip() == speaker:
+                speaker_name = str(m.get("name") or "").strip()
+                break
+    if not speaker_name and speaker and con is not None:
+        pm = get_person_map(con, speaker)
+        if pm:
+            speaker_name = str(pm.get("display_name") or "").strip()
     if not speaker_name and speaker:
         speaker_name = _cached_user_name(speaker)
     out["speaker_name"] = speaker_name
@@ -303,8 +585,9 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
           event_id, message_id, chat_id, chat_name, chat_type,
           speaker_open_id, speaker_name, speaker_type,
           msg_type, text, mentions_json, members_json, member_count,
-          bound_team, bound_label, raw_json, msg_create_time
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          bound_team, bound_label, raw_json, msg_create_time,
+          parent_id, root_id, media_json
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """
     params = (
         event_id or None,
@@ -324,8 +607,26 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
         row.get("bound_label") or "",
         row.get("raw_json") or "",
         row.get("msg_create_time") or "",
+        row.get("parent_id") or "",
+        row.get("root_id") or "",
+        row.get("media_json") or "",
     )
     rid = dbmod.insert_id(con, sql, params)
+    try:
+        speaker = str(row.get("speaker_open_id") or "").strip()
+        if speaker:
+            upsert_person_map(
+                con,
+                speaker,
+                display_name=str(row.get("speaker_name") or ""),
+            )
+        for m in _safe_json_list(row.get("mentions_json")):
+            mid = str(m.get("open_id") or m.get("id") or "").strip()
+            mname = str(m.get("name") or m.get("key") or "").strip()
+            if mid:
+                upsert_person_map(con, mid, display_name=mname)
+    except Exception:
+        pass
     try:
         con.commit()
     except Exception:
@@ -333,29 +634,128 @@ def record_group_message(con, row: dict[str, Any]) -> tuple[int | None, bool]:
     return int(rid), True
 
 
+def _safe_json_list(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, dict)]
+    s = str(raw or "").strip()
+    if not s:
+        return []
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, list):
+            return [x for x in obj if isinstance(x, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _attach_person_and_reply(con, row: dict[str, Any]) -> dict[str, Any]:
+    """列表展示：绑定内部人 + 回复父消息摘要 + 媒体解析。"""
+    out = dict(row or {})
+    speaker = str(out.get("speaker_open_id") or "").strip()
+    pm = get_person_map(con, speaker) if speaker else None
+    out["bound_user_id"] = pm.get("user_id") if pm else None
+    out["person_display_name"] = (pm.get("display_name") if pm else None) or out.get(
+        "speaker_name"
+    )
+    if pm and pm.get("user_id"):
+        try:
+            u = con.execute(
+                "SELECT id, username, display FROM users WHERE id=?",
+                (int(pm["user_id"]),),
+            ).fetchone()
+            if u:
+                out["bound_username"] = u["username"]
+                out["bound_user_display"] = u["display"] or u["username"]
+        except Exception:
+            pass
+
+    media_raw = out.get("media_json") or ""
+    media = _safe_json_list(media_raw) if not isinstance(media_raw, list) else media_raw
+    if not media and isinstance(media_raw, str) and media_raw.strip().startswith("["):
+        try:
+            parsed = json.loads(media_raw)
+            media = parsed if isinstance(parsed, list) else []
+        except Exception:
+            media = []
+    out["media"] = media
+    out["media_types"] = sorted(
+        {str(m.get("type") or "") for m in media if isinstance(m, dict) and m.get("type")}
+    )
+
+    mentions = _safe_json_list(out.get("mentions_json"))
+    out["mentions"] = mentions
+
+    parent_id = str(out.get("parent_id") or "").strip()
+    reply_to = None
+    if parent_id:
+        try:
+            p = con.execute(
+                """
+                SELECT message_id, speaker_open_id, speaker_name, text, msg_type
+                FROM feishu_group_msg_log WHERE message_id=? LIMIT 1
+                """,
+                (parent_id,),
+            ).fetchone()
+            if p:
+                reply_to = {
+                    "message_id": p["message_id"],
+                    "speaker_open_id": p["speaker_open_id"],
+                    "speaker_name": p["speaker_name"],
+                    "text": (p["text"] or "")[:200],
+                    "msg_type": p["msg_type"],
+                }
+        except Exception:
+            pass
+    out["reply_to"] = reply_to
+
+    # 对话对象约定：回复优先，否则 @
+    if reply_to:
+        out["talking_with"] = [
+            {
+                "open_id": reply_to.get("speaker_open_id"),
+                "name": reply_to.get("speaker_name"),
+                "via": "reply",
+            }
+        ]
+    elif mentions:
+        out["talking_with"] = [
+            {
+                "open_id": m.get("open_id") or m.get("id"),
+                "name": m.get("name") or m.get("key"),
+                "via": "mention",
+            }
+            for m in mentions[:10]
+        ]
+    else:
+        out["talking_with"] = []
+    return out
+
+
 def list_group_messages(
     con,
     *,
     limit: int = 50,
     chat_id: str | None = None,
+    speaker_open_id: str | None = None,
 ) -> list[dict]:
     lim = max(1, min(int(limit or 50), 200))
     cid = (chat_id or "").strip()
+    speaker = (speaker_open_id or "").strip()
+    clauses: list[str] = []
+    params: list[Any] = []
     if cid:
-        rows = con.execute(
-            """
-            SELECT * FROM feishu_group_msg_log
-            WHERE chat_id=?
-            ORDER BY id DESC LIMIT ?
-            """,
-            (cid, lim),
-        ).fetchall()
-    else:
-        rows = con.execute(
-            "SELECT * FROM feishu_group_msg_log ORDER BY id DESC LIMIT ?",
-            (lim,),
-        ).fetchall()
-    return [dict(r) for r in rows]
+        clauses.append("chat_id=?")
+        params.append(cid)
+    if speaker:
+        clauses.append("speaker_open_id=?")
+        params.append(speaker)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = con.execute(
+        f"SELECT * FROM feishu_group_msg_log{where} ORDER BY id DESC LIMIT ?",
+        (*params, lim),
+    ).fetchall()
+    return [_attach_person_and_reply(con, dict(r)) for r in rows]
 
 
 def handle_group_listen(
@@ -448,8 +848,8 @@ def parse_history_message(
 
     body = item.get("body") if isinstance(item.get("body"), dict) else {}
     content = body.get("content") if body else item.get("content")
-    text = _extract_text(content, msg_type or "text")
-    if text:
+    text, media = _resolve_text_and_media(content, msg_type or "text")
+    if text and not text.startswith("["):
         try:
             from .conversation import normalize_query
 
@@ -462,12 +862,17 @@ def parse_history_message(
     mentions = feishu_bot._parse_mentions(item.get("mentions") or [])  # noqa: SLF001
     create_raw = item.get("create_time") or item.get("create_time_ms") or ""
     msg_create_time = _fmt_msg_create_time(create_raw)
+    parent_id = str(item.get("parent_id") or "").strip()
+    root_id = str(item.get("root_id") or "").strip()
     raw_slim = {
         "message_id": message_id,
         "chat_id": cid,
         "msg_type": msg_type,
+        "parent_id": parent_id,
+        "root_id": root_id,
         "create_time": str(create_raw),
         "sender_open_id": open_id,
+        "media": media[:10],
         "source": "history_backfill",
     }
     row = {
@@ -482,6 +887,9 @@ def parse_history_message(
         "mentions_json": json.dumps(mentions, ensure_ascii=False)[:4000],
         "raw_json": json.dumps(raw_slim, ensure_ascii=False)[:8000],
         "msg_create_time": msg_create_time,
+        "parent_id": parent_id,
+        "root_id": root_id,
+        "media_json": json.dumps(media, ensure_ascii=False)[:8000] if media else "",
     }
     if sender_name_hint:
         row["speaker_name"] = sender_name_hint

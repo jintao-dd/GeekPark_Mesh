@@ -54,13 +54,26 @@ def _sqlite_con(path):
           speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
           msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
           member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
-          raw_json TEXT, msg_create_time TEXT,
+          raw_json TEXT, msg_create_time TEXT, parent_id TEXT, root_id TEXT,
+          media_json TEXT,
           created_at TEXT DEFAULT (datetime('now')))"""
     )
     c.execute(
         """CREATE TABLE IF NOT EXISTS feishu_chat_bindings(
           chat_id TEXT PRIMARY KEY, chat_type TEXT DEFAULT 'group',
           team TEXT, label TEXT, created_at TEXT, updated_at TEXT)"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS feishu_person_map(
+          open_id TEXT PRIMARY KEY, display_name TEXT, user_id INTEGER,
+          crm_person_id TEXT, note TEXT,
+          updated_at TEXT DEFAULT (datetime('now')))"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS users(
+          id INTEGER PRIMARY KEY, username TEXT UNIQUE, display TEXT,
+          pw_hash TEXT, role TEXT DEFAULT 'viewer', team TEXT,
+          feishu_open_id TEXT UNIQUE)"""
     )
     c.commit()
     return c
@@ -88,7 +101,25 @@ def test_parse_allows_empty_text_image():
     row = gl.parse_group_message(body["event"], header=body["header"])
     assert row is not None
     assert row["msg_type"] == "image"
-    assert row["text"] == ""
+    assert row["text"] == "[图片]"
+    media = json.loads(row["media_json"])
+    assert media[0]["key"] == "img_x"
+    assert media[0]["type"] == "image"
+    assert row["msg_create_time"]  # header create_time
+
+
+def test_parse_parent_and_mentions():
+    body = _group_body()
+    body["event"]["message"]["parent_id"] = "om_parent"
+    body["event"]["message"]["root_id"] = "om_root"
+    body["event"]["message"]["mentions"] = [
+        {"id": {"open_id": "ou_m1"}, "name": "被@的人", "key": "@被@的人"}
+    ]
+    row = gl.parse_group_message(body["event"], header=body["header"])
+    assert row["parent_id"] == "om_parent"
+    assert row["root_id"] == "om_root"
+    mentions = json.loads(row["mentions_json"])
+    assert any(m.get("open_id") == "ou_m1" or m.get("name") for m in mentions)
 
 
 def test_record_group_message_idempotent(tmp_path, monkeypatch):
@@ -415,3 +446,90 @@ def test_backfill_chat_history(tmp_path, monkeypatch):
     assert len(rows) == 2
     names = {r["speaker_name"] for r in rows}
     assert names == {"甲", "乙"}
+
+
+def test_person_map_bind_and_list_talking_with(tmp_path, monkeypatch):
+    from app import db
+
+    con = _sqlite_con(tmp_path / "pmap.db")
+    monkeypatch.setattr(
+        db,
+        "insert_id",
+        lambda c, sql, params: (
+            c.execute(sql, params),
+            c.execute("SELECT last_insert_rowid()").fetchone()[0],
+        )[1],
+    )
+    con.execute(
+        "INSERT INTO users(id, username, display, pw_hash, role) VALUES (1,'alice','Alice','x','owner')"
+    )
+    con.commit()
+
+    parent = {
+        "event_id": "evt_p",
+        "message_id": "om_parent",
+        "chat_id": "oc_g",
+        "chat_name": "G",
+        "chat_type": "group",
+        "speaker_open_id": "ou_parent",
+        "speaker_name": "父发言",
+        "speaker_type": "user",
+        "msg_type": "text",
+        "text": "原话",
+        "mentions_json": "[]",
+        "members_json": "[]",
+        "member_count": 0,
+        "bound_team": "",
+        "bound_label": "",
+        "raw_json": "{}",
+        "msg_create_time": "2026-01-01 00:00:00",
+        "parent_id": "",
+        "root_id": "",
+        "media_json": "",
+    }
+    reply = {
+        **parent,
+        "event_id": "evt_r",
+        "message_id": "om_reply",
+        "speaker_open_id": "ou_child",
+        "speaker_name": "子发言",
+        "text": "回复你",
+        "parent_id": "om_parent",
+        "root_id": "om_parent",
+    }
+    gl.record_group_message(con, parent)
+    gl.record_group_message(con, reply)
+
+    bind = gl.bind_person_to_user(con, "ou_child", 1)
+    assert bind["ok"] is True
+    assert bind["person"]["user_id"] == 1
+
+    rows = gl.list_group_messages(con, chat_id="oc_g", speaker_open_id="ou_child")
+    assert len(rows) == 1
+    assert rows[0]["bound_user_id"] == 1
+    assert rows[0]["bound_username"] == "alice"
+    assert rows[0]["reply_to"]["speaker_name"] == "父发言"
+    assert rows[0]["talking_with"][0]["via"] == "reply"
+
+    persons = gl.list_person_map(con)
+    assert any(p["open_id"] == "ou_child" and p.get("user_id") == 1 for p in persons)
+
+
+def test_parse_history_media_file():
+    item = {
+        "message_id": "om_file",
+        "msg_type": "file",
+        "create_time": "1730700000",
+        "chat_id": "oc_g",
+        "sender": {"id": "ou_f", "sender_type": "user"},
+        "body": {
+            "content": json.dumps(
+                {"file_key": "file_k", "file_name": "deck.pdf"}, ensure_ascii=False
+            )
+        },
+    }
+    row = gl.parse_history_message(item)
+    assert row["text"] == "[文件:deck.pdf]"
+    media = json.loads(row["media_json"])
+    assert media[0]["key"] == "file_k"
+    assert media[0]["file_name"] == "deck.pdf"

@@ -7,7 +7,7 @@ from . import db_conn
 
 _log = logging.getLogger("mesh.db")
 DB_PATH = db_conn.DB_PATH
-SCHEMA_VERSION = "1.9.2"
+SCHEMA_VERSION = "1.9.3"
 _DB_WRITE_LOCK = threading.RLock()
 
 IntegrityError = db_conn.IntegrityError
@@ -328,10 +328,23 @@ CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
   bound_label TEXT,
   raw_json TEXT,
   msg_create_time TEXT,
+  parent_id TEXT,
+  root_id TEXT,
+  media_json TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_parent ON feishu_group_msg_log(parent_id);
+CREATE TABLE IF NOT EXISTS feishu_person_map(
+  open_id TEXT PRIMARY KEY,
+  display_name TEXT,
+  user_id INTEGER,
+  crm_person_id TEXT,
+  note TEXT,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_feishu_person_user ON feishu_person_map(user_id);
 CREATE TABLE IF NOT EXISTS crm_sync_state(
   kind TEXT PRIMARY KEY,
   database_id TEXT,
@@ -520,6 +533,9 @@ def migrate(con):
                   bound_label TEXT,
                   raw_json TEXT,
                   msg_create_time TEXT,
+                  parent_id TEXT,
+                  root_id TEXT,
+                  media_json TEXT,
                   created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
                 )"""
             )
@@ -531,6 +547,24 @@ def migrate(con):
                 "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker "
                 "ON feishu_group_msg_log(speaker_open_id, created_at)"
             )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_parent "
+                "ON feishu_group_msg_log(parent_id)"
+            )
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS feishu_person_map(
+                  open_id TEXT PRIMARY KEY,
+                  display_name TEXT,
+                  user_id INTEGER,
+                  crm_person_id TEXT,
+                  note TEXT,
+                  updated_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+                )"""
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_feishu_person_user "
+                "ON feishu_person_map(user_id)"
+            )
         except Exception:
             pass
         pg_add = [
@@ -539,6 +573,9 @@ def migrate(con):
             ("items", "ask_permission", "TEXT DEFAULT 'all'"),
             ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
             ("feishu_group_msg_log", "msg_create_time", "TEXT"),
+            ("feishu_group_msg_log", "parent_id", "TEXT"),
+            ("feishu_group_msg_log", "root_id", "TEXT"),
+            ("feishu_group_msg_log", "media_json", "TEXT"),
         ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
             try:
@@ -789,11 +826,21 @@ def migrate(con):
           speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
           msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
           member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
-          raw_json TEXT, msg_create_time TEXT,
+          raw_json TEXT, msg_create_time TEXT, parent_id TEXT, root_id TEXT,
+          media_json TEXT,
           created_at TEXT DEFAULT (datetime('now')))""",
         "CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_parent ON feishu_group_msg_log(parent_id)",
         "ALTER TABLE feishu_group_msg_log ADD COLUMN msg_create_time TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN parent_id TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN root_id TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN media_json TEXT",
+        """CREATE TABLE IF NOT EXISTS feishu_person_map(
+          open_id TEXT PRIMARY KEY, display_name TEXT, user_id INTEGER,
+          crm_person_id TEXT, note TEXT,
+          updated_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_feishu_person_user ON feishu_person_map(user_id)",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,

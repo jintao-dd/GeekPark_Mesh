@@ -3964,9 +3964,12 @@ def api_admin_hire_events(
 
 @app.get("/api/admin/group-messages")
 def api_admin_group_messages(
-    request: Request, limit: int = 50, chat_id: str = ""
+    request: Request,
+    limit: int = 50,
+    chat_id: str = "",
+    speaker_open_id: str = "",
 ):
-    """群聊监听日志（只读）。含 chat_id/群名、发言人、成员快照。"""
+    """群聊监听日志（只读）。含人/时/群/回复/@/媒体类型与内部人绑定。"""
     auth.require(request, "owner")
     from .agent import group_listen as group_listen_mod
 
@@ -3976,6 +3979,7 @@ def api_admin_group_messages(
             con,
             limit=limit,
             chat_id=(chat_id or "").strip() or None,
+            speaker_open_id=(speaker_open_id or "").strip() or None,
         )
     finally:
         con.close()
@@ -4006,6 +4010,51 @@ async def api_admin_group_messages_backfill(request: Request):
         max_chats=max_chats,
         chat_ids=[str(x) for x in chat_ids] if chat_ids else None,
     )
+    return out
+
+
+@app.get("/api/admin/feishu-persons")
+def api_admin_feishu_persons(request: Request, limit: int = 200):
+    """飞书 open_id → 显示名 / Mesh 用户绑定（只读列表）。"""
+    auth.require(request, "owner")
+    from .agent import group_listen as group_listen_mod
+
+    con = db.connect()
+    try:
+        rows = group_listen_mod.list_person_map(con, limit=limit)
+    finally:
+        con.close()
+    return {"persons": rows, "n": len(rows)}
+
+
+@app.post("/api/admin/feishu-persons/bind")
+async def api_admin_feishu_persons_bind(request: Request):
+    """手工绑定 open_id → users.id；user_id 空/0 表示解绑。"""
+    auth.require(request, "owner")
+    from .agent import group_listen as group_listen_mod
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    open_id = str(payload.get("open_id") or "").strip()
+    raw_uid = payload.get("user_id")
+    if raw_uid in (None, "", 0, "0"):
+        user_id = None
+    else:
+        try:
+            user_id = int(raw_uid)
+        except Exception:
+            raise HTTPException(400, "user_id_invalid")
+    con = db.connect()
+    try:
+        out = group_listen_mod.bind_person_to_user(con, open_id, user_id)
+    finally:
+        con.close()
+    if not out.get("ok"):
+        raise HTTPException(400, out.get("error") or "bind_failed")
     return out
 
 
