@@ -3942,6 +3942,262 @@ def api_admin_push_logs(
     return {"logs": logs}
 
 
+def _sv_preset_id_set(con) -> set[int]:
+    rows = presets.list_sv_note_presets(con, include_disabled=True)
+    out: set[int] = set()
+    for r in rows:
+        try:
+            out.add(int(r.get("id") or 0))
+        except (TypeError, ValueError):
+            continue
+    return {i for i in out if i > 0}
+
+
+def _filter_sv_logs(logs: list, sv_ids: set[int]) -> list:
+    if not sv_ids:
+        return []
+    out = []
+    for row in logs:
+        pid = int(row.get("preset_id") or 0)
+        if pid in sv_ids:
+            out.append(row)
+            continue
+        raw = str(row.get("preset_ids") or "")
+        hit = False
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                if int(part) in sv_ids:
+                    hit = True
+                    break
+            except ValueError:
+                continue
+        if hit:
+            out.append(row)
+    return out
+
+
+def _resolve_sv_push_preset_ids(con, raw_ids) -> list[int]:
+    """只允许硅谷频道预设；未传则取全部启用中的硅谷题。"""
+    allowed = _sv_preset_id_set(con)
+    picks = presets._normalize_preset_ids(raw_ids)
+    if picks:
+        bad = [i for i in picks if i not in allowed]
+        if bad:
+            raise HTTPException(400, f"非硅谷小纸条预设不可用: {bad[:8]}")
+        return picks
+    enabled = presets.list_sv_note_presets(con, include_disabled=False)
+    return [int(r["id"]) for r in enabled if int(r.get("id") or 0) > 0]
+
+
+@app.get("/admin/sv-push", response_class=HTMLResponse)
+def sv_push_admin(request: Request):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        rows = presets.list_sv_note_presets(con, include_disabled=True)
+        sv_ids = {int(r["id"]) for r in rows if int(r.get("id") or 0) > 0}
+        logs = _filter_sv_logs(push_service.recent_logs(con, 80), sv_ids)[:40]
+    finally:
+        con.close()
+    return templates.TemplateResponse(
+        "sv_push_admin.html",
+        ctx(
+            request,
+            nav="sv_push",
+            presets=rows,
+            logs=logs,
+            test_display=presets.PUSH_TEST_DISPLAY,
+            formal_enabled=push_service.formal_enabled(),
+        ),
+    )
+
+
+@app.get("/api/admin/sv-push/presets")
+def api_sv_push_presets_list(request: Request):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        rows = presets.list_sv_note_presets(con, include_disabled=True)
+    finally:
+        con.close()
+    return {"presets": rows}
+
+
+@app.post("/api/admin/sv-push/presets")
+def api_sv_push_presets_create(request: Request, payload: dict):
+    cookie = auth.require_sv_push(request)
+    title = (payload.get("title") or "").strip()
+    question = (payload.get("question") or payload.get("question_template") or "").strip()
+    enabled = 1 if int(payload.get("enabled") if payload.get("enabled") is not None else 1) else 0
+    if not title or not question:
+        raise HTTPException(400, "标题与问题不能为空")
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    try:
+        pid = presets.create_preset(
+            con,
+            title=title,
+            question_template=question,
+            scope="company",
+            channel=presets.CHANNEL_SV_NOTE,
+            schedule="manual",
+            created_by=(op or {}).get("id"),
+            enabled=enabled,
+        )
+        con.commit()
+        row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (pid,)).fetchone()
+    finally:
+        con.close()
+    return {"ok": True, "id": pid, "preset": dict(row) if row else None}
+
+
+@app.post("/api/admin/sv-push/presets/{preset_id}/toggle")
+async def api_sv_push_presets_toggle(request: Request, preset_id: int):
+    auth.require_sv_push(request)
+    body: dict = {}
+    try:
+        raw = await request.json()
+        if isinstance(raw, dict):
+            body = raw
+    except Exception:
+        body = {}
+    con = db.connect()
+    try:
+        row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        pd = dict(row)
+        if (pd.get("channel") or "").strip().lower() != presets.CHANNEL_SV_NOTE:
+            raise HTTPException(403, "只能操作硅谷小纸条预设")
+        if "enabled" in body:
+            enabled = 1 if int(body.get("enabled") or 0) else 0
+        else:
+            enabled = 0 if int(pd.get("enabled") or 0) else 1
+        presets.update_preset(con, preset_id, enabled=enabled)
+        con.commit()
+        pd["enabled"] = enabled
+    finally:
+        con.close()
+    return {"ok": True, "preset": pd}
+
+
+@app.delete("/api/admin/sv-push/presets/{preset_id}")
+def api_sv_push_presets_delete(request: Request, preset_id: int):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        row = con.execute("SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        pd = dict(row)
+        if (pd.get("channel") or "").strip().lower() != presets.CHANNEL_SV_NOTE:
+            raise HTTPException(403, "只能删除硅谷小纸条预设")
+        presets.delete_preset(con, preset_id)
+        con.commit()
+    finally:
+        con.close()
+    return {"ok": True, "preset": pd}
+
+
+@app.post("/api/admin/sv-push/preview")
+def api_sv_push_preview(request: Request, payload: dict):
+    auth.require_sv_push(request)
+    if not push_service.formal_enabled():
+        raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
+    con = db.connect()
+    try:
+        pids = _resolve_sv_push_preset_ids(con, payload.get("preset_ids"))
+        if not pids:
+            raise HTTPException(400, "没有可推送的硅谷预设")
+        result = push_service.preview_formal_push(
+            con,
+            audience={"kind": "company"},
+            content_kind="effective_presets",
+            preset_ids=pids,
+        )
+    finally:
+        con.close()
+    if result.get("ok"):
+        users = result.get("preview") or result.get("users") or []
+        result["sample_names"] = [
+            (u.get("display") or u.get("username") or "")
+            for u in users
+            if isinstance(u, dict)
+        ]
+        result["n_users"] = result.get("n_users") or len(users)
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
+@app.post("/api/admin/sv-push/send")
+def api_sv_push_send(request: Request, payload: dict):
+    cookie = auth.require_sv_push(request)
+    mode = (payload.get("mode") or "test").strip().lower()
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    try:
+        pids = _resolve_sv_push_preset_ids(con, payload.get("preset_ids"))
+        if not pids:
+            raise HTTPException(400, "没有可推送的硅谷预设")
+        card_title = push_service.PUSH_CARD_TITLE_SV
+        if mode == "test":
+            result = push_service.send_test_push(
+                con,
+                operator_user_id=(op or {}).get("id"),
+                content_kind="effective_presets",
+                preset_ids=pids,
+                card_title=card_title,
+                card_template="wathet",
+            )
+        elif mode == "formal":
+            if not push_service.formal_enabled():
+                raise HTTPException(403, "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）")
+            result = push_service.send_formal_push(
+                con,
+                operator_user_id=(op or {}).get("id"),
+                content_kind="effective_presets",
+                audience={"kind": "company"},
+                confirm_token=str(payload.get("confirm_token") or ""),
+                company_ack=bool(payload.get("company_ack")),
+                preset_ids=pids,
+                card_title=card_title,
+                card_template="wathet",
+            )
+        else:
+            raise HTTPException(400, "mode 需为 test 或 formal")
+        try:
+            con.commit()
+        except Exception:
+            pass
+        if mode == "test" and result.get("ok"):
+            sv_ids = set(pids)
+            recent = _filter_sv_logs(push_service.recent_logs(con, 10), sv_ids)
+            if recent:
+                result["log"] = recent[0]
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
+@app.get("/api/admin/sv-push/logs")
+def api_sv_push_logs(request: Request, limit: int = 40):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        sv_ids = _sv_preset_id_set(con)
+        logs = _filter_sv_logs(
+            push_service.recent_logs(con, max(80, int(limit or 40) * 2)),
+            sv_ids,
+        )[: max(1, min(100, int(limit or 40)))]
+    finally:
+        con.close()
+    return {"logs": logs}
+
+
 @app.get("/api/admin/hire-events")
 def api_admin_hire_events(
     request: Request, limit: int = 50, action_status: str = ""

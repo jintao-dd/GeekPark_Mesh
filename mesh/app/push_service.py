@@ -34,6 +34,7 @@ _USER_DEDUP_S_DEFAULT = 1800
 
 # 用户可见卡片：小纸条简报模板
 PUSH_CARD_TITLE = "Mesh 小纸条"
+PUSH_CARD_TITLE_SV = "硅谷小纸条"
 PUSH_BRIEF_TAIL = "塞你张小纸条——"
 PUSH_INTRO_LINE = "最近有这么几件事，八成跟你脱不开干系，展开看看："
 # 飞书 lark_md 会把「整行 --- / －－－」吃成短虚线 HR。
@@ -901,6 +902,7 @@ def _send_one_user(
     send_fn: SendFn,
     mode: str = "formal",
     card_template: str = "blue",
+    card_title: str | None = None,
     preset_ids: list[int] | None = None,
     answer_cache: dict | None = None,
     force_repush: bool = False,
@@ -1029,9 +1031,10 @@ def _send_one_user(
         body = wrap_push_body(str(display), body, con=con)
         degraded_reasons = list((build_meta or {}).get("degraded_reasons") or [])
 
+    title = (card_title or "").strip() or PUSH_CARD_TITLE
     card = feishu_cards.answer_card(
         display_text=body,
-        title=PUSH_CARD_TITLE,
+        title=title,
         template=card_template,
         query="",
     )
@@ -1102,6 +1105,8 @@ def send_formal_push(
     send_fn: SendFn | None = None,
     preset_ids: list[int] | None = None,
     force_repush: bool = False,
+    card_title: str | None = None,
+    card_template: str = "blue",
 ) -> dict[str, Any]:
     """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。
 
@@ -1168,7 +1173,8 @@ def send_formal_push(
             audience_kind=norm["kind"],
             send_fn=sender,
             mode="formal",
-            card_template="blue",
+            card_template=card_template or "blue",
+            card_title=card_title,
             preset_ids=pids,
             answer_cache=answer_cache,
             force_repush=bool(force_repush),
@@ -1221,6 +1227,8 @@ def send_test_push(
     custom_text: str = "",
     send_fn: SendFn | None = None,
     preset_ids: list[int] | None = None,
+    card_title: str | None = None,
+    card_template: str = "green",
 ) -> dict[str, Any]:
     """测试推送：收件人强制杜锦涛，忽略一切外部收件人参数。"""
     recipient = presets.lookup_test_recipient(con)
@@ -1251,7 +1259,8 @@ def send_test_push(
         audience_kind="test",
         send_fn=send_fn or feishu_api.send_message,
         mode="test",
-        card_template="green",
+        card_template=card_template or "green",
+        card_title=card_title,
         preset_ids=pids,
     )
     if one.get("ok"):

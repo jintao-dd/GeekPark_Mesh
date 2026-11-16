@@ -262,6 +262,7 @@ CREATE TABLE IF NOT EXISTS user_ask_presets(
   schedule_time TEXT,
   schedule_dow INTEGER,
   team_scope TEXT,
+  channel TEXT DEFAULT '',
   enabled INTEGER DEFAULT 1,
   created_by INTEGER,
   last_pushed_at TEXT,
@@ -270,6 +271,7 @@ CREATE TABLE IF NOT EXISTS user_ask_presets(
 );
 CREATE INDEX IF NOT EXISTS idx_presets_user ON user_ask_presets(user_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled);
+CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled);
 CREATE TABLE IF NOT EXISTS preset_push_log(
   id INTEGER PRIMARY KEY,
   preset_id INTEGER NOT NULL,
@@ -528,6 +530,7 @@ def migrate(con):
         ("preset_push_log", "content_kind", "TEXT"),
         ("preset_push_log", "preset_ids", "TEXT"),
         ("preset_push_log", "operator_user_id", "INTEGER"),
+        ("user_ask_presets", "channel", "TEXT DEFAULT ''"),
     ]
     if is_postgres():
         # 群聊监听表：旧库可能只有表无 msg_create_time
@@ -853,11 +856,13 @@ def migrate(con):
         """CREATE TABLE IF NOT EXISTS user_ask_presets(
           id INTEGER PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'user', user_id INTEGER, target_team TEXT,
           title TEXT NOT NULL, question_template TEXT NOT NULL, schedule TEXT DEFAULT 'manual',
-          schedule_time TEXT, schedule_dow INTEGER, team_scope TEXT, enabled INTEGER DEFAULT 1,
-          created_by INTEGER, last_pushed_at TEXT,
+          schedule_time TEXT, schedule_dow INTEGER, team_scope TEXT, channel TEXT DEFAULT '',
+          enabled INTEGER DEFAULT 1, created_by INTEGER, last_pushed_at TEXT,
           created_at TEXT DEFAULT (datetime('now')), updated_at TEXT)""",
         "CREATE INDEX IF NOT EXISTS idx_presets_user ON user_ask_presets(user_id, enabled)",
         "CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled)",
+        "CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled)",
+        "ALTER TABLE user_ask_presets ADD COLUMN channel TEXT DEFAULT ''",
         """CREATE TABLE IF NOT EXISTS preset_push_log(
           id INTEGER PRIMARY KEY, preset_id INTEGER NOT NULL, user_id INTEGER,
           answer_snippet TEXT, ok INTEGER DEFAULT 1, error TEXT,

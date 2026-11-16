@@ -11,10 +11,29 @@ from . import db
 PUSH_TEST_OPEN_ID = "ou_fd65363b8ed1e5ddb93dd56e86a35b9b"
 PUSH_TEST_DISPLAY = "杜锦涛"
 
+# 预设频道：空/缺省 = 普通 Ask/小纸条；sv_note = 硅谷小纸条（不进生效层）
+CHANNEL_DEFAULT = ""
+CHANNEL_SV_NOTE = "sv_note"
+
+
+def _is_default_channel(channel: Any) -> bool:
+    ch = (str(channel or "")).strip().lower()
+    return ch in ("", "ask", "default", "push")
+
+
+def _default_channel_sql(alias: str = "") -> str:
+    """仅普通小纸条/Ask 生效层：排除 sv_note 等专用频道。"""
+    col = f"{alias}.channel" if alias else "channel"
+    return (
+        f"(COALESCE({col}, '') = '' OR LOWER(TRIM(COALESCE({col}, ''))) "
+        f"IN ('ask', 'default', 'push'))"
+    )
+
 
 def _enabled_rows(con, where: str, args: tuple) -> list[dict]:
     rows = con.execute(
-        f"SELECT * FROM user_ask_presets WHERE enabled=1 AND ({where}) ORDER BY id",
+        f"SELECT * FROM user_ask_presets WHERE enabled=1 AND ({where}) "
+        f"AND {_default_channel_sql()} ORDER BY id",
         args,
     ).fetchall()
     return [dict(r) for r in rows]
@@ -110,6 +129,11 @@ def resolve_presets_for_push(
                 out.append(p)
 
     # 同标题 sibling：本用户个人 / 本部门 / 公司（显式勾选时不要求 enabled）
+    # 频道跟勾选题走：硅谷题不和普通小纸条互串
+    pick_channels = {
+        (str(p.get("channel") or "").strip().lower() or CHANNEL_DEFAULT)
+        for p in selected
+    }
     for title in titles:
         cands = con.execute(
             """SELECT * FROM user_ask_presets WHERE title=?
@@ -118,6 +142,11 @@ def resolve_presets_for_push(
         ).fetchall()
         for r in cands:
             p = dict(r)
+            pch = (str(p.get("channel") or "").strip().lower() or CHANNEL_DEFAULT)
+            if pch not in pick_channels and not (
+                _is_default_channel(pch) and any(_is_default_channel(c) for c in pick_channels)
+            ):
+                continue
             if not _preset_applies_to_user(p, user):
                 continue
             i = int(p["id"])
@@ -157,7 +186,7 @@ def list_push_pick_candidates(
         return []
     rows = con.execute(
         f"""SELECT * FROM user_ask_presets
-            WHERE {' OR '.join(clauses)}
+            WHERE ({' OR '.join(clauses)}) AND {_default_channel_sql()}
             ORDER BY scope, target_team, user_id, id""",
         tuple(args),
     ).fetchall()
@@ -210,6 +239,7 @@ def list_admin(
     target_team: str = "",
     user_id: int | None = None,
     include_disabled: bool = True,
+    channel: str | None = None,
 ) -> list[dict]:
     clauses: list[str] = []
     args: list[Any] = []
@@ -222,6 +252,15 @@ def list_admin(
     if user_id is not None:
         clauses.append("user_id=?")
         args.append(user_id)
+    if channel is None:
+        clauses.append(_default_channel_sql())
+    else:
+        ch = (channel or "").strip()
+        if _is_default_channel(ch):
+            clauses.append(_default_channel_sql())
+        else:
+            clauses.append("LOWER(TRIM(COALESCE(channel, '')))=?")
+            args.append(ch.lower())
     if not include_disabled:
         clauses.append("enabled=1")
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
@@ -230,6 +269,16 @@ def list_admin(
         tuple(args),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def list_sv_note_presets(con, *, include_disabled: bool = True) -> list[dict]:
+    """硅谷小纸条题池：公司 scope + channel=sv_note。"""
+    return list_admin(
+        con,
+        scope="company",
+        include_disabled=include_disabled,
+        channel=CHANNEL_SV_NOTE,
+    )
 
 
 def create_preset(
@@ -244,19 +293,23 @@ def create_preset(
     schedule_time: str = "09:00",
     schedule_dow: int | None = None,
     team_scope: str = "",
+    channel: str = "",
     created_by: int | None = None,
     enabled: int = 1,
 ) -> int:
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ch = (channel or "").strip()
     return db.insert_id(
         con,
         """INSERT INTO user_ask_presets(
            scope, user_id, target_team, title, question_template, schedule,
-           schedule_time, schedule_dow, team_scope, enabled, created_by, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           schedule_time, schedule_dow, team_scope, channel, enabled, created_by,
+           created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             scope, user_id, target_team or None, title, question_template, schedule,
-            schedule_time, schedule_dow, team_scope or None, int(enabled), created_by, now, now,
+            schedule_time, schedule_dow, team_scope or None, ch or None, int(enabled),
+            created_by, now, now,
         ),
     )
 
@@ -264,7 +317,7 @@ def create_preset(
 def update_preset(con, preset_id: int, **fields) -> bool:
     allowed = {
         "title", "question_template", "schedule", "schedule_time", "schedule_dow",
-        "team_scope", "enabled", "scope", "target_team", "user_id",
+        "team_scope", "enabled", "scope", "target_team", "user_id", "channel",
     }
     sets, vals = [], []
     for k, v in fields.items():
@@ -492,7 +545,8 @@ def run_due_pushes(con) -> int:
     now = datetime.datetime.now()
     n = 0
     preset_rows = con.execute(
-        "SELECT * FROM user_ask_presets WHERE enabled=1 AND schedule IN ('daily','weekly')"
+        "SELECT * FROM user_ask_presets WHERE enabled=1 AND schedule IN ('daily','weekly') "
+        f"AND {_default_channel_sql()}"
     ).fetchall()
     for p in preset_rows:
         pd = dict(p)

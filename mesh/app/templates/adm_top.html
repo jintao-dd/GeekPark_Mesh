@@ -16,6 +16,9 @@
       <a href="/admin/push/logs"{% if nav == 'push_logs' %} class="on"{% endif %}>推送记录</a>
       {% endif %}
       {% endif %}
+      {% if perms.sv_push %}
+      <a href="/admin/sv-push"{% if nav == 'sv_push' %} class="on"{% endif %}>硅谷小纸条</a>
+      {% endif %}
       {% if perms.sysadmin %}
       <a href="/admin/users"{% if nav == 'users' %} class="on"{% endif %}>账号</a>
       <a href="/admin/prompts"{% if nav == 'prompts' %} class="on"{% endif %}>提示词</a>

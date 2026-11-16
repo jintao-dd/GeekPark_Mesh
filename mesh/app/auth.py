@@ -48,6 +48,27 @@ def at_least(user, min_role: str) -> bool:
     return rank_of(user) >= ROLE_RANK.get(min_role, 99)
 
 
+# 硅谷小纸条：这些业务队 + owner 可配题/推送（可用 MESH_SV_PUSH_TEAMS 覆盖，逗号分隔）
+_SV_PUSH_TEAMS_DEFAULT = ("硅谷 BD 团队", "海外拓展")
+
+
+def sv_push_teams() -> set[str]:
+    raw = (os.environ.get("MESH_SV_PUSH_TEAMS") or "").strip()
+    if raw:
+        return {x.strip() for x in raw.split(",") if x.strip()}
+    return set(_SV_PUSH_TEAMS_DEFAULT)
+
+
+def can_sv_push(user) -> bool:
+    """硅谷小纸条页：owner 或硅谷相关业务队。"""
+    if not user:
+        return False
+    if role_of(user) == "owner":
+        return True
+    team = (user.get("team") or user.get("t") or "").strip()
+    return bool(team) and team in sv_push_teams()
+
+
 def perms(user) -> dict:
     """前端/模板能力开关；后端仍须 require() 再验一次。"""
     r = role_of(user)
@@ -66,6 +87,7 @@ def perms(user) -> dict:
         "publish": can_publish,
         "edm": is_owner,
         "push": is_owner,
+        "sv_push": can_sv_push(user),
         "sysadmin": is_owner,
         "raw_view": at_least(user, "admin"),
         "delete_draft": write,
@@ -157,6 +179,14 @@ def require(request: Request, min_role: str = "viewer"):
     if not s: raise HTTPException(status_code=401, detail="未登录")
     if ROLE_RANK.get(s["r"], 0) < ROLE_RANK[min_role]: raise HTTPException(status_code=403, detail="权限不足")
     return s
+
+
+def require_sv_push(request: Request):
+    """硅谷小纸条：已登录且 can_sv_push（队或 owner）。"""
+    s = require(request, "viewer")
+    if can_sv_push(s):
+        return s
+    raise HTTPException(status_code=403, detail="仅硅谷团队或 owner 可使用硅谷小纸条")
 
 
 def ask_user(con, session: dict | None) -> dict | None:
