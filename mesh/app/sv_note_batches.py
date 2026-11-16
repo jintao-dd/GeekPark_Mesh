@@ -6,12 +6,13 @@ import json
 import logging
 from typing import Any
 
-from . import db, presets, push_service
+from . import auth, db, presets, push_service
 from .agent import feishu_api, feishu_cards
 
 log = logging.getLogger("mesh.sv_note_batches")
 
-_SOURCE_CN = {"user": "个人", "company": "默认", "none": "无", "team": "部门"}
+_SOURCE_CN = {"user": "个人题", "company": "默认题", "none": "无题", "team": "部门题"}
+DEFAULT_PAGE_SIZE = 10
 
 
 def _now() -> str:
@@ -27,24 +28,37 @@ def _rows(con, sql: str, args: tuple = ()) -> list[dict]:
     return [dict(r) for r in con.execute(sql, args).fetchall()]
 
 
+def _sv_team_names() -> list[str]:
+    """收件范围：硅谷小纸条业务队（与 can_sv_push 一致）。"""
+    return sorted(auth.sv_push_teams())
+
+
+def _team_filter_sql() -> tuple[str, list[Any]]:
+    teams = _sv_team_names()
+    if not teams:
+        return "1=0", []
+    return f"team IN ({','.join('?' * len(teams))})", list(teams)
+
+
 def list_people(
     con,
     *,
     q: str = "",
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = DEFAULT_PAGE_SIZE,
 ) -> dict[str, Any]:
-    """Mesh users 分页 + 硅谷生效预设摘要。"""
+    """硅谷相关队 Mesh 用户分页 + 生效题摘要（非全公司）。"""
     page = max(1, int(page or 1))
-    page_size = max(1, min(100, int(page_size or 20)))
+    page_size = max(1, min(100, int(page_size or DEFAULT_PAGE_SIZE)))
     offset = (page - 1) * page_size
     q = (q or "").strip()
-    where = "1=1"
-    args: list[Any] = []
+    team_sql, team_args = _team_filter_sql()
+    where = team_sql
+    args: list[Any] = list(team_args)
     if q:
         like = f"%{q}%"
-        where = (
-            "(LOWER(COALESCE(display,'')) LIKE LOWER(?) "
+        where += (
+            " AND (LOWER(COALESCE(display,'')) LIKE LOWER(?) "
             "OR LOWER(COALESCE(username,'')) LIKE LOWER(?) "
             "OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?) "
             "OR LOWER(COALESCE(team,'')) LIKE LOWER(?))"
@@ -60,7 +74,7 @@ def list_people(
         con,
         f"""SELECT id, username, display, team, role, feishu_open_id FROM users
             WHERE {where}
-            ORDER BY id
+            ORDER BY team, id
             LIMIT ? OFFSET ?""",
         tuple(args + [page_size, offset]),
     )
@@ -85,13 +99,16 @@ def list_people(
                 "can_send": bool(oid) and bool(eff),
             }
         )
+    teams = _sv_team_names()
     return {
         "people": out,
         "page": page,
         "page_size": page_size,
         "total": total,
-        "pages": max(1, (total + page_size - 1) // page_size),
+        "pages": max(1, (total + page_size - 1) // page_size) if total else 1,
         "q": q,
+        "teams": teams,
+        "scope_label": " / ".join(teams) if teams else "（未配置业务队）",
     }
 
 
@@ -237,19 +254,21 @@ def list_drafts(
 
 
 def _load_users(con, user_ids: list[int] | None) -> list[dict]:
+    """显式 user_ids 优先；否则只加载硅谷相关队（避免全公司）。"""
     ids = presets._normalize_preset_ids(user_ids)
     if ids:
-        rows = _rows(
+        return _rows(
             con,
             f"""SELECT id, username, display, team, role, feishu_open_id FROM users
-                WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id""",
+                WHERE id IN ({','.join('?' * len(ids))}) ORDER BY team, id""",
             tuple(ids),
         )
-        return rows
+    team_sql, team_args = _team_filter_sql()
     return _rows(
         con,
-        """SELECT id, username, display, team, role, feishu_open_id FROM users
-           ORDER BY id""",
+        f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+            WHERE {team_sql} ORDER BY team, id""",
+        tuple(team_args),
     )
 
 

@@ -4014,7 +4014,9 @@ def sv_push_admin(request: Request):
         sv_ids = {int(r["id"]) for r in rows if int(r.get("id") or 0) > 0}
         logs = _filter_sv_logs(push_service.recent_logs(con, 80), sv_ids)[:40]
         batches = sv_note_batches.list_batches(con, limit=15)
-        people = sv_note_batches.list_people(con, page=1, page_size=20)
+        people = sv_note_batches.list_people(
+            con, page=1, page_size=sv_note_batches.DEFAULT_PAGE_SIZE
+        )
     finally:
         con.close()
     return templates.TemplateResponse(
@@ -4029,13 +4031,17 @@ def sv_push_admin(request: Request):
             people_boot=people,
             test_display=presets.PUSH_TEST_DISPLAY,
             formal_enabled=push_service.formal_enabled(),
+            sv_teams=sorted(auth.sv_push_teams()),
         ),
     )
 
 
 @app.get("/api/admin/sv-push/people")
 def api_sv_push_people(
-    request: Request, q: str = "", page: int = 1, page_size: int = 20
+    request: Request,
+    q: str = "",
+    page: int = 1,
+    page_size: int = 10,
 ):
     auth.require_sv_push(request)
     con = db.connect()
@@ -4129,7 +4135,9 @@ def api_sv_push_resolve(request: Request, user_id: int):
     return {
         "user": user,
         "source": src,
-        "source_label": {"user": "个人", "company": "默认", "none": "无"}.get(src, src),
+        "source_label": {"user": "个人题", "company": "默认题", "none": "无题"}.get(
+            src, src
+        ),
         "effective": eff,
         "personal_presets": personal,
     }
@@ -4319,7 +4327,7 @@ def api_sv_push_batches_generate(request: Request, payload: dict):
             require_review=require_review,
             created_by=(op or {}).get("id"),
             note=str(payload.get("note") or ""),
-            audience_kind=str(payload.get("audience_kind") or "company"),
+            audience_kind=str(payload.get("audience_kind") or "sv_teams"),
         )
         if result.get("ok"):
             con.commit()
