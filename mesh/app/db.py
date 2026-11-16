@@ -272,6 +272,42 @@ CREATE TABLE IF NOT EXISTS user_ask_presets(
 CREATE INDEX IF NOT EXISTS idx_presets_user ON user_ask_presets(user_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled);
 CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled);
+CREATE TABLE IF NOT EXISTS sv_note_batches(
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'draft',
+  require_review INTEGER NOT NULL DEFAULT 1,
+  audience_kind TEXT DEFAULT 'company',
+  user_ids_json TEXT,
+  n_total INTEGER DEFAULT 0,
+  n_pending INTEGER DEFAULT 0,
+  n_approved INTEGER DEFAULT 0,
+  n_rejected INTEGER DEFAULT 0,
+  n_sent INTEGER DEFAULT 0,
+  n_skipped INTEGER DEFAULT 0,
+  created_by INTEGER,
+  note TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sv_note_drafts(
+  id INTEGER PRIMARY KEY,
+  batch_id INTEGER NOT NULL,
+  user_id INTEGER,
+  feishu_open_id TEXT,
+  display TEXT,
+  team TEXT,
+  preset_ids TEXT,
+  question TEXT,
+  body_md TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  error TEXT,
+  message_id TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status);
+CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at);
 CREATE TABLE IF NOT EXISTS preset_push_log(
   id INTEGER PRIMARY KEY,
   preset_id INTEGER NOT NULL,
@@ -719,6 +755,13 @@ def migrate(con):
             except Exception:
                 pass
         try:
+            ensure_sv_note_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
             ensure_search_fts_schema(con)
         except Exception:
             try:
@@ -916,6 +959,40 @@ def migrate(con):
         "CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled)",
         "CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled)",
         "ALTER TABLE user_ask_presets ADD COLUMN channel TEXT DEFAULT ''",
+        """CREATE TABLE IF NOT EXISTS sv_note_batches(
+          id INTEGER PRIMARY KEY,
+          status TEXT NOT NULL DEFAULT 'draft',
+          require_review INTEGER NOT NULL DEFAULT 1,
+          audience_kind TEXT DEFAULT 'company',
+          user_ids_json TEXT,
+          n_total INTEGER DEFAULT 0,
+          n_pending INTEGER DEFAULT 0,
+          n_approved INTEGER DEFAULT 0,
+          n_rejected INTEGER DEFAULT 0,
+          n_sent INTEGER DEFAULT 0,
+          n_skipped INTEGER DEFAULT 0,
+          created_by INTEGER,
+          note TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT,
+          finished_at TEXT)""",
+        """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+          id INTEGER PRIMARY KEY,
+          batch_id INTEGER NOT NULL,
+          user_id INTEGER,
+          feishu_open_id TEXT,
+          display TEXT,
+          team TEXT,
+          preset_ids TEXT,
+          question TEXT,
+          body_md TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          error TEXT,
+          message_id TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT)""",
+        "CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at)",
         """CREATE TABLE IF NOT EXISTS preset_push_log(
           id INTEGER PRIMARY KEY, preset_id INTEGER NOT NULL, user_id INTEGER,
           answer_snippet TEXT, ok INTEGER DEFAULT 1, error TEXT,
@@ -996,8 +1073,99 @@ def migrate(con):
         set_setting(con, "schema_version", SCHEMA_VERSION)
     except Exception:
         pass
+    try:
+        ensure_sv_note_schema(con)
+    except Exception:
+        pass
     ensure_search_fts_schema(con)
     _maybe_normalize_issue_slugs(con)
+
+
+def ensure_sv_note_schema(con) -> None:
+    """硅谷小纸条批次/草稿表（SQLite + Postgres）。"""
+    if is_postgres():
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_batches(
+              id SERIAL PRIMARY KEY,
+              status TEXT NOT NULL DEFAULT 'draft',
+              require_review INTEGER NOT NULL DEFAULT 1,
+              audience_kind TEXT DEFAULT 'company',
+              user_ids_json TEXT,
+              n_total INTEGER DEFAULT 0,
+              n_pending INTEGER DEFAULT 0,
+              n_approved INTEGER DEFAULT 0,
+              n_rejected INTEGER DEFAULT 0,
+              n_sent INTEGER DEFAULT 0,
+              n_skipped INTEGER DEFAULT 0,
+              created_by INTEGER,
+              note TEXT,
+              created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+              updated_at TEXT,
+              finished_at TEXT)"""
+        )
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+              id SERIAL PRIMARY KEY,
+              batch_id INTEGER NOT NULL,
+              user_id INTEGER,
+              feishu_open_id TEXT,
+              display TEXT,
+              team TEXT,
+              preset_ids TEXT,
+              question TEXT,
+              body_md TEXT,
+              status TEXT NOT NULL DEFAULT 'pending',
+              error TEXT,
+              message_id TEXT,
+              created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+              updated_at TEXT)"""
+        )
+    else:
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_batches(
+              id INTEGER PRIMARY KEY,
+              status TEXT NOT NULL DEFAULT 'draft',
+              require_review INTEGER NOT NULL DEFAULT 1,
+              audience_kind TEXT DEFAULT 'company',
+              user_ids_json TEXT,
+              n_total INTEGER DEFAULT 0,
+              n_pending INTEGER DEFAULT 0,
+              n_approved INTEGER DEFAULT 0,
+              n_rejected INTEGER DEFAULT 0,
+              n_sent INTEGER DEFAULT 0,
+              n_skipped INTEGER DEFAULT 0,
+              created_by INTEGER,
+              note TEXT,
+              created_at TEXT DEFAULT (datetime('now')),
+              updated_at TEXT,
+              finished_at TEXT)"""
+        )
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+              id INTEGER PRIMARY KEY,
+              batch_id INTEGER NOT NULL,
+              user_id INTEGER,
+              feishu_open_id TEXT,
+              display TEXT,
+              team TEXT,
+              preset_ids TEXT,
+              question TEXT,
+              body_md TEXT,
+              status TEXT NOT NULL DEFAULT 'pending',
+              error TEXT,
+              message_id TEXT,
+              created_at TEXT DEFAULT (datetime('now')),
+              updated_at TEXT)"""
+        )
+    try:
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at)"
+        )
+    except Exception:
+        pass
 
 
 def _maybe_normalize_issue_slugs(con) -> None:

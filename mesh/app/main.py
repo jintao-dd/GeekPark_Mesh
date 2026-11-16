@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 BASE = Path(__file__).resolve().parent
 load_dotenv(BASE.parent / ".env")
 from . import db, ingest, llm, auth, edm, edm_job, embed_job, merge, pipeline, preview_job, qa_structured, search, tokenize
-from . import ask_engine, ask_scope, conversation, presets, push_service, chunk_index, embeddings, retriever, ask_turn, ask_query, ask_concurrency, ask_rate, job_store, ask_analysis
+from . import ask_engine, ask_scope, conversation, presets, push_service, chunk_index, embeddings, retriever, ask_turn, ask_query, ask_concurrency, ask_rate, job_store, ask_analysis, sv_note_batches
 import time
 
 _ASK_CACHE: dict[str, tuple[float, dict]] = {}
@@ -4002,12 +4002,19 @@ def sv_push_admin(request: Request):
     auth.require_sv_push(request)
     con = db.connect()
     try:
+        db.ensure_sv_note_schema(con)
+        try:
+            con.commit()
+        except Exception:
+            pass
         company = presets.list_sv_note_presets(
             con, include_disabled=True, scope="company"
         )
         rows = presets.list_sv_note_presets(con, include_disabled=True)
         sv_ids = {int(r["id"]) for r in rows if int(r.get("id") or 0) > 0}
         logs = _filter_sv_logs(push_service.recent_logs(con, 80), sv_ids)[:40]
+        batches = sv_note_batches.list_batches(con, limit=15)
+        people = sv_note_batches.list_people(con, page=1, page_size=20)
     finally:
         con.close()
     return templates.TemplateResponse(
@@ -4018,10 +4025,28 @@ def sv_push_admin(request: Request):
             company_presets=company,
             presets=company,
             logs=logs,
+            batches=batches,
+            people_boot=people,
             test_display=presets.PUSH_TEST_DISPLAY,
             formal_enabled=push_service.formal_enabled(),
         ),
     )
+
+
+@app.get("/api/admin/sv-push/people")
+def api_sv_push_people(
+    request: Request, q: str = "", page: int = 1, page_size: int = 20
+):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        db.ensure_sv_note_schema(con)
+        out = sv_note_batches.list_people(
+            con, q=q, page=page, page_size=page_size
+        )
+    finally:
+        con.close()
+    return out
 
 
 @app.get("/api/admin/sv-push/presets")
@@ -4151,6 +4176,73 @@ def api_sv_push_presets_create(request: Request, payload: dict):
     return {"ok": True, "id": pid, "preset": dict(row) if row else None}
 
 
+@app.patch("/api/admin/sv-push/presets/{preset_id}")
+async def api_sv_push_presets_patch(request: Request, preset_id: int):
+    auth.require_sv_push(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    con = db.connect()
+    try:
+        row = con.execute(
+            "SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+        pd = dict(row)
+        if (pd.get("channel") or "").strip().lower() != presets.CHANNEL_SV_NOTE:
+            raise HTTPException(403, "只能修改硅谷小纸条预设")
+        fields = {}
+        if "title" in body and str(body.get("title") or "").strip():
+            fields["title"] = str(body.get("title") or "").strip()
+        if "question" in body or "question_template" in body:
+            q = str(
+                body.get("question") or body.get("question_template") or ""
+            ).strip()
+            if not q:
+                raise HTTPException(400, "问题不能为空")
+            fields["question_template"] = q
+        if "enabled" in body:
+            fields["enabled"] = 1 if int(body.get("enabled") or 0) else 0
+        if not fields:
+            raise HTTPException(400, "没有可更新字段")
+        presets.update_preset(con, preset_id, **fields)
+        con.commit()
+        row2 = con.execute(
+            "SELECT * FROM user_ask_presets WHERE id=?", (preset_id,)
+        ).fetchone()
+    finally:
+        con.close()
+    return {"ok": True, "preset": dict(row2) if row2 else None}
+
+
+@app.post("/api/admin/sv-push/presets/batch-assign")
+def api_sv_push_presets_batch_assign(request: Request, payload: dict):
+    cookie = auth.require_sv_push(request)
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    try:
+        result = sv_note_batches.batch_assign_presets(
+            con,
+            user_ids=payload.get("user_ids") or [],
+            title=str(payload.get("title") or ""),
+            question_template=str(
+                payload.get("question") or payload.get("question_template") or ""
+            ),
+            created_by=(op or {}).get("id"),
+            enabled=1 if int(payload.get("enabled") if payload.get("enabled") is not None else 1) else 0,
+        )
+        if result.get("ok"):
+            con.commit()
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
 @app.post("/api/admin/sv-push/presets/{preset_id}/toggle")
 async def api_sv_push_presets_toggle(request: Request, preset_id: int):
     auth.require_sv_push(request)
@@ -4197,6 +4289,110 @@ def api_sv_push_presets_delete(request: Request, preset_id: int):
     finally:
         con.close()
     return {"ok": True, "preset": pd}
+
+
+@app.get("/api/admin/sv-push/batches")
+def api_sv_push_batches_list(request: Request, limit: int = 15):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        db.ensure_sv_note_schema(con)
+        rows = sv_note_batches.list_batches(con, limit=limit)
+    finally:
+        con.close()
+    return {"batches": rows}
+
+
+@app.post("/api/admin/sv-push/batches/generate")
+def api_sv_push_batches_generate(request: Request, payload: dict):
+    cookie = auth.require_sv_push(request)
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    try:
+        db.ensure_sv_note_schema(con)
+        require_review = True
+        if "require_review" in payload:
+            require_review = bool(payload.get("require_review"))
+        result = sv_note_batches.generate_batch(
+            con,
+            user_ids=payload.get("user_ids"),
+            require_review=require_review,
+            created_by=(op or {}).get("id"),
+            note=str(payload.get("note") or ""),
+            audience_kind=str(payload.get("audience_kind") or "company"),
+        )
+        if result.get("ok"):
+            con.commit()
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
+@app.get("/api/admin/sv-push/batches/{batch_id}")
+def api_sv_push_batch_get(
+    request: Request,
+    batch_id: int,
+    status: str = "",
+    page: int = 1,
+    page_size: int = 30,
+):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        batch = sv_note_batches.get_batch(con, batch_id)
+        if not batch:
+            raise HTTPException(404, "批次不存在")
+        drafts = sv_note_batches.list_drafts(
+            con, batch_id, status=status, page=page, page_size=page_size
+        )
+    finally:
+        con.close()
+    return {"batch": batch, **drafts}
+
+
+@app.post("/api/admin/sv-push/batches/{batch_id}/decide")
+def api_sv_push_batch_decide(request: Request, batch_id: int, payload: dict):
+    auth.require_sv_push(request)
+    con = db.connect()
+    try:
+        result = sv_note_batches.decide_drafts(
+            con,
+            batch_id,
+            draft_ids=payload.get("draft_ids"),
+            action=str(payload.get("action") or "approve"),
+            all_pending=bool(payload.get("all_pending")),
+        )
+        if result.get("ok"):
+            con.commit()
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
+
+
+@app.post("/api/admin/sv-push/batches/{batch_id}/send")
+def api_sv_push_batch_send(request: Request, batch_id: int, payload: dict):
+    cookie = auth.require_sv_push(request)
+    mode = str(payload.get("mode") or "formal").strip().lower()
+    if mode == "formal":
+        if not bool(payload.get("company_ack")):
+            raise HTTPException(400, "正式发送需 company_ack=true")
+    con = db.connect()
+    op = auth.ask_user(con, cookie)
+    try:
+        result = sv_note_batches.send_approved(
+            con,
+            batch_id,
+            operator_user_id=(op or {}).get("id"),
+            mode=mode,
+        )
+        if result.get("ok"):
+            con.commit()
+    finally:
+        con.close()
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
 
 
 @app.post("/api/admin/sv-push/preview")

@@ -1,0 +1,638 @@
+"""硅谷小纸条：批次生成 → 审核 → 只发 approved。"""
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+from typing import Any
+
+from . import db, presets, push_service
+from .agent import feishu_api, feishu_cards
+
+log = logging.getLogger("mesh.sv_note_batches")
+
+_SOURCE_CN = {"user": "个人", "company": "默认", "none": "无", "team": "部门"}
+
+
+def _now() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _row(con, sql: str, args: tuple = ()) -> dict | None:
+    r = con.execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def _rows(con, sql: str, args: tuple = ()) -> list[dict]:
+    return [dict(r) for r in con.execute(sql, args).fetchall()]
+
+
+def list_people(
+    con,
+    *,
+    q: str = "",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """Mesh users 分页 + 硅谷生效预设摘要。"""
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    offset = (page - 1) * page_size
+    q = (q or "").strip()
+    where = "1=1"
+    args: list[Any] = []
+    if q:
+        like = f"%{q}%"
+        where = (
+            "(LOWER(COALESCE(display,'')) LIKE LOWER(?) "
+            "OR LOWER(COALESCE(username,'')) LIKE LOWER(?) "
+            "OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?) "
+            "OR LOWER(COALESCE(team,'')) LIKE LOWER(?))"
+        )
+        args.extend([like, like, like, like])
+    total = int(
+        con.execute(f"SELECT COUNT(*) AS n FROM users WHERE {where}", tuple(args)).fetchone()[
+            "n"
+        ]
+        or 0
+    )
+    users = _rows(
+        con,
+        f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+            WHERE {where}
+            ORDER BY id
+            LIMIT ? OFFSET ?""",
+        tuple(args + [page_size, offset]),
+    )
+    out = []
+    for u in users:
+        eff, src = presets.resolve_sv_effective_presets(con, u)
+        personal = presets.list_sv_note_presets(
+            con, include_disabled=True, scope="user", user_id=int(u["id"])
+        )
+        titles = [str(p.get("title") or "") for p in eff]
+        oid = (u.get("feishu_open_id") or "").strip()
+        out.append(
+            {
+                **u,
+                "has_open_id": bool(oid),
+                "effective_source": src,
+                "effective_label": _SOURCE_CN.get(src, src),
+                "effective_n": len(eff),
+                "effective_titles": titles,
+                "personal_n": len(personal),
+                "personal_presets": personal,
+                "can_send": bool(oid) and bool(eff),
+            }
+        )
+    return {
+        "people": out,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": max(1, (total + page_size - 1) // page_size),
+        "q": q,
+    }
+
+
+def batch_assign_presets(
+    con,
+    *,
+    user_ids: list[int],
+    title: str,
+    question_template: str,
+    created_by: int | None = None,
+    enabled: int = 1,
+) -> dict[str, Any]:
+    """多选用户写入相同个人硅谷预设（同标题则更新题面，否则新建）。"""
+    title = (title or "").strip()
+    question = (question_template or "").strip()
+    ids = presets._normalize_preset_ids(user_ids)
+    if not title or not question:
+        return {"ok": False, "error": "标题与问题不能为空"}
+    if not ids:
+        return {"ok": False, "error": "未选择用户"}
+    updated = 0
+    created = 0
+    missing: list[int] = []
+    for uid in ids:
+        row = con.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+        if not row:
+            missing.append(uid)
+            continue
+        existing = con.execute(
+            """SELECT id FROM user_ask_presets
+               WHERE channel=? AND scope='user' AND user_id=? AND title=?
+               ORDER BY id LIMIT 1""",
+            (presets.CHANNEL_SV_NOTE, uid, title),
+        ).fetchone()
+        if existing:
+            presets.update_preset(
+                con,
+                int(existing["id"]),
+                question_template=question,
+                enabled=int(enabled),
+            )
+            updated += 1
+        else:
+            presets.create_preset(
+                con,
+                title=title,
+                question_template=question,
+                scope="user",
+                user_id=uid,
+                channel=presets.CHANNEL_SV_NOTE,
+                schedule="manual",
+                created_by=created_by,
+                enabled=int(enabled),
+            )
+            created += 1
+    return {
+        "ok": True,
+        "created": created,
+        "updated": updated,
+        "missing": missing[:20],
+        "n_users": len(ids),
+    }
+
+
+def _refresh_batch_counts(con, batch_id: int) -> dict:
+    rows = _rows(
+        con,
+        "SELECT status, COUNT(*) AS n FROM sv_note_drafts WHERE batch_id=? GROUP BY status",
+        (batch_id,),
+    )
+    counts = {str(r["status"]): int(r["n"] or 0) for r in rows}
+    total = sum(counts.values())
+    vals = (
+        counts.get("pending", 0),
+        counts.get("approved", 0),
+        counts.get("rejected", 0),
+        counts.get("sent", 0),
+        counts.get("skipped", 0) + counts.get("failed", 0),
+        total,
+        _now(),
+        batch_id,
+    )
+    con.execute(
+        """UPDATE sv_note_batches SET
+           n_pending=?, n_approved=?, n_rejected=?, n_sent=?, n_skipped=?,
+           n_total=?, updated_at=?
+           WHERE id=?""",
+        vals,
+    )
+    return get_batch(con, batch_id) or {}
+
+
+def get_batch(con, batch_id: int) -> dict | None:
+    return _row(con, "SELECT * FROM sv_note_batches WHERE id=?", (int(batch_id),))
+
+
+def list_batches(con, *, limit: int = 20) -> list[dict]:
+    lim = max(1, min(50, int(limit or 20)))
+    return _rows(
+        con,
+        "SELECT * FROM sv_note_batches ORDER BY id DESC LIMIT ?",
+        (lim,),
+    )
+
+
+def list_drafts(
+    con,
+    batch_id: int,
+    *,
+    status: str = "",
+    page: int = 1,
+    page_size: int = 30,
+) -> dict[str, Any]:
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 30)))
+    offset = (page - 1) * page_size
+    st = (status or "").strip()
+    where = "batch_id=?"
+    args: list[Any] = [int(batch_id)]
+    if st:
+        where += " AND status=?"
+        args.append(st)
+    total = int(
+        con.execute(
+            f"SELECT COUNT(*) AS n FROM sv_note_drafts WHERE {where}", tuple(args)
+        ).fetchone()["n"]
+        or 0
+    )
+    drafts = _rows(
+        con,
+        f"""SELECT * FROM sv_note_drafts WHERE {where}
+            ORDER BY id LIMIT ? OFFSET ?""",
+        tuple(args + [page_size, offset]),
+    )
+    return {
+        "drafts": drafts,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": max(1, (total + page_size - 1) // page_size),
+        "status": st,
+    }
+
+
+def _load_users(con, user_ids: list[int] | None) -> list[dict]:
+    ids = presets._normalize_preset_ids(user_ids)
+    if ids:
+        rows = _rows(
+            con,
+            f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+                WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id""",
+            tuple(ids),
+        )
+        return rows
+    return _rows(
+        con,
+        """SELECT id, username, display, team, role, feishu_open_id FROM users
+           ORDER BY id""",
+    )
+
+
+def generate_batch(
+    con,
+    *,
+    user_ids: list[int] | None = None,
+    require_review: bool = True,
+    created_by: int | None = None,
+    note: str = "",
+    audience_kind: str = "company",
+) -> dict[str, Any]:
+    """对受众按硅谷生效预设成文，写入草稿；默认进入 reviewing。"""
+    users = _load_users(con, user_ids)
+    if not users:
+        return {"ok": False, "error": "受众为空"}
+    bid = db.insert_id(
+        con,
+        """INSERT INTO sv_note_batches(
+           status, require_review, audience_kind, user_ids_json,
+           created_by, note, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (
+            "generating",
+            1 if require_review else 0,
+            (audience_kind or "company").strip() or "company",
+            json.dumps(presets._normalize_preset_ids(user_ids or []), ensure_ascii=False),
+            created_by,
+            (note or "")[:500],
+            _now(),
+            _now(),
+        ),
+    )
+    answer_cache: dict = {}
+    n_ok = 0
+    n_skip = 0
+    for u in users:
+        display = u.get("display") or u.get("username") or f"user#{u.get('id')}"
+        oid = (u.get("feishu_open_id") or "").strip()
+        eff, src = presets.resolve_sv_effective_presets(con, u)
+        if not eff:
+            db.insert_id(
+                con,
+                """INSERT INTO sv_note_drafts(
+                   batch_id, user_id, feishu_open_id, display, team,
+                   preset_ids, question, body_md, status, error, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    bid,
+                    u.get("id"),
+                    oid,
+                    display,
+                    u.get("team") or "",
+                    "",
+                    "",
+                    "",
+                    "skipped",
+                    "无硅谷生效预设",
+                    _now(),
+                    _now(),
+                ),
+            )
+            n_skip += 1
+            continue
+        if not oid:
+            # 仍生成正文便于审核预览，但标记不可发
+            body, used_ids, err, _meta = push_service._build_body_from_presets(
+                con, u, eff, answer_cache=answer_cache
+            )
+            qs = "\n".join(presets.render_question(p, u) for p in eff)
+            db.insert_id(
+                con,
+                """INSERT INTO sv_note_drafts(
+                   batch_id, user_id, feishu_open_id, display, team,
+                   preset_ids, question, body_md, status, error, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    bid,
+                    u.get("id"),
+                    "",
+                    display,
+                    u.get("team") or "",
+                    ",".join(str(x) for x in used_ids),
+                    qs,
+                    body or "",
+                    "skipped",
+                    err or "无 feishu_open_id，不可发送",
+                    _now(),
+                    _now(),
+                ),
+            )
+            n_skip += 1
+            continue
+        body, used_ids, err, _meta = push_service._build_body_from_presets(
+            con, u, eff, answer_cache=answer_cache
+        )
+        qs = "\n".join(presets.render_question(p, u) for p in eff)
+        if err or not (body or "").strip():
+            db.insert_id(
+                con,
+                """INSERT INTO sv_note_drafts(
+                   batch_id, user_id, feishu_open_id, display, team,
+                   preset_ids, question, body_md, status, error, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    bid,
+                    u.get("id"),
+                    oid,
+                    display,
+                    u.get("team") or "",
+                    ",".join(str(x) for x in used_ids),
+                    qs,
+                    "",
+                    "skipped",
+                    err or "成文失败",
+                    _now(),
+                    _now(),
+                ),
+            )
+            n_skip += 1
+            continue
+        wrapped = push_service.wrap_push_body(str(display), body, con=con)
+        status = "pending"
+        db.insert_id(
+            con,
+            """INSERT INTO sv_note_drafts(
+               batch_id, user_id, feishu_open_id, display, team,
+               preset_ids, question, body_md, status, error, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                bid,
+                u.get("id"),
+                oid,
+                display,
+                u.get("team") or "",
+                ",".join(str(x) for x in used_ids),
+                qs,
+                wrapped,
+                status,
+                "",
+                _now(),
+                _now(),
+            ),
+        )
+        n_ok += 1
+        log.info(
+            "sv draft batch=%s user=%s src=%s presets=%s",
+            bid,
+            u.get("id"),
+            src,
+            used_ids,
+        )
+
+    batch_status = "reviewing"
+    if not require_review:
+        # 免审：可审草稿直接标 approved，仍需显式 send
+        con.execute(
+            """UPDATE sv_note_drafts SET status='approved', updated_at=?
+               WHERE batch_id=? AND status='pending'""",
+            (_now(), bid),
+        )
+        batch_status = "ready"
+    con.execute(
+        "UPDATE sv_note_batches SET status=?, updated_at=? WHERE id=?",
+        (batch_status, _now(), bid),
+    )
+    batch = _refresh_batch_counts(con, bid)
+    return {
+        "ok": True,
+        "batch_id": bid,
+        "batch": batch,
+        "n_generated": n_ok,
+        "n_skipped": n_skip,
+        "require_review": bool(require_review),
+    }
+
+
+def decide_drafts(
+    con,
+    batch_id: int,
+    *,
+    draft_ids: list[int] | None = None,
+    action: str = "approve",
+    all_pending: bool = False,
+) -> dict[str, Any]:
+    action = (action or "").strip().lower()
+    if action not in ("approve", "reject"):
+        return {"ok": False, "error": "action 需为 approve 或 reject"}
+    batch = get_batch(con, batch_id)
+    if not batch:
+        return {"ok": False, "error": "批次不存在"}
+    new_status = "approved" if action == "approve" else "rejected"
+    ids = presets._normalize_preset_ids(draft_ids)
+    if all_pending:
+        con.execute(
+            """UPDATE sv_note_drafts SET status=?, updated_at=?
+               WHERE batch_id=? AND status='pending'""",
+            (new_status, _now(), int(batch_id)),
+        )
+    elif ids:
+        con.execute(
+            f"""UPDATE sv_note_drafts SET status=?, updated_at=?
+                WHERE batch_id=? AND status='pending'
+                  AND id IN ({','.join('?' * len(ids))})""",
+            tuple([new_status, _now(), int(batch_id)] + ids),
+        )
+    else:
+        return {"ok": False, "error": "未指定草稿"}
+    batch = _refresh_batch_counts(con, int(batch_id))
+    # 若还有 pending 保持 reviewing；否则 ready
+    if int(batch.get("n_pending") or 0) == 0 and batch.get("status") in (
+        "reviewing",
+        "generating",
+        "ready",
+    ):
+        con.execute(
+            "UPDATE sv_note_batches SET status='ready', updated_at=? WHERE id=?",
+            (_now(), int(batch_id)),
+        )
+        batch = get_batch(con, int(batch_id)) or batch
+    return {"ok": True, "batch": batch, "action": action}
+
+
+def send_approved(
+    con,
+    batch_id: int,
+    *,
+    operator_user_id: int | None = None,
+    mode: str = "formal",
+    send_fn=None,
+    force_test_only: bool = False,
+) -> dict[str, Any]:
+    """只发送 status=approved 的草稿。
+
+    mode=test：硬闸只发杜锦涛（若其草稿在批内）；formal：发全部 approved。
+    """
+    batch = get_batch(con, batch_id)
+    if not batch:
+        return {"ok": False, "error": "批次不存在"}
+    mode = (mode or "formal").strip().lower()
+    if mode not in ("test", "formal"):
+        return {"ok": False, "error": "mode 需为 test 或 formal"}
+    if mode == "formal" and not push_service.formal_enabled():
+        return {"ok": False, "error": "正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）"}
+
+    drafts = _rows(
+        con,
+        """SELECT * FROM sv_note_drafts
+           WHERE batch_id=? AND status='approved'
+           ORDER BY id""",
+        (int(batch_id),),
+    )
+    if mode == "test" or force_test_only:
+        drafts = [
+            d
+            for d in drafts
+            if (d.get("feishu_open_id") or "").strip() == presets.PUSH_TEST_OPEN_ID
+            or (d.get("display") or "") == presets.PUSH_TEST_DISPLAY
+        ]
+        # 若批内没有测试收件人草稿，用测试账号包装第一条 approved 试发
+        if not drafts:
+            any_approved = _row(
+                con,
+                """SELECT * FROM sv_note_drafts
+                   WHERE batch_id=? AND status='approved' AND TRIM(COALESCE(body_md,''))!=''
+                   ORDER BY id LIMIT 1""",
+                (int(batch_id),),
+            )
+            if not any_approved:
+                return {"ok": False, "error": "没有可试发的已通过草稿"}
+            drafts = [dict(any_approved)]
+            drafts[0]["feishu_open_id"] = presets.PUSH_TEST_OPEN_ID
+            drafts[0]["display"] = presets.PUSH_TEST_DISPLAY
+            drafts[0]["_test_redirect"] = True
+
+    if not drafts:
+        return {"ok": False, "error": "没有 status=approved 的草稿可发"}
+
+    sender = send_fn or feishu_api.send_message
+    con.execute(
+        "UPDATE sv_note_batches SET status='sending', updated_at=? WHERE id=?",
+        (_now(), int(batch_id)),
+    )
+    sent = 0
+    failed = 0
+    details: list[dict] = []
+    for d in drafts:
+        oid = (d.get("feishu_open_id") or "").strip()
+        body = (d.get("body_md") or "").strip()
+        display = d.get("display") or ""
+        if not oid or not body:
+            failed += 1
+            con.execute(
+                """UPDATE sv_note_drafts SET status='failed', error=?, updated_at=?
+                   WHERE id=?""",
+                ("缺 open_id 或正文", _now(), int(d["id"])),
+            )
+            details.append({"draft_id": d["id"], "ok": False, "error": "缺 open_id 或正文"})
+            continue
+        # 测试硬闸
+        if mode == "test":
+            oid = presets.PUSH_TEST_OPEN_ID
+            display = presets.PUSH_TEST_DISPLAY
+        card = feishu_cards.answer_card(
+            display_text=body,
+            title=push_service.PUSH_CARD_TITLE_SV,
+            template="wathet",
+            query="",
+        )
+        try:
+            sent_msg = sender(
+                receive_id=oid,
+                receive_id_type="open_id",
+                msg_type="interactive",
+                content=card,
+            )
+            mid = str((sent_msg or {}).get("message_id") or "")
+            if d.get("_test_redirect"):
+                # 试发借用他人正文，不改原草稿状态
+                presets.insert_push_log(
+                    con,
+                    preset_id=0,
+                    user_id=None,
+                    answer_snippet=body,
+                    ok=1,
+                    error="sv_note_test_redirect",
+                    mode="test",
+                    feishu_open_id=oid,
+                    receive_display=display,
+                    message_id=mid,
+                    audience_kind="test",
+                    content_kind="sv_note_batch",
+                    preset_ids=str(d.get("preset_ids") or ""),
+                    operator_user_id=operator_user_id,
+                )
+            else:
+                con.execute(
+                    """UPDATE sv_note_drafts SET status='sent', message_id=?, error='',
+                       updated_at=? WHERE id=?""",
+                    (mid, _now(), int(d["id"])),
+                )
+                presets.insert_push_log(
+                    con,
+                    preset_id=int(str(d.get("preset_ids") or "0").split(",")[0] or 0),
+                    user_id=d.get("user_id"),
+                    answer_snippet=body,
+                    ok=1,
+                    error="",
+                    mode=mode,
+                    feishu_open_id=oid,
+                    receive_display=display,
+                    message_id=mid,
+                    audience_kind="sv_batch",
+                    content_kind="sv_note_batch",
+                    preset_ids=str(d.get("preset_ids") or ""),
+                    operator_user_id=operator_user_id,
+                )
+            sent += 1
+            details.append({"draft_id": d["id"], "ok": True, "message_id": mid})
+        except Exception as e:
+            failed += 1
+            err = str(e)[:300]
+            if not d.get("_test_redirect"):
+                con.execute(
+                    """UPDATE sv_note_drafts SET status='failed', error=?, updated_at=?
+                       WHERE id=?""",
+                    (err, _now(), int(d["id"])),
+                )
+            details.append({"draft_id": d["id"], "ok": False, "error": err})
+
+    batch = _refresh_batch_counts(con, int(batch_id))
+    done = int(batch.get("n_pending") or 0) == 0 and int(batch.get("n_approved") or 0) == 0
+    con.execute(
+        """UPDATE sv_note_batches SET status=?, finished_at=?, updated_at=? WHERE id=?""",
+        ("done" if done else "ready", _now() if done else None, _now(), int(batch_id)),
+    )
+    batch = get_batch(con, int(batch_id)) or batch
+    return {
+        "ok": sent > 0,
+        "batch": batch,
+        "n_sent": sent,
+        "n_failed": failed,
+        "mode": mode,
+        "details": details[:50],
+        "error": None if sent else "全部发送失败",
+    }

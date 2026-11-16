@@ -1,39 +1,46 @@
 {% extends "base.html" %}{% block title %}硅谷小纸条 · GeekPark Mesh{% endblock %}
 {% block head %}
 <style>
-.adm.sv-page{max-width:960px}
-.sv-lead{margin:0 0 14px;max-width:760px;color:var(--ink3);font-size:14px;line-height:1.65}
-.sv-warn{display:block;margin:0 0 16px;padding:10px 14px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13.5px;line-height:1.5}
-.sv-ok,.sv-err{display:none;margin:0 0 14px;padding:8px 12px;border-radius:10px;font-size:13px}
-.sv-ok{background:#F4FAEC;color:#3F6E14}
-.sv-err{background:#FEF3F2;color:#B42318}
+.adm.sv-page{max-width:1180px}
+.sv-lead{margin:0 0 12px;max-width:820px;color:var(--ink3);font-size:14px;line-height:1.65}
+.sv-warn{display:block;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13.5px;line-height:1.5}
+.sv-ok,.sv-err{display:none;margin:0 0 12px;padding:8px 12px;border-radius:10px;font-size:13px}
+.sv-ok{background:#F4FAEC;color:#3F6E14}.sv-err{background:#FEF3F2;color:#B42318}
 .sv-ok.show,.sv-err.show{display:inline-block}
-.sv-sec{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:18px}
+.sv-sec{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:16px}
 .sv-sec h2{margin:0 0 6px;font-size:16px}
-.sv-sec .hint{margin:0 0 12px;font-size:13px;color:var(--ink3);line-height:1.55}
+.sv-sec .hint{margin:0 0 10px;font-size:13px;color:var(--ink3);line-height:1.55}
 .sv-grid{display:grid;gap:10px}
 @media(min-width:720px){.sv-grid.cols-2{grid-template-columns:1fr 1fr}}
-.sv-grid label{font-size:12.5px;color:var(--ink3);display:flex;flex-direction:column;gap:4px}
-.sv-grid input,.sv-grid select,.sv-grid textarea{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px}
-.sv-grid textarea{min-height:72px;resize:vertical}
-.sv-row{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.sv-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin-top:10px}
+.sv-grid label,.sv-field{font-size:12.5px;color:var(--ink3);display:flex;flex-direction:column;gap:4px}
+.sv-grid input,.sv-grid select,.sv-grid textarea,.sv-field input,.sv-field select,.sv-field textarea{
+  border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px}
+.sv-grid textarea,.sv-field textarea{min-height:64px;resize:vertical}
+.sv-row{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sv-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin-top:8px}
 .sv-table{width:100%;border-collapse:collapse;font-size:13.5px}
-.sv-table th,.sv-table td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.sv-table th,.sv-table td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .sv-table th{font-size:12px;color:var(--ink3);font-weight:700;background:#FAFCF7;white-space:nowrap}
 .sv-table tr:last-child td{border-bottom:0}
 .sv-table .muted{color:var(--ink3);font-size:12px}
-.sv-table .q{white-space:pre-wrap;word-break:break-word;max-width:480px}
+.sv-table .q{white-space:pre-wrap;word-break:break-word;max-width:360px}
 .sv-acts{display:flex;flex-wrap:wrap;gap:6px}
-.sv-acts .btn{padding:5px 11px;font-size:12.5px}
+.sv-acts .btn{padding:5px 10px;font-size:12.5px}
 .sv-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;background:#F3F4F6;color:var(--ink2)}
 .sv-tag.on{background:#ECFDF3;color:#166534}
 .sv-tag.off{background:#FEF3F2;color:#B42318}
+.sv-tag.warn{background:#FFF7ED;color:#C2410C}
 .btn.is-busy{opacity:.55;pointer-events:none}
 .btn.is-muted{opacity:.72}
-.sv-pick{display:flex;flex-wrap:wrap;gap:8px}
-.sv-pick label{display:flex;align-items:flex-start;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:13px;max-width:100%;cursor:pointer;background:#FAFCF7}
-.sv-pick .pq{color:var(--ink3);font-size:12px;margin-top:2px;white-space:pre-wrap}
+.sv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#FAFCF7;margin-top:10px}
+.sv-drawer{display:none;margin-top:12px;padding:12px;border:1px dashed var(--line);border-radius:12px;background:#FCFDF9}
+.sv-drawer.show{display:block}
+.sv-body{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;max-height:220px;overflow:auto;background:#FAFCF7;border-radius:8px;padding:8px}
+.sv-pager{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--ink3)}
+.sv-tabs{display:flex;gap:8px;margin:0 0 10px}
+.sv-tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.sv-tabs button.on{background:#ECFDF3;border-color:#86EFAC}
+details.sv-fold>summary{cursor:pointer;font-weight:700;font-size:15px;margin-bottom:8px}
 </style>
 {% endblock %}
 {% block body %}
@@ -42,94 +49,138 @@
   data-formal="{{ 1 if formal_enabled else 0 }}">
 {% with nav='sv_push' %}{% include "adm_top.html" %}{% endwith %}
 <h1>硅谷小纸条</h1>
-<p class="sv-lead">推送时按<strong>个人预设优先</strong>；某人没有个人题时，走下方<strong>默认预设</strong>。卡片标题为「硅谷小纸条」，与普通小纸条题池分开。</p>
-<p class="sv-warn">测试推送固定发给 <b>{{ test_display }}</b>。正式推送默认全员，需开闸并预览确认。</p>
+<p class="sv-lead">全员列表运营：个人预设优先，否则走默认。生成草稿后先审 AI 正文，通过再发飞书。能进本页即可审核。</p>
+<p class="sv-warn">测试发送硬闸仅 <b>{{ test_display }}</b>。正式发送需开闸并勾确认。</p>
 <p class="sv-ok" id="sv-flash-ok"></p>
 <p class="sv-err" id="sv-flash-err"></p>
 
-<section class="sv-sec" id="company">
-  <h2>默认预设（全员兜底）</h2>
-  <p class="hint">没有个人题的人会用这里的题。变量：<code>{user}</code> <code>{team}</code> <code>{today}</code></p>
-  <form id="form-company" class="sv-grid cols-2" data-scope="company">
+<details class="sv-sec sv-fold" open>
+  <summary>默认预设（全员兜底）</summary>
+  <p class="hint">无人个人题时用这里。变量：<code>{user}</code> <code>{team}</code> <code>{today}</code></p>
+  <form id="form-company" class="sv-grid cols-2">
     <label>标题<input name="title" required placeholder="例如：本周交叉名单"></label>
-    <label>启用
-      <select name="enabled"><option value="1" selected>启用</option><option value="0">停用</option></select>
-    </label>
-    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required placeholder="列出硅谷侧与国内各队本周交叉接触的公司或人"></textarea></label>
-    <div class="sv-row" style="grid-column:1/-1">
-      <button class="btn pri" type="submit">新增默认预设</button>
-    </div>
+    <label>启用<select name="enabled"><option value="1" selected>启用</option><option value="0">停用</option></select></label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+    <div class="sv-row" style="grid-column:1/-1"><button class="btn pri" type="submit">新增默认</button></div>
   </form>
   <div class="sv-table-wrap">
     <table class="sv-table"><thead><tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr></thead>
       <tbody id="tbody-company"></tbody>
     </table>
   </div>
-</section>
+</details>
 
-<section class="sv-sec" id="user">
-  <h2>个人预设</h2>
-  <p class="hint">搜人后可为某人单独配题；有个人题时<strong>不再用默认</strong>。</p>
-  <form id="form-user-search" class="sv-row" style="margin-top:0">
-    <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3);flex:1;min-width:200px">搜人
-      <input id="user-q" placeholder="显示名 / 用户名 / open_id" autocomplete="off">
+<section class="sv-sec" id="people">
+  <h2>全员列表</h2>
+  <p class="hint">勾选多人可批量设相同个人题；也可生成勾选人的草稿。不勾选生成 = 全员。</p>
+  <form id="form-people-search" class="sv-row" style="margin-top:0">
+    <label class="sv-field" style="flex:1;min-width:200px">搜人 / 部门
+      <input id="people-q" placeholder="显示名 / 用户名 / open_id / 部门">
     </label>
     <button class="btn" type="submit">搜索</button>
+    <button class="btn" type="button" id="btn-people-reload">刷新</button>
   </form>
-  <p class="hint" id="user-search-hint" style="margin-top:10px;display:none"></p>
-  <div class="sv-table-wrap" id="user-hits-wrap" style="display:none">
-    <table class="sv-table"><thead><tr><th>用户</th><th>部门</th><th>当前生效</th><th>操作</th></tr></thead>
-      <tbody id="tbody-user-hits"></tbody>
+  <div class="sv-bar" id="batch-bar">
+    <span class="muted">已选 <b id="sel-count">0</b> 人</span>
+    <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
+    <button class="btn" type="button" id="btn-sel-clear">清空</button>
+    <button class="btn pri" type="button" id="btn-batch-assign">多选设相同预设</button>
+    <button class="btn pri" type="button" id="btn-gen-selected">生成草稿（勾选/全员）</button>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink3)">
+      <input type="checkbox" id="require-review" checked> 需要人工审核后再发
+    </label>
+  </div>
+  <div id="assign-drawer" class="sv-drawer">
+    <p class="hint" style="margin-top:0">将下列题面写入所选用户的<strong>个人预设</strong>（同标题则更新）。</p>
+    <div class="sv-grid cols-2">
+      <label>标题<input id="assign-title" placeholder="交叉名单"></label>
+      <label style="grid-column:1/-1">问题模板<textarea id="assign-question"></textarea></label>
+    </div>
+    <div class="sv-row">
+      <button class="btn pri" type="button" id="btn-assign-save">写入所选人</button>
+      <button class="btn" type="button" id="btn-assign-cancel">取消</button>
+    </div>
+  </div>
+  <div class="sv-table-wrap">
+    <table class="sv-table">
+      <thead><tr>
+        <th></th><th>用户</th><th>部门</th><th>飞书</th><th>生效</th><th>预设摘要</th><th>操作</th>
+      </tr></thead>
+      <tbody id="tbody-people"></tbody>
     </table>
   </div>
-  <div id="user-focus-wrap" style="display:none">
-    <p class="hint" style="margin-top:14px">正在配置：<b id="focus-user-name"></b>（<span id="focus-user-team"></span>）· 当前生效 <b id="focus-source-label"></b></p>
-    <form id="form-user" class="sv-grid cols-2" data-scope="user">
-      <input type="hidden" name="user_id" id="focus-user-id" value="">
-      <label>标题<input name="title" required></label>
-      <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+  <div class="sv-pager">
+    <button class="btn" type="button" id="btn-prev">上一页</button>
+    <span id="page-label">1 / 1</span>
+    <button class="btn" type="button" id="btn-next">下一页</button>
+    <span id="total-label" class="muted"></span>
+  </div>
+  <div id="person-drawer" class="sv-drawer">
+    <p class="hint" style="margin-top:0">正在编辑：<b id="edit-name"></b> · 当前生效 <b id="edit-source"></b></p>
+    <form id="form-person-preset" class="sv-grid cols-2">
+      <input type="hidden" id="edit-user-id" value="">
+      <label>标题<input name="title" id="edit-title" required></label>
+      <label style="grid-column:1/-1">问题模板<textarea name="question_template" id="edit-question" required></textarea></label>
       <div class="sv-row" style="grid-column:1/-1">
-        <button class="btn pri" type="submit">新增个人预设</button>
+        <button class="btn pri" type="submit">保存为个人预设</button>
+        <button class="btn" type="button" id="btn-person-close">关闭</button>
       </div>
     </form>
     <div class="sv-table-wrap">
-      <table class="sv-table"><thead><tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody id="tbody-user"></tbody>
+      <table class="sv-table"><thead><tr><th>ID</th><th>个人题</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="tbody-person-presets"></tbody>
       </table>
     </div>
   </div>
 </section>
 
-<section class="sv-sec" id="send">
-  <h2>推送</h2>
-  <p class="hint"><strong>不勾选</strong>＝每人按「个人优先，否则默认」成文。勾选后按所选题推（仍可按同标题对齐个人题）。</p>
-  <div id="sv-pick-list" class="sv-pick" style="margin-bottom:12px"></div>
-  <p class="hint" id="sv-pick-empty" style="display:none">暂无默认预设，请先在上方新增。</p>
+<section class="sv-sec" id="review">
+  <h2>审核队列</h2>
+  <p class="hint">先看 AI 正文，通过后再发。正式发送需确认全员影响范围。</p>
   <div class="sv-row" style="margin-top:0">
-    <button class="btn pri" type="button" id="btn-sv-test">测试推送（仅 {{ test_display }}）</button>
-    <span class="muted">正式推送：{% if formal_enabled %}已开闸{% else %}未开闸（MESH_PUSH_FORMAL_ENABLED）{% endif %}</span>
-  </div>
-  {% if formal_enabled %}
-  <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
-    <p class="hint" style="margin:0 0 10px">正式受众固定为<strong>全员</strong>。步骤：预览 → 勾确认 → 正式推送。</p>
-    <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:10px">
-      <input type="checkbox" id="sv-company-ack"> 我确认影响范围为全员
+    <label class="sv-field">批次
+      <select id="batch-select"><option value="">选择批次</option></select>
     </label>
-    <div class="sv-row" style="margin-top:0">
-      <button class="btn" type="button" id="btn-sv-preview">预览受众</button>
-      <button class="btn pri is-muted" type="button" id="btn-sv-formal" title="请先预览">正式推送（请先预览）</button>
-      <span class="muted" id="sv-preview-summary"></span>
-    </div>
-    <p class="hint" id="sv-preview-list" style="display:none;margin-top:10px"></p>
+    <button class="btn" type="button" id="btn-batch-reload">刷新批次</button>
+    <button class="btn" type="button" id="btn-approve-all">全部通过 pending</button>
+    <button class="btn" type="button" id="btn-reject-all">全部驳回 pending</button>
+    <button class="btn pri" type="button" id="btn-send-test">测试发送通过稿</button>
+    {% if formal_enabled %}
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" id="formal-ack"> 确认正式发送影响全员
+    </label>
+    <button class="btn pri" type="button" id="btn-send-formal">正式发送已通过</button>
+    {% else %}
+    <span class="muted">正式发送未开闸</span>
+    {% endif %}
   </div>
-  {% endif %}
+  <p class="hint" id="batch-summary" style="margin-top:8px"></p>
+  <div class="sv-tabs">
+    <button type="button" class="on" data-st="">全部</button>
+    <button type="button" data-st="pending">待审</button>
+    <button type="button" data-st="approved">已通过</button>
+    <button type="button" data-st="rejected">已驳回</button>
+    <button type="button" data-st="sent">已发送</button>
+    <button type="button" data-st="skipped">跳过</button>
+  </div>
+  <div class="sv-table-wrap">
+    <table class="sv-table">
+      <thead><tr><th>人</th><th>题</th><th>正文预览</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="tbody-drafts"></tbody>
+    </table>
+  </div>
+  <div class="sv-pager">
+    <button class="btn" type="button" id="btn-draft-prev">上一页</button>
+    <span id="draft-page-label">1 / 1</span>
+    <button class="btn" type="button" id="btn-draft-next">下一页</button>
+  </div>
 </section>
 
 <section class="sv-sec" id="logs">
   <h2>最近推送记录</h2>
   <div class="sv-table-wrap">
     <table class="sv-table"><thead><tr><th>时间</th><th>模式</th><th>收件人</th><th>结果</th><th>摘要</th></tr></thead>
-      <tbody id="tbody-sv-logs"></tbody>
+      <tbody id="tbody-logs"></tbody>
     </table>
   </div>
 </section>
@@ -137,6 +188,8 @@
 <script type="application/json" id="sv-boot">{{ {
   'company_presets': company_presets,
   'logs': logs or [],
+  'batches': batches or [],
+  'people_boot': people_boot or {},
   'test_display': test_display,
   'formal_enabled': 1 if formal_enabled else 0,
 }|tojson }}</script>
@@ -146,14 +199,21 @@
   try { boot = JSON.parse(document.getElementById('sv-boot').textContent || '{}'); } catch (e) { boot = {}; }
   var state = {
     company: boot.company_presets || [],
-    userHits: [],
-    focusUser: null,
-    userPresets: [],
-    focusSource: '无',
-    logs: boot.logs || [],
+    people: (boot.people_boot && boot.people_boot.people) || [],
+    page: (boot.people_boot && boot.people_boot.page) || 1,
+    pages: (boot.people_boot && boot.people_boot.pages) || 1,
+    total: (boot.people_boot && boot.people_boot.total) || 0,
+    q: '',
     selected: {},
-    confirmToken: '',
-    previewN: 0,
+    editUser: null,
+    editPresets: [],
+    batches: boot.batches || [],
+    batchId: 0,
+    drafts: [],
+    draftPage: 1,
+    draftPages: 1,
+    draftStatus: '',
+    logs: boot.logs || [],
   };
 
   function esc(s){
@@ -187,298 +247,410 @@
     }
     return data;
   }
-  function pickedIds(){
+  function selIds(){
     return Object.keys(state.selected).filter(function(k){ return state.selected[k]; })
-      .map(function(k){ return parseInt(k, 10); }).filter(Boolean);
+      .map(function(k){ return parseInt(k,10); }).filter(Boolean);
   }
-  function statusTag(en){
-    return '<span class="sv-tag '+(en?'on':'off')+'">'+(en?'启用':'停用')+'</span>';
+  function statusTag(en){ return '<span class="sv-tag '+(en?'on':'off')+'">'+(en?'启用':'停用')+'</span>'; }
+  function draftTag(st){
+    var map = {pending:'warn', approved:'on', rejected:'off', sent:'on', skipped:'', failed:'off'};
+    return '<span class="sv-tag '+(map[st]||'')+'">'+esc(st||'')+'</span>';
   }
-  function actBtns(p){
-    var en = Number(p.enabled) ? 1 : 0;
-    return '<div class="sv-acts">'
-      + '<button type="button" class="btn js-toggle" data-id="'+p.id+'" data-enabled="'+(en?0:1)+'">'+(en?'停用':'启用')+'</button>'
-      + '<button type="button" class="btn js-del" data-id="'+p.id+'" data-title="'+esc(p.title||'')+'">删除</button>'
-      + '</div>';
-  }
-  function renderPresetRows(tb, rows, emptyCols){
-    if (!rows.length) {
-      tb.innerHTML = '<tr><td colspan="'+emptyCols+'" class="muted" style="padding:20px">暂无</td></tr>';
+
+  function renderCompany(){
+    var tb = document.getElementById('tbody-company');
+    if (!state.company.length) {
+      tb.innerHTML = '<tr><td colspan="4" class="muted" style="padding:16px">尚无默认预设</td></tr>';
       return;
     }
-    tb.innerHTML = rows.map(function(p){
+    tb.innerHTML = state.company.map(function(p){
+      var en = Number(p.enabled)?1:0;
       return '<tr><td class="muted">#'+p.id+'</td>'
         + '<td><b>'+esc(p.title)+'</b><div class="q muted">'+esc(p.question_template)+'</div></td>'
-        + '<td>'+statusTag(Number(p.enabled))+'</td><td>'+actBtns(p)+'</td></tr>';
+        + '<td>'+statusTag(en)+'</td><td><div class="sv-acts">'
+        + '<button type="button" class="btn js-c-edit" data-id="'+p.id+'">改</button>'
+        + '<button type="button" class="btn js-c-tog" data-id="'+p.id+'" data-en="'+(en?0:1)+'">'+(en?'停用':'启用')+'</button>'
+        + '<button type="button" class="btn js-c-del" data-id="'+p.id+'" data-title="'+esc(p.title||'')+'">删</button>'
+        + '</div></td></tr>';
     }).join('');
   }
-  function renderCompany(){
-    renderPresetRows(document.getElementById('tbody-company'), state.company, 4);
-    var pick = document.getElementById('sv-pick-list');
-    var empty = document.getElementById('sv-pick-empty');
-    if (!state.company.length) {
-      pick.innerHTML = '';
-      empty.style.display = '';
+  function renderPeople(){
+    document.getElementById('sel-count').textContent = String(selIds().length);
+    document.getElementById('page-label').textContent = state.page+' / '+state.pages;
+    document.getElementById('total-label').textContent = '共 '+state.total+' 人';
+    var tb = document.getElementById('tbody-people');
+    if (!state.people.length) {
+      tb.innerHTML = '<tr><td colspan="7" class="muted" style="padding:16px">无匹配用户</td></tr>';
       return;
     }
-    empty.style.display = 'none';
-    pick.innerHTML = state.company.map(function(p){
-      var checked = state.selected[p.id] ? ' checked' : '';
-      return '<label><input type="checkbox" class="js-pick" data-id="'+p.id+'"'+checked+'>'
-        + '<span><b>'+esc(p.title)+'</b>'
-        + (Number(p.enabled)?'':' <span class="sv-tag off">停用</span>')
-        + '<div class="pq">'+esc(p.question_template)+'</div></span></label>';
-    }).join('');
-  }
-  function renderUserHits(){
-    var wrap = document.getElementById('user-hits-wrap');
-    var hint = document.getElementById('user-search-hint');
-    var tb = document.getElementById('tbody-user-hits');
-    hint.style.display = 'none';
-    if (!state.userHits.length) {
-      wrap.style.display = 'none';
-      return;
-    }
-    wrap.style.display = '';
-    tb.innerHTML = state.userHits.map(function(u){
-      return '<tr><td><b>'+esc(u.display||u.username)+'</b><div class="muted">'+esc(u.username||'')+'</div></td>'
+    tb.innerHTML = state.people.map(function(u){
+      var checked = state.selected[u.id] ? ' checked' : '';
+      var titles = (u.effective_titles||[]).join(' · ') || '—';
+      return '<tr><td><input type="checkbox" class="js-sel" data-id="'+u.id+'"'+checked+'></td>'
+        + '<td><b>'+esc(u.display||u.username)+'</b><div class="muted">'+esc(u.username||'')+'</div></td>'
         + '<td>'+esc(u.team||'')+'</td>'
-        + '<td>'+esc(u.effective_label||'')+' · '+(u.effective_n||0)+' 题</td>'
-        + '<td><button type="button" class="btn js-focus" data-id="'+u.id+'">配置</button></td></tr>';
+        + '<td>'+(u.has_open_id?'<span class="sv-tag on">有</span>':'<span class="sv-tag off">无</span>')+'</td>'
+        + '<td>'+esc(u.effective_label||'')+' · '+(u.effective_n||0)+'</td>'
+        + '<td class="muted">'+esc(titles)+'</td>'
+        + '<td><button type="button" class="btn js-edit" data-id="'+u.id+'">设预设</button></td></tr>';
     }).join('');
   }
-  function renderFocus(){
-    var wrap = document.getElementById('user-focus-wrap');
-    if (!state.focusUser) { wrap.style.display = 'none'; return; }
-    wrap.style.display = '';
-    document.getElementById('focus-user-name').textContent = state.focusUser.display || state.focusUser.username || '';
-    document.getElementById('focus-user-team').textContent = state.focusUser.team || '无部门';
-    document.getElementById('focus-source-label').textContent = state.focusSource || '无';
-    document.getElementById('focus-user-id').value = state.focusUser.id || '';
-    renderPresetRows(document.getElementById('tbody-user'), state.userPresets, 4);
+  function renderPersonDrawer(){
+    var box = document.getElementById('person-drawer');
+    if (!state.editUser) { box.classList.remove('show'); return; }
+    box.classList.add('show');
+    document.getElementById('edit-name').textContent = state.editUser.display || state.editUser.username || '';
+    document.getElementById('edit-source').textContent = state.editUser.effective_label || '';
+    document.getElementById('edit-user-id').value = state.editUser.id;
+    var tb = document.getElementById('tbody-person-presets');
+    if (!state.editPresets.length) {
+      tb.innerHTML = '<tr><td colspan="4" class="muted">尚无个人题（将走默认）</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.editPresets.map(function(p){
+      var en = Number(p.enabled)?1:0;
+      return '<tr><td class="muted">#'+p.id+'</td>'
+        + '<td><b>'+esc(p.title)+'</b><div class="q muted">'+esc(p.question_template)+'</div></td>'
+        + '<td>'+statusTag(en)+'</td><td><div class="sv-acts">'
+        + '<button type="button" class="btn js-p-edit" data-id="'+p.id+'">改</button>'
+        + '<button type="button" class="btn js-p-tog" data-id="'+p.id+'" data-en="'+(en?0:1)+'">'+(en?'停用':'启用')+'</button>'
+        + '<button type="button" class="btn js-p-del" data-id="'+p.id+'">删</button>'
+        + '</div></td></tr>';
+    }).join('');
+  }
+  function renderBatches(){
+    var sel = document.getElementById('batch-select');
+    var cur = String(state.batchId || '');
+    sel.innerHTML = '<option value="">选择批次</option>' + state.batches.map(function(b){
+      return '<option value="'+b.id+'"'+(String(b.id)===cur?' selected':'')+'>#'+b.id+' · '+esc(b.status)+' · 待'+(b.n_pending||0)+'/过'+(b.n_approved||0)+'/发'+(b.n_sent||0)+'</option>';
+    }).join('');
+  }
+  function renderDrafts(){
+    document.getElementById('draft-page-label').textContent = state.draftPage+' / '+state.draftPages;
+    var b = state.batches.find(function(x){ return Number(x.id)===Number(state.batchId); });
+    var sum = document.getElementById('batch-summary');
+    if (b) {
+      sum.textContent = '批次 #'+b.id+' · '+b.status+' · 总'+(b.n_total||0)
+        +' 待审'+(b.n_pending||0)+' 通过'+(b.n_approved||0)+' 驳回'+(b.n_rejected||0)
+        +' 已发'+(b.n_sent||0)+' 跳过'+(b.n_skipped||0)
+        + (Number(b.require_review)?' · 需审核':' · 免审已标通过');
+    } else sum.textContent = '';
+    var tb = document.getElementById('tbody-drafts');
+    if (!state.batchId) {
+      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:16px">先生成或选择批次</td></tr>';
+      return;
+    }
+    if (!state.drafts.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:16px">该筛选下无草稿</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.drafts.map(function(d){
+      var body = String(d.body_md||d.error||'').slice(0, 500);
+      return '<tr><td><b>'+esc(d.display||'')+'</b><div class="muted">#'+(d.user_id||'')+'</div></td>'
+        + '<td class="q muted">'+esc(String(d.question||'').slice(0,160))+'</td>'
+        + '<td><div class="sv-body">'+esc(body)+'</div></td>'
+        + '<td>'+draftTag(d.status)+(d.error?'<div class="muted">'+esc(d.error)+'</div>':'')+'</td>'
+        + '<td><div class="sv-acts">'
+        + (d.status==='pending' ? '<button type="button" class="btn js-ap" data-id="'+d.id+'">通过</button><button type="button" class="btn js-rj" data-id="'+d.id+'">驳回</button>' : '')
+        + '</div></td></tr>';
+    }).join('');
   }
   function renderLogs(){
-    var tb = document.getElementById('tbody-sv-logs');
+    var tb = document.getElementById('tbody-logs');
     if (!state.logs.length) {
-      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:20px">暂无记录</td></tr>';
+      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:16px">暂无</td></tr>';
       return;
     }
     tb.innerHTML = state.logs.map(function(L){
-      var ok = Number(L.ok) ? 1 : 0;
-      var snip = String(L.answer_snippet || L.error || '').slice(0, 120);
-      return '<tr><td class="muted">'+esc(L.pushed_at||'')+'</td>'
-        + '<td>'+esc(L.mode||'')+'</td>'
+      var ok = Number(L.ok)?1:0;
+      return '<tr><td class="muted">'+esc(L.pushed_at||'')+'</td><td>'+esc(L.mode||'')+'</td>'
         + '<td>'+esc(L.receive_display||L.feishu_open_id||'')+'</td>'
-        + '<td>'+(ok?'成功':'失败')+(L.error?' <span class="muted">'+esc(L.error)+'</span>':'')+'</td>'
-        + '<td class="muted">'+esc(snip)+'</td></tr>';
+        + '<td>'+(ok?'成功':'失败')+'</td><td class="muted">'+esc(String(L.answer_snippet||L.error||'').slice(0,120))+'</td></tr>';
     }).join('');
   }
-  function resetFormal(){
-    state.confirmToken = '';
-    state.previewN = 0;
-    var btn = document.getElementById('btn-sv-formal');
-    var sum = document.getElementById('sv-preview-summary');
-    var list = document.getElementById('sv-preview-list');
-    if (btn) { btn.classList.add('is-muted'); btn.title = '请先预览'; btn.textContent = '正式推送（请先预览）'; }
-    if (sum) sum.textContent = '';
-    if (list) { list.style.display = 'none'; list.textContent = ''; }
+
+  async function loadPeople(page){
+    var data = await api('/api/admin/sv-push/people?q='+encodeURIComponent(state.q||'')+'&page='+(page||1)+'&page_size=20');
+    state.people = data.people || [];
+    state.page = data.page || 1;
+    state.pages = data.pages || 1;
+    state.total = data.total || 0;
+    renderPeople();
+  }
+  async function loadBatches(){
+    var data = await api('/api/admin/sv-push/batches?limit=20');
+    state.batches = data.batches || [];
+    renderBatches();
+  }
+  async function loadDrafts(page){
+    if (!state.batchId) { state.drafts=[]; renderDrafts(); return; }
+    var data = await api('/api/admin/sv-push/batches/'+state.batchId+'?status='+encodeURIComponent(state.draftStatus||'')+'&page='+(page||1)+'&page_size=20');
+    state.drafts = data.drafts || [];
+    state.draftPage = data.page || 1;
+    state.draftPages = data.pages || 1;
+    if (data.batch) {
+      state.batches = state.batches.map(function(b){ return Number(b.id)===Number(data.batch.id)?data.batch:b; });
+      if (!state.batches.some(function(b){ return Number(b.id)===Number(data.batch.id); })) state.batches = [data.batch].concat(state.batches);
+    }
+    renderBatches();
+    renderDrafts();
   }
 
   document.getElementById('form-company').addEventListener('submit', async function(ev){
     ev.preventDefault();
     var fd = new FormData(ev.target);
     try {
-      var data = await api('/api/admin/sv-push/presets', {
-        method: 'POST',
-        body: {
-          scope: 'company',
-          title: fd.get('title'),
-          question_template: fd.get('question_template'),
-          enabled: parseInt(fd.get('enabled'), 10) ? 1 : 0,
-        }
-      });
-      if (data.preset) state.company = [data.preset].concat(state.company.filter(function(p){ return p.id !== data.preset.id; }));
-      ev.target.reset();
-      ev.target.querySelector('[name=enabled]').value = '1';
-      renderCompany();
-      flash(true, '已新增默认预设 #'+(data.id||''));
-    } catch (e) { flash(false, e.message || String(e)); }
+      var data = await api('/api/admin/sv-push/presets', { method:'POST', body:{
+        scope:'company', title:fd.get('title'), question_template:fd.get('question_template'),
+        enabled: parseInt(fd.get('enabled'),10)?1:0
+      }});
+      if (data.preset) state.company = [data.preset].concat(state.company.filter(function(p){ return p.id!==data.preset.id; }));
+      ev.target.reset(); ev.target.querySelector('[name=enabled]').value='1';
+      renderCompany(); flash(true, '已新增默认 #'+(data.id||''));
+    } catch(e){ flash(false, e.message||String(e)); }
   });
-
-  document.getElementById('form-user-search').addEventListener('submit', async function(ev){
-    ev.preventDefault();
-    var q = (document.getElementById('user-q').value || '').trim();
-    var hint = document.getElementById('user-search-hint');
-    if (!q) { flash(false, '请输入搜人关键词'); return; }
-    try {
-      var data = await api('/api/admin/sv-push/users?q='+encodeURIComponent(q));
-      state.userHits = data.users || [];
-      if (!state.userHits.length) {
-        hint.style.display = '';
-        hint.textContent = '未找到「'+q+'」。请确认对方已在 Mesh 账号里建档。';
-        document.getElementById('user-hits-wrap').style.display = 'none';
-      } else {
-        hint.style.display = 'none';
-        renderUserHits();
-      }
-    } catch (e) { flash(false, e.message || String(e)); }
-  });
-
-  document.getElementById('tbody-user-hits').addEventListener('click', async function(ev){
-    var t = ev.target.closest('.js-focus');
+  document.getElementById('tbody-company').addEventListener('click', async function(ev){
+    var t = ev.target.closest('.js-c-tog, .js-c-del, .js-c-edit');
     if (!t) return;
-    var id = parseInt(t.getAttribute('data-id'), 10);
+    var id = parseInt(t.getAttribute('data-id'),10);
+    try {
+      if (t.classList.contains('js-c-tog')) {
+        var en = parseInt(t.getAttribute('data-en'),10)?1:0;
+        var data = await api('/api/admin/sv-push/presets/'+id+'/toggle', {method:'POST', body:{enabled:en}});
+        if (data.preset) state.company = state.company.map(function(p){ return p.id===id?data.preset:p; });
+        renderCompany(); flash(true, en?'已启用':'已停用');
+      } else if (t.classList.contains('js-c-del')) {
+        if (!window.confirm('删除默认预设？')) return;
+        await api('/api/admin/sv-push/presets/'+id, {method:'DELETE'});
+        state.company = state.company.filter(function(p){ return p.id!==id; });
+        renderCompany(); flash(true, '已删除');
+      } else {
+        var p = state.company.find(function(x){ return x.id===id; });
+        if (!p) return;
+        var title = window.prompt('标题', p.title||'');
+        if (title==null) return;
+        var q = window.prompt('问题模板', p.question_template||'');
+        if (q==null) return;
+        var data2 = await api('/api/admin/sv-push/presets/'+id, {method:'PATCH', body:{title:title, question_template:q}});
+        if (data2.preset) state.company = state.company.map(function(x){ return x.id===id?data2.preset:x; });
+        renderCompany(); flash(true, '已更新');
+      }
+    } catch(e){ flash(false, e.message||String(e)); }
+  });
+
+  document.getElementById('form-people-search').addEventListener('submit', async function(ev){
+    ev.preventDefault();
+    state.q = (document.getElementById('people-q').value||'').trim();
+    try { await loadPeople(1); } catch(e){ flash(false, e.message||String(e)); }
+  });
+  document.getElementById('btn-people-reload').addEventListener('click', async function(){
+    try { await loadPeople(state.page); flash(true,'已刷新'); } catch(e){ flash(false, e.message||String(e)); }
+  });
+  document.getElementById('btn-prev').addEventListener('click', async function(){ if (state.page>1) try{ await loadPeople(state.page-1);}catch(e){flash(false,e.message||String(e));} });
+  document.getElementById('btn-next').addEventListener('click', async function(){ if (state.page<state.pages) try{ await loadPeople(state.page+1);}catch(e){flash(false,e.message||String(e));} });
+  document.getElementById('tbody-people').addEventListener('change', function(ev){
+    var t = ev.target.closest('.js-sel');
+    if (!t) return;
+    var id = parseInt(t.getAttribute('data-id'),10);
+    if (t.checked) state.selected[id]=true; else delete state.selected[id];
+    document.getElementById('sel-count').textContent = String(selIds().length);
+  });
+  document.getElementById('btn-sel-all-page').addEventListener('click', function(){
+    state.people.forEach(function(u){ state.selected[u.id]=true; });
+    renderPeople();
+  });
+  document.getElementById('btn-sel-clear').addEventListener('click', function(){
+    state.selected = {}; renderPeople();
+  });
+  document.getElementById('btn-batch-assign').addEventListener('click', function(){
+    if (!selIds().length) { flash(false,'请先勾选用户'); return; }
+    document.getElementById('assign-drawer').classList.add('show');
+  });
+  document.getElementById('btn-assign-cancel').addEventListener('click', function(){
+    document.getElementById('assign-drawer').classList.remove('show');
+  });
+  document.getElementById('btn-assign-save').addEventListener('click', async function(){
+    var ids = selIds();
+    var title = (document.getElementById('assign-title').value||'').trim();
+    var q = (document.getElementById('assign-question').value||'').trim();
+    if (!ids.length) { flash(false,'未选人'); return; }
+    try {
+      var data = await api('/api/admin/sv-push/presets/batch-assign', {method:'POST', body:{
+        user_ids: ids, title: title, question_template: q
+      }});
+      document.getElementById('assign-drawer').classList.remove('show');
+      await loadPeople(state.page);
+      flash(true, '已写入：新建 '+(data.created||0)+' · 更新 '+(data.updated||0));
+    } catch(e){ flash(false, e.message||String(e)); }
+  });
+
+  document.getElementById('tbody-people').addEventListener('click', async function(ev){
+    var t = ev.target.closest('.js-edit');
+    if (!t) return;
+    var id = parseInt(t.getAttribute('data-id'),10);
     try {
       var data = await api('/api/admin/sv-push/resolve?user_id='+id);
-      state.focusUser = data.user;
-      state.userPresets = data.personal_presets || [];
-      state.focusSource = data.source_label || data.source || '无';
-      renderFocus();
-      flash(true, '已选中 '+(state.focusUser.display||state.focusUser.username));
-    } catch (e) { flash(false, e.message || String(e)); }
+      state.editUser = Object.assign({}, data.user, {effective_label: data.source_label});
+      state.editPresets = data.personal_presets || [];
+      document.getElementById('edit-title').value = '';
+      document.getElementById('edit-question').value = '';
+      renderPersonDrawer();
+    } catch(e){ flash(false, e.message||String(e)); }
   });
-
-  document.getElementById('form-user').addEventListener('submit', async function(ev){
+  document.getElementById('btn-person-close').addEventListener('click', function(){
+    state.editUser=null; state.editPresets=[]; renderPersonDrawer();
+  });
+  document.getElementById('form-person-preset').addEventListener('submit', async function(ev){
     ev.preventDefault();
-    var fd = new FormData(ev.target);
-    var uid = parseInt(fd.get('user_id'), 10);
-    if (!uid) { flash(false, '请先搜人并点「配置」'); return; }
+    var uid = parseInt(document.getElementById('edit-user-id').value,10);
     try {
-      var data = await api('/api/admin/sv-push/presets', {
-        method: 'POST',
-        body: {
-          scope: 'user',
-          user_id: uid,
-          title: fd.get('title'),
-          question_template: fd.get('question_template'),
-          enabled: 1,
-        }
-      });
-      if (data.preset) state.userPresets = [data.preset].concat(state.userPresets);
-      state.focusSource = '个人';
-      ev.target.querySelector('[name=title]').value = '';
-      ev.target.querySelector('[name=question_template]').value = '';
-      renderFocus();
-      flash(true, '已新增个人预设 #'+(data.id||''));
-    } catch (e) { flash(false, e.message || String(e)); }
+      var data = await api('/api/admin/sv-push/presets', {method:'POST', body:{
+        scope:'user', user_id:uid,
+        title: document.getElementById('edit-title').value,
+        question_template: document.getElementById('edit-question').value,
+        enabled:1
+      }});
+      if (data.preset) state.editPresets = [data.preset].concat(state.editPresets);
+      state.editUser.effective_label = '个人';
+      document.getElementById('edit-title').value='';
+      document.getElementById('edit-question').value='';
+      renderPersonDrawer();
+      await loadPeople(state.page);
+      flash(true, '已保存个人预设');
+    } catch(e){ flash(false, e.message||String(e)); }
   });
-
-  async function onToggleDel(ev, listKey){
-    var t = ev.target.closest('.js-toggle, .js-del');
+  document.getElementById('tbody-person-presets').addEventListener('click', async function(ev){
+    var t = ev.target.closest('.js-p-tog, .js-p-del, .js-p-edit');
     if (!t) return;
-    var id = parseInt(t.getAttribute('data-id'), 10);
-    if (!id) return;
+    var id = parseInt(t.getAttribute('data-id'),10);
     try {
-      if (t.classList.contains('js-toggle')) {
-        var en = parseInt(t.getAttribute('data-enabled'), 10) ? 1 : 0;
-        var data = await api('/api/admin/sv-push/presets/'+id+'/toggle', { method: 'POST', body: { enabled: en } });
-        if (data.preset) {
-          state[listKey] = state[listKey].map(function(p){ return p.id === id ? data.preset : p; });
-          if (listKey === 'company' && !en) delete state.selected[id];
-        }
-        if (listKey === 'company') renderCompany(); else renderFocus();
-        flash(true, en ? '已启用' : '已停用');
+      if (t.classList.contains('js-p-tog')) {
+        var en = parseInt(t.getAttribute('data-en'),10)?1:0;
+        var data = await api('/api/admin/sv-push/presets/'+id+'/toggle', {method:'POST', body:{enabled:en}});
+        if (data.preset) state.editPresets = state.editPresets.map(function(p){ return p.id===id?data.preset:p; });
+        renderPersonDrawer(); await loadPeople(state.page);
+      } else if (t.classList.contains('js-p-del')) {
+        if (!window.confirm('删除该个人预设？将回退默认。')) return;
+        await api('/api/admin/sv-push/presets/'+id, {method:'DELETE'});
+        state.editPresets = state.editPresets.filter(function(p){ return p.id!==id; });
+        renderPersonDrawer(); await loadPeople(state.page); flash(true,'已删除');
       } else {
-        if (!window.confirm('删除预设「'+(t.getAttribute('data-title')||('#'+id))+'」？')) return;
-        await api('/api/admin/sv-push/presets/'+id, { method: 'DELETE' });
-        state[listKey] = state[listKey].filter(function(p){ return p.id !== id; });
-        delete state.selected[id];
-        if (listKey === 'company') renderCompany(); else {
-          if (!state.userPresets.length) state.focusSource = state.company.some(function(p){ return Number(p.enabled); }) ? '默认' : '无';
-          renderFocus();
-        }
-        resetFormal();
-        flash(true, '已删除');
+        var p = state.editPresets.find(function(x){ return x.id===id; });
+        if (!p) return;
+        var title = window.prompt('标题', p.title||'');
+        if (title==null) return;
+        var q = window.prompt('问题模板', p.question_template||'');
+        if (q==null) return;
+        var data2 = await api('/api/admin/sv-push/presets/'+id, {method:'PATCH', body:{title:title, question_template:q}});
+        if (data2.preset) state.editPresets = state.editPresets.map(function(x){ return x.id===id?data2.preset:x; });
+        renderPersonDrawer(); flash(true,'已更新');
       }
-    } catch (e) { flash(false, e.message || String(e)); }
-  }
-  document.getElementById('tbody-company').addEventListener('click', function(ev){ onToggleDel(ev, 'company'); });
-  document.getElementById('tbody-user').addEventListener('click', function(ev){ onToggleDel(ev, 'userPresets'); });
-
-  document.getElementById('sv-pick-list').addEventListener('change', function(ev){
-    var t = ev.target.closest('.js-pick');
-    if (!t) return;
-    var id = parseInt(t.getAttribute('data-id'), 10);
-    if (!id) return;
-    if (t.checked) state.selected[id] = true; else delete state.selected[id];
-    resetFormal();
+    } catch(e){ flash(false, e.message||String(e)); }
   });
 
-  document.getElementById('btn-sv-test').addEventListener('click', async function(){
+  document.getElementById('btn-gen-selected').addEventListener('click', async function(){
     var btn = this;
-    var ids = pickedIds();
+    var ids = selIds();
+    var requireReview = document.getElementById('require-review').checked;
+    var msg = ids.length
+      ? ('为选中的 '+ids.length+' 人生成草稿？')
+      : '未勾选将为全员生成草稿，可能较慢，确认？';
+    if (!window.confirm(msg)) return;
     btn.classList.add('is-busy');
     try {
-      var data = await api('/api/admin/sv-push/send', {
-        method: 'POST',
-        body: { mode: 'test', preset_ids: ids }
-      });
-      flash(true, '测试已发送给 '+(boot.test_display||'测试账号')+(data.message_id ? ' · '+data.message_id : ''));
-      var logs = await api('/api/admin/sv-push/logs?limit=40');
-      state.logs = logs.logs || [];
-      renderLogs();
-    } catch (e) { flash(false, e.message || String(e)); }
+      var body = { require_review: requireReview, audience_kind: ids.length?'users':'company' };
+      if (ids.length) body.user_ids = ids;
+      var data = await api('/api/admin/sv-push/batches/generate', {method:'POST', body: body});
+      state.batchId = data.batch_id;
+      await loadBatches();
+      await loadDrafts(1);
+      flash(true, '批次 #'+data.batch_id+' 已生成：成功 '+(data.n_generated||0)+' · 跳过 '+(data.n_skipped||0));
+      document.getElementById('review').scrollIntoView({behavior:'smooth', block:'start'});
+    } catch(e){ flash(false, e.message||String(e)); }
     finally { btn.classList.remove('is-busy'); }
   });
 
-  var btnPrev = document.getElementById('btn-sv-preview');
-  var btnFormal = document.getElementById('btn-sv-formal');
-  if (btnPrev) btnPrev.addEventListener('click', async function(){
-    var ids = pickedIds();
-    btnPrev.classList.add('is-busy');
-    try {
-      var data = await api('/api/admin/sv-push/preview', {
-        method: 'POST',
-        body: { preset_ids: ids, audience: { kind: 'company' } }
-      });
-      state.confirmToken = data.confirm_token || '';
-      state.previewN = data.n_users || 0;
-      var sum = document.getElementById('sv-preview-summary');
-      var list = document.getElementById('sv-preview-list');
-      if (sum) sum.textContent = '预览 '+(state.previewN)+' 人'+(data.resolve_mode==='personal_then_default'?' · 个人优先否则默认':'');
-      if (list) {
-        var names = (data.sample_names || []).slice(0, 12);
-        list.style.display = '';
-        list.textContent = names.length ? ('示例：'+names.join('、')+(state.previewN>names.length?' …':'')) : '（无示例名单）';
-      }
-      if (btnFormal) {
-        btnFormal.classList.remove('is-muted');
-        btnFormal.title = '';
-        btnFormal.textContent = '正式推送（'+state.previewN+' 人）';
-      }
-      flash(true, '受众已预览');
-    } catch (e) { flash(false, e.message || String(e)); resetFormal(); }
-    finally { btnPrev.classList.remove('is-busy'); }
+  document.getElementById('btn-batch-reload').addEventListener('click', async function(){
+    try { await loadBatches(); if (state.batchId) await loadDrafts(state.draftPage); flash(true,'批次已刷新'); }
+    catch(e){ flash(false, e.message||String(e)); }
   });
-  if (btnFormal) btnFormal.addEventListener('click', async function(){
-    if (!state.confirmToken) { flash(false, '请先预览受众'); return; }
-    var ack = document.getElementById('sv-company-ack');
-    if (!ack || !ack.checked) { flash(false, '请勾选全员确认'); return; }
-    if (!window.confirm('确认向全员推送硅谷小纸条（约 '+state.previewN+' 人）？')) return;
-    btnFormal.classList.add('is-busy');
+  document.getElementById('batch-select').addEventListener('change', async function(){
+    state.batchId = parseInt(this.value,10)||0;
+    state.draftPage = 1;
+    try { await loadDrafts(1); } catch(e){ flash(false, e.message||String(e)); }
+  });
+  document.querySelectorAll('.sv-tabs button').forEach(function(btn){
+    btn.addEventListener('click', async function(){
+      document.querySelectorAll('.sv-tabs button').forEach(function(b){ b.classList.remove('on'); });
+      btn.classList.add('on');
+      state.draftStatus = btn.getAttribute('data-st') || '';
+      try { await loadDrafts(1); } catch(e){ flash(false, e.message||String(e)); }
+    });
+  });
+  document.getElementById('btn-draft-prev').addEventListener('click', async function(){
+    if (state.draftPage>1) try{ await loadDrafts(state.draftPage-1);}catch(e){flash(false,e.message||String(e));}
+  });
+  document.getElementById('btn-draft-next').addEventListener('click', async function(){
+    if (state.draftPage<state.draftPages) try{ await loadDrafts(state.draftPage+1);}catch(e){flash(false,e.message||String(e));}
+  });
+  document.getElementById('tbody-drafts').addEventListener('click', async function(ev){
+    var t = ev.target.closest('.js-ap, .js-rj');
+    if (!t || !state.batchId) return;
+    var id = parseInt(t.getAttribute('data-id'),10);
+    var action = t.classList.contains('js-ap') ? 'approve' : 'reject';
     try {
-      var data = await api('/api/admin/sv-push/send', {
-        method: 'POST',
-        body: {
-          mode: 'formal',
-          preset_ids: pickedIds(),
-          confirm_token: state.confirmToken,
-          company_ack: true,
-          audience: { kind: 'company' }
-        }
-      });
-      flash(true, '正式推送完成：成功 '+(data.n_sent||0)+' · 跳过 '+(data.n_skipped||0)+' · 失败 '+(data.n_failed||0));
-      resetFormal();
-      if (ack) ack.checked = false;
-      var logs = await api('/api/admin/sv-push/logs?limit=40');
-      state.logs = logs.logs || [];
-      renderLogs();
-    } catch (e) { flash(false, e.message || String(e)); }
-    finally { btnFormal.classList.remove('is-busy'); }
+      await api('/api/admin/sv-push/batches/'+state.batchId+'/decide', {method:'POST', body:{action:action, draft_ids:[id]}});
+      await loadDrafts(state.draftPage); await loadBatches();
+      flash(true, action==='approve'?'已通过':'已驳回');
+    } catch(e){ flash(false, e.message||String(e)); }
+  });
+  document.getElementById('btn-approve-all').addEventListener('click', async function(){
+    if (!state.batchId) { flash(false,'先选批次'); return; }
+    try {
+      await api('/api/admin/sv-push/batches/'+state.batchId+'/decide', {method:'POST', body:{action:'approve', all_pending:true}});
+      await loadDrafts(1); await loadBatches(); flash(true,'已全部通过 pending');
+    } catch(e){ flash(false, e.message||String(e)); }
+  });
+  document.getElementById('btn-reject-all').addEventListener('click', async function(){
+    if (!state.batchId) { flash(false,'先选批次'); return; }
+    try {
+      await api('/api/admin/sv-push/batches/'+state.batchId+'/decide', {method:'POST', body:{action:'reject', all_pending:true}});
+      await loadDrafts(1); await loadBatches(); flash(true,'已全部驳回 pending');
+    } catch(e){ flash(false, e.message||String(e)); }
+  });
+  async function sendBatch(mode){
+    if (!state.batchId) { flash(false,'先选批次'); return; }
+    if (mode==='formal') {
+      var ack = document.getElementById('formal-ack');
+      if (!ack || !ack.checked) { flash(false,'请勾选全员确认'); return; }
+      if (!window.confirm('确认正式发送本批次已通过草稿？')) return;
+    }
+    var data = await api('/api/admin/sv-push/batches/'+state.batchId+'/send', {method:'POST', body:{
+      mode: mode, company_ack: mode==='formal'
+    }});
+    await loadDrafts(state.draftPage); await loadBatches();
+    var logs = await api('/api/admin/sv-push/logs?limit=40');
+    state.logs = logs.logs || []; renderLogs();
+    flash(true, (mode==='test'?'测试':'正式')+'发送：成功 '+(data.n_sent||0)+' · 失败 '+(data.n_failed||0));
+  }
+  document.getElementById('btn-send-test').addEventListener('click', async function(){
+    try { await sendBatch('test'); } catch(e){ flash(false, e.message||String(e)); }
+  });
+  var btnFormal = document.getElementById('btn-send-formal');
+  if (btnFormal) btnFormal.addEventListener('click', async function(){
+    try { await sendBatch('formal'); } catch(e){ flash(false, e.message||String(e)); }
   });
 
   renderCompany();
+  renderPeople();
+  renderBatches();
+  renderDrafts();
   renderLogs();
+  if (state.batches.length && !state.batchId) {
+    state.batchId = state.batches[0].id;
+    renderBatches();
+    loadDrafts(1).catch(function(){});
+  }
 })();
 </script>
 {% endblock %}
