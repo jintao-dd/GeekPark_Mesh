@@ -85,7 +85,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   <h2>② 收件人与生成草稿</h2>
   <p class="hint" id="scope-hint">名单范围：公司全员（飞书通讯录）· 一页 10 人</p>
   <p class="sv-note">
-    <b>名单来源：</b>与普通小纸条「全员」相同——飞书通讯录应用可见范围（不是 Mesh 登录账号表，也不是手填花名册人数）。卡片称呼走花名册昵称；个人题需要已绑定的 Mesh 账号。
+    <b>名单来源：</b>飞书通讯录（与普通小纸条「全员」相同）。「可发」= 能推飞书卡片；没写个人题时走上面的默认题。若某人只能用默认题、不能「设个人题」，是系统里还没把她和登录用户对上号，不影响按默认题生成/发送。
   </p>
   <form id="form-people-search" class="sv-row" style="margin-top:0">
     <label class="sv-field" style="flex:1;min-width:180px">搜人
@@ -323,7 +323,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
         : '<span class="sv-tag off">无 open_id</span>';
       var editBtn = u.id
         ? '<button type="button" class="btn js-edit" data-id="'+u.id+'">设个人题</button>'
-        : '<span class="muted">无 Mesh 账号</span>';
+        : '<span class="muted">仅默认题</span>';
       return '<tr><td><input type="checkbox" class="js-sel" data-key="'+esc(key)+'"'+checked+'></td>'
         + '<td><b>'+esc(u.display||u.username)+'</b></td>'
         + '<td class="muted">'+esc(u.team||'')+'</td>'
@@ -504,7 +504,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     state.selected = {}; renderPeople();
   });
   document.getElementById('btn-batch-assign').addEventListener('click', function(){
-    if (!selMeshIds().length) { flash(false,'请先勾选已有 Mesh 账号的人（个人题需要 Mesh 用户）'); return; }
+    if (!selMeshIds().length) { flash(false,'请先勾选可设个人题的人（显示「设个人题」按钮的那些）'); return; }
     document.getElementById('assign-drawer').classList.add('show');
   });
   document.getElementById('btn-assign-cancel').addEventListener('click', function(){
@@ -514,7 +514,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     var ids = selMeshIds();
     var title = (document.getElementById('assign-title').value||'').trim();
     var q = (document.getElementById('assign-question').value||'').trim();
-    if (!ids.length) { flash(false,'所选人中没有可写个人题的 Mesh 账号'); return; }
+    if (!ids.length) { flash(false,'所选人目前只能用默认题，无法批量写个人题'); return; }
     try {
       var data = await api('/api/admin/sv-push/presets/batch-assign', {method:'POST', body:{
         user_ids: ids, title: title, question_template: q
