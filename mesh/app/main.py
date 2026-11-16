@@ -4323,6 +4323,7 @@ def api_sv_push_batches_generate(request: Request, payload: dict):
         result = sv_note_batches.generate_batch(
             con,
             user_ids=payload.get("user_ids"),
+            open_ids=payload.get("open_ids"),
             require_review=require_review,
             created_by=(op or {}).get("id"),
             note=str(payload.get("note") or ""),

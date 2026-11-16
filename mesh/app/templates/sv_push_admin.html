@@ -58,7 +58,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 <p class="sv-lead">给公司同事推个性化飞书卡片。流程固定三步：配题 → 生成草稿 → 审核后发送。</p>
 <ul class="sv-steps">
   <li><b>① 配题</b>先写默认题；需要因人而异再设个人题</li>
-  <li><b>② 生成</b>勾选收件人（或不勾=公司全员），生成 AI 草稿</li>
+  <li><b>② 生成</b>勾选收件人（或不勾=飞书通讯录全员），生成 AI 草稿</li>
   <li><b>③ 审核发送</b>看正文 → 通过 → 先测试再正式</li>
 </ul>
 <p class="sv-warn">测试发送硬闸仅 <b>{{ test_display }}</b>。正式发送需开闸并勾确认。</p>
@@ -83,9 +83,9 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 
 <section class="sv-sec" id="step2">
   <h2>② 收件人与生成草稿</h2>
-  <p class="hint" id="scope-hint">名单范围：公司全员 · 一页 10 人</p>
+  <p class="hint" id="scope-hint">名单范围：公司全员（飞书通讯录）· 一页 10 人</p>
   <p class="sv-note">
-    <b>和花名册的关系：</b>收件人 = Mesh 用户表全员；飞书能否发出去看是否已绑 open_id（花名册同步）；卡片称呼（如「Hi，锦涛」）走花名册昵称。
+    <b>名单来源：</b>与普通小纸条「全员」相同——飞书通讯录应用可见范围（不是 Mesh 登录账号表，也不是手填花名册人数）。卡片称呼走花名册昵称；个人题需要已绑定的 Mesh 账号。
   </p>
   <form id="form-people-search" class="sv-row" style="margin-top:0">
     <label class="sv-field" style="flex:1;min-width:180px">搜人
@@ -128,7 +128,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   </div>
 
   <div class="sv-bar" id="batch-bar">
-    <p class="sv-bar-title">已选 <b id="sel-count">0</b> 人 · 不勾选生成 = 公司全员</p>
+    <p class="sv-bar-title">已选 <b id="sel-count">0</b> 人 · 不勾选生成 = 飞书通讯录全员</p>
     <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
     <button class="btn" type="button" id="btn-sel-clear">清空勾选</button>
     <button class="btn" type="button" id="btn-batch-assign">给勾选人设同一道个人题</button>
@@ -186,7 +186,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     <button class="btn pri" type="button" id="btn-send-test">测试发送</button>
     {% if formal_enabled %}
     <label style="display:flex;align-items:center;gap:6px;font-size:13px">
-      <input type="checkbox" id="formal-ack"> 确认正式发送影响公司受众
+      <input type="checkbox" id="formal-ack"> 确认正式发送影响飞书通讯录全员
     </label>
     <button class="btn pri" type="button" id="btn-send-formal">正式发送</button>
     {% else %}
@@ -223,7 +223,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     page: (boot.people_boot && boot.people_boot.page) || 1,
     pages: (boot.people_boot && boot.people_boot.pages) || 1,
     total: (boot.people_boot && boot.people_boot.total) || 0,
-    scopeLabel: (boot.people_boot && boot.people_boot.scope_label) || '公司全员',
+    scopeLabel: (boot.people_boot && boot.people_boot.scope_label) || '公司全员（飞书通讯录）',
     q: '',
     selected: {},
     editUser: null,
@@ -268,9 +268,13 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     }
     return data;
   }
-  function selIds(){
-    return Object.keys(state.selected).filter(function(k){ return state.selected[k]; })
-      .map(function(k){ return parseInt(k,10); }).filter(Boolean);
+  function selOpenIds(){
+    return Object.keys(state.selected).filter(function(k){ return state.selected[k]; });
+  }
+  function selMeshIds(){
+    return state.people.filter(function(u){
+      return u && u.id && state.selected[u.select_key || u.feishu_open_id];
+    }).map(function(u){ return parseInt(u.id,10); }).filter(Boolean);
   }
   function statusTag(en){ return '<span class="sv-tag '+(en?'on':'off')+'">'+(en?'启用':'停用')+'</span>'; }
   function draftTag(st){
@@ -282,7 +286,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   function renderScope(){
     var el = document.getElementById('scope-hint');
     if (!el) return;
-    el.textContent = '名单范围：'+(state.scopeLabel || '公司全员')+' · 一页 '+PAGE_SIZE+' 人 · 共 '+state.total+' 人';
+    el.textContent = '名单范围：'+(state.scopeLabel || '公司全员（飞书通讯录）')+' · 一页 '+PAGE_SIZE+' 人 · 共 '+state.total+' 人';
   }
   function renderCompany(){
     var tb = document.getElementById('tbody-company');
@@ -302,27 +306,31 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   }
   function renderPeople(){
     renderScope();
-    document.getElementById('sel-count').textContent = String(selIds().length);
+    document.getElementById('sel-count').textContent = String(selOpenIds().length);
     document.getElementById('page-label').textContent = state.page+' / '+state.pages;
     document.getElementById('total-label').textContent = '共 '+state.total+' 人';
     var tb = document.getElementById('tbody-people');
     if (!state.people.length) {
-      tb.innerHTML = '<tr><td colspan="6" class="muted" style="padding:16px">该范围内没有人</td></tr>';
+      tb.innerHTML = '<tr><td colspan="6" class="muted" style="padding:16px">该范围内没有人（检查飞书通讯录权限）</td></tr>';
       return;
     }
     tb.innerHTML = state.people.map(function(u){
-      var checked = state.selected[u.id] ? ' checked' : '';
+      var key = u.select_key || u.feishu_open_id || '';
+      var checked = key && state.selected[key] ? ' checked' : '';
       var titles = (u.effective_titles||[]).join(' · ') || '—';
       var feishu = u.has_open_id
         ? '<span class="sv-tag on">可发</span>'
-        : '<span class="sv-tag off">未绑飞书</span>';
-      return '<tr><td><input type="checkbox" class="js-sel" data-id="'+u.id+'"'+checked+'></td>'
+        : '<span class="sv-tag off">无 open_id</span>';
+      var editBtn = u.id
+        ? '<button type="button" class="btn js-edit" data-id="'+u.id+'">设个人题</button>'
+        : '<span class="muted">无 Mesh 账号</span>';
+      return '<tr><td><input type="checkbox" class="js-sel" data-key="'+esc(key)+'"'+checked+'></td>'
         + '<td><b>'+esc(u.display||u.username)+'</b></td>'
         + '<td class="muted">'+esc(u.team||'')+'</td>'
         + '<td>'+feishu+'</td>'
         + '<td><span class="sv-tag">'+(esc(u.effective_label||'无题'))+'</span>'
         + '<div class="muted" style="margin-top:4px">'+esc(titles)+'</div></td>'
-        + '<td><button type="button" class="btn js-edit" data-id="'+u.id+'">设个人题</button></td></tr>';
+        + '<td>'+editBtn+'</td></tr>';
     }).join('');
   }
   function renderPersonDrawer(){
@@ -480,29 +488,33 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   document.getElementById('tbody-people').addEventListener('change', function(ev){
     var t = ev.target.closest('.js-sel');
     if (!t) return;
-    var id = parseInt(t.getAttribute('data-id'),10);
-    if (t.checked) state.selected[id]=true; else delete state.selected[id];
-    document.getElementById('sel-count').textContent = String(selIds().length);
+    var key = t.getAttribute('data-key') || '';
+    if (!key) return;
+    if (t.checked) state.selected[key]=true; else delete state.selected[key];
+    document.getElementById('sel-count').textContent = String(selOpenIds().length);
   });
   document.getElementById('btn-sel-all-page').addEventListener('click', function(){
-    state.people.forEach(function(u){ state.selected[u.id]=true; });
+    state.people.forEach(function(u){
+      var key = u.select_key || u.feishu_open_id;
+      if (key) state.selected[key]=true;
+    });
     renderPeople();
   });
   document.getElementById('btn-sel-clear').addEventListener('click', function(){
     state.selected = {}; renderPeople();
   });
   document.getElementById('btn-batch-assign').addEventListener('click', function(){
-    if (!selIds().length) { flash(false,'请先勾选收件人'); return; }
+    if (!selMeshIds().length) { flash(false,'请先勾选已有 Mesh 账号的人（个人题需要 Mesh 用户）'); return; }
     document.getElementById('assign-drawer').classList.add('show');
   });
   document.getElementById('btn-assign-cancel').addEventListener('click', function(){
     document.getElementById('assign-drawer').classList.remove('show');
   });
   document.getElementById('btn-assign-save').addEventListener('click', async function(){
-    var ids = selIds();
+    var ids = selMeshIds();
     var title = (document.getElementById('assign-title').value||'').trim();
     var q = (document.getElementById('assign-question').value||'').trim();
-    if (!ids.length) { flash(false,'未选人'); return; }
+    if (!ids.length) { flash(false,'所选人中没有可写个人题的 Mesh 账号'); return; }
     try {
       var data = await api('/api/admin/sv-push/presets/batch-assign', {method:'POST', body:{
         user_ids: ids, title: title, question_template: q
@@ -579,16 +591,16 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 
   document.getElementById('btn-gen-selected').addEventListener('click', async function(){
     var btn = this;
-    var ids = selIds();
+    var oids = selOpenIds();
     var requireReview = document.getElementById('require-review').checked;
-    var msg = ids.length
-      ? ('为选中的 '+ids.length+' 人生成草稿？')
-      : '未勾选将为公司全员生成草稿，确认？';
+    var msg = oids.length
+      ? ('为选中的 '+oids.length+' 人生成草稿？')
+      : '未勾选将为飞书通讯录全员生成草稿，确认？';
     if (!window.confirm(msg)) return;
     btn.classList.add('is-busy');
     try {
-      var body = { require_review: requireReview, audience_kind: ids.length?'users':'company' };
-      if (ids.length) body.user_ids = ids;
+      var body = { require_review: requireReview, audience_kind: oids.length?'users':'company' };
+      if (oids.length) body.open_ids = oids;
       var data = await api('/api/admin/sv-push/batches/generate', {method:'POST', body: body});
       state.batchId = data.batch_id;
       await loadBatches();

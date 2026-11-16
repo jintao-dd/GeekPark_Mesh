@@ -28,6 +28,12 @@ def _rows(con, sql: str, args: tuple = ()) -> list[dict]:
     return [dict(r) for r in con.execute(sql, args).fetchall()]
 
 
+def _company_directory_people(con) -> tuple[list[dict], dict[str, Any]]:
+    """与普通小纸条全员同一套：飞书通讯录可见范围（非 Mesh 登录账号表）。"""
+    users, meta = push_service._resolve_company_from_directory(con)
+    return users, meta
+
+
 def list_people(
     con,
     *,
@@ -35,48 +41,61 @@ def list_people(
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
 ) -> dict[str, Any]:
-    """公司全员 Mesh 用户分页 + 硅谷生效题摘要。"""
+    """公司全员（飞书通讯录）分页 + 硅谷生效题摘要。"""
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or DEFAULT_PAGE_SIZE)))
-    offset = (page - 1) * page_size
-    q = (q or "").strip()
-    where = "1=1"
-    args: list[Any] = []
+    q = (q or "").strip().lower()
+    try:
+        users, meta = _company_directory_people(con)
+    except ValueError as e:
+        return {
+            "people": [],
+            "page": 1,
+            "page_size": page_size,
+            "total": 0,
+            "pages": 1,
+            "q": q,
+            "scope_label": "公司全员（飞书通讯录）",
+            "audience_source": "feishu_directory",
+            "error": str(e),
+        }
     if q:
-        like = f"%{q}%"
-        where = (
-            "(LOWER(COALESCE(display,'')) LIKE LOWER(?) "
-            "OR LOWER(COALESCE(username,'')) LIKE LOWER(?) "
-            "OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?) "
-            "OR LOWER(COALESCE(team,'')) LIKE LOWER(?))"
-        )
-        args.extend([like, like, like, like])
-    total = int(
-        con.execute(f"SELECT COUNT(*) AS n FROM users WHERE {where}", tuple(args)).fetchone()[
-            "n"
-        ]
-        or 0
-    )
-    users = _rows(
-        con,
-        f"""SELECT id, username, display, team, role, feishu_open_id FROM users
-            WHERE {where}
-            ORDER BY team, id
-            LIMIT ? OFFSET ?""",
-        tuple(args + [page_size, offset]),
-    )
+        filtered = []
+        for u in users:
+            blob = " ".join(
+                [
+                    str(u.get("display") or ""),
+                    str(u.get("username") or ""),
+                    str(u.get("team") or ""),
+                    str(u.get("feishu_open_id") or ""),
+                ]
+            ).lower()
+            if q in blob:
+                filtered.append(u)
+        users = filtered
+    total = len(users)
+    pages = max(1, (total + page_size - 1) // page_size) if total else 1
+    page = min(page, pages)
+    offset = (page - 1) * page_size
+    slice_users = users[offset : offset + page_size]
     out = []
-    for u in users:
-        eff, src = presets.resolve_sv_effective_presets(con, u)
-        personal = presets.list_sv_note_presets(
-            con, include_disabled=True, scope="user", user_id=int(u["id"])
-        )
-        titles = [str(p.get("title") or "") for p in eff]
+    for u in slice_users:
+        uid = u.get("id")
         oid = (u.get("feishu_open_id") or "").strip()
+        eff, src = presets.resolve_sv_effective_presets(con, u)
+        personal = []
+        if uid:
+            personal = presets.list_sv_note_presets(
+                con, include_disabled=True, scope="user", user_id=int(uid)
+            )
+        titles = [str(p.get("title") or "") for p in eff]
         out.append(
             {
                 **u,
+                "id": uid,
                 "has_open_id": bool(oid),
+                "has_mesh_user": bool(uid),
+                "select_key": oid or (f"uid:{uid}" if uid else ""),
                 "effective_source": src,
                 "effective_label": _SOURCE_CN.get(src, src),
                 "effective_n": len(eff),
@@ -84,6 +103,7 @@ def list_people(
                 "personal_n": len(personal),
                 "personal_presets": personal,
                 "can_send": bool(oid) and bool(eff),
+                "audience_source": u.get("audience_source") or "feishu_directory",
             }
         )
     return {
@@ -91,9 +111,12 @@ def list_people(
         "page": page,
         "page_size": page_size,
         "total": total,
-        "pages": max(1, (total + page_size - 1) // page_size) if total else 1,
+        "pages": pages,
         "q": q,
-        "scope_label": "公司全员",
+        "scope_label": "公司全员（飞书通讯录）",
+        "audience_source": meta.get("audience_source") or "feishu_directory",
+        "n_matched_mesh": meta.get("n_matched_mesh"),
+        "n_directory_only": meta.get("n_directory_only"),
     }
 
 
@@ -238,9 +261,47 @@ def list_drafts(
     }
 
 
-def _load_users(con, user_ids: list[int] | None) -> list[dict]:
-    """显式 user_ids 优先；否则公司全员。"""
+def _normalize_open_ids(raw) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    out: list[str] = []
+    seen: set[str] = set()
+    for x in raw:
+        oid = str(x or "").strip()
+        if oid and oid not in seen:
+            seen.add(oid)
+            out.append(oid)
+    return out
+
+
+def _load_users(
+    con,
+    user_ids: list[int] | None = None,
+    *,
+    open_ids: list[str] | None = None,
+) -> list[dict]:
+    """勾选 open_id / Mesh user_id 优先；否则飞书通讯录全员。"""
+    oids = _normalize_open_ids(open_ids)
     ids = presets._normalize_preset_ids(user_ids)
+    if oids:
+        try:
+            all_users, _meta = _company_directory_people(con)
+        except ValueError:
+            all_users = []
+        want = set(oids)
+        hit = [u for u in all_users if (u.get("feishu_open_id") or "").strip() in want]
+        if hit:
+            return hit
+        # 通讯录暂不可用时回退 Mesh
+        return _rows(
+            con,
+            f"""SELECT id, username, display, team, role, feishu_open_id FROM users
+                WHERE feishu_open_id IN ({','.join('?' * len(oids))})
+                ORDER BY team, id""",
+            tuple(oids),
+        )
     if ids:
         return _rows(
             con,
@@ -248,26 +309,31 @@ def _load_users(con, user_ids: list[int] | None) -> list[dict]:
                 WHERE id IN ({','.join('?' * len(ids))}) ORDER BY team, id""",
             tuple(ids),
         )
-    return _rows(
-        con,
-        """SELECT id, username, display, team, role, feishu_open_id FROM users
-           ORDER BY team, id""",
-    )
+    users, _meta = _company_directory_people(con)
+    return users
 
 
 def generate_batch(
     con,
     *,
     user_ids: list[int] | None = None,
+    open_ids: list[str] | None = None,
     require_review: bool = True,
     created_by: int | None = None,
     note: str = "",
     audience_kind: str = "company",
 ) -> dict[str, Any]:
     """对受众按硅谷生效预设成文，写入草稿；默认进入 reviewing。"""
-    users = _load_users(con, user_ids)
+    try:
+        users = _load_users(con, user_ids, open_ids=open_ids)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     if not users:
         return {"ok": False, "error": "受众为空"}
+    oids = _normalize_open_ids(open_ids)
+    kind = (audience_kind or "company").strip() or "company"
+    if oids or presets._normalize_preset_ids(user_ids):
+        kind = "users"
     bid = db.insert_id(
         con,
         """INSERT INTO sv_note_batches(
@@ -277,8 +343,14 @@ def generate_batch(
         (
             "generating",
             1 if require_review else 0,
-            (audience_kind or "company").strip() or "company",
-            json.dumps(presets._normalize_preset_ids(user_ids or []), ensure_ascii=False),
+            kind,
+            json.dumps(
+                {
+                    "user_ids": presets._normalize_preset_ids(user_ids or []),
+                    "open_ids": oids,
+                },
+                ensure_ascii=False,
+            ),
             created_by,
             (note or "")[:500],
             _now(),
