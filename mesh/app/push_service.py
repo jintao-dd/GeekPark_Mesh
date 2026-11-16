@@ -904,6 +904,7 @@ def _send_one_user(
     card_template: str = "blue",
     card_title: str | None = None,
     preset_ids: list[int] | None = None,
+    preset_channel: str | None = None,
     answer_cache: dict | None = None,
     force_repush: bool = False,
 ) -> dict[str, Any]:
@@ -940,7 +941,32 @@ def _send_one_user(
             return {"ok": False, "error": "自定义文案为空", "user_id": user.get("id")}
         body = wrap_push_body(str(display), body, con=con)
     else:
-        effective, source = presets.resolve_presets_for_push(con, user, preset_ids)
+        effective, source = presets.resolve_presets_for_push(
+            con, user, preset_ids, channel=preset_channel
+        )
+        if source == "none":
+            err = "该用户无硅谷/生效预设可推送" if preset_channel else "该用户无生效预设可推送"
+            presets.insert_push_log(
+                con,
+                preset_id=0,
+                user_id=user.get("id"),
+                answer_snippet="",
+                ok=0,
+                error=err,
+                mode=mode,
+                feishu_open_id=open_id,
+                receive_display=str(display),
+                audience_kind=audience_kind,
+                content_kind=content_kind,
+                operator_user_id=operator_user_id,
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "no_presets",
+                "user_id": user.get("id"),
+                "error": err,
+            }
         if source == "picked_none":
             err = "勾选的预设对该用户不适用（无同标题个人/部门/公司预设）"
             presets.insert_push_log(
@@ -1107,6 +1133,7 @@ def send_formal_push(
     force_repush: bool = False,
     card_title: str | None = None,
     card_template: str = "blue",
+    preset_channel: str | None = None,
 ) -> dict[str, Any]:
     """正式推送：必须 confirm_token；用预览快照发；无 open_id 跳过记 log。
 
@@ -1176,6 +1203,7 @@ def send_formal_push(
             card_template=card_template or "blue",
             card_title=card_title,
             preset_ids=pids,
+            preset_channel=preset_channel,
             answer_cache=answer_cache,
             force_repush=bool(force_repush),
         )
@@ -1229,6 +1257,7 @@ def send_test_push(
     preset_ids: list[int] | None = None,
     card_title: str | None = None,
     card_template: str = "green",
+    preset_channel: str | None = None,
 ) -> dict[str, Any]:
     """测试推送：收件人强制杜锦涛，忽略一切外部收件人参数。"""
     recipient = presets.lookup_test_recipient(con)
@@ -1262,6 +1291,7 @@ def send_test_push(
         card_template=card_template or "green",
         card_title=card_title,
         preset_ids=pids,
+        preset_channel=preset_channel,
     )
     if one.get("ok"):
         return {

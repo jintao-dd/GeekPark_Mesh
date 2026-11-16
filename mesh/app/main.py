@@ -3980,7 +3980,10 @@ def _filter_sv_logs(logs: list, sv_ids: set[int]) -> list:
 
 
 def _resolve_sv_push_preset_ids(con, raw_ids) -> list[int]:
-    """只允许硅谷频道预设；未传则取全部启用中的硅谷题。"""
+    """只允许硅谷频道预设。
+
+    未传 / 空列表 → 返回 []，发送时按「个人 > 公司默认」逐人生效。
+    """
     allowed = _sv_preset_id_set(con)
     picks = presets._normalize_preset_ids(raw_ids)
     if picks:
@@ -3989,7 +3992,9 @@ def _resolve_sv_push_preset_ids(con, raw_ids) -> list[int]:
             raise HTTPException(400, f"非硅谷小纸条预设不可用: {bad[:8]}")
         return picks
     enabled = presets.list_sv_note_presets(con, include_disabled=False)
-    return [int(r["id"]) for r in enabled if int(r.get("id") or 0) > 0]
+    if not enabled:
+        raise HTTPException(400, "没有启用中的硅谷预设（请先加默认或个人题）")
+    return []
 
 
 @app.get("/admin/sv-push", response_class=HTMLResponse)
@@ -3997,6 +4002,9 @@ def sv_push_admin(request: Request):
     auth.require_sv_push(request)
     con = db.connect()
     try:
+        company = presets.list_sv_note_presets(
+            con, include_disabled=True, scope="company"
+        )
         rows = presets.list_sv_note_presets(con, include_disabled=True)
         sv_ids = {int(r["id"]) for r in rows if int(r.get("id") or 0) > 0}
         logs = _filter_sv_logs(push_service.recent_logs(con, 80), sv_ids)[:40]
@@ -4007,7 +4015,8 @@ def sv_push_admin(request: Request):
         ctx(
             request,
             nav="sv_push",
-            presets=rows,
+            company_presets=company,
+            presets=company,
             logs=logs,
             test_display=presets.PUSH_TEST_DISPLAY,
             formal_enabled=push_service.formal_enabled(),
@@ -4016,14 +4025,89 @@ def sv_push_admin(request: Request):
 
 
 @app.get("/api/admin/sv-push/presets")
-def api_sv_push_presets_list(request: Request):
+def api_sv_push_presets_list(
+    request: Request, scope: str = "company", user_id: int = 0
+):
+    auth.require_sv_push(request)
+    scope = (scope or "company").strip()
+    if scope not in ("company", "user"):
+        raise HTTPException(400, "scope 需为 company 或 user")
+    con = db.connect()
+    try:
+        if scope == "user":
+            if not user_id:
+                return {"presets": [], "scope": scope}
+            rows = presets.list_sv_note_presets(
+                con, include_disabled=True, scope="user", user_id=int(user_id)
+            )
+        else:
+            rows = presets.list_sv_note_presets(
+                con, include_disabled=True, scope="company"
+            )
+    finally:
+        con.close()
+    return {"presets": rows, "scope": scope}
+
+
+@app.get("/api/admin/sv-push/users")
+def api_sv_push_users(request: Request, q: str = ""):
+    auth.require_sv_push(request)
+    user_q = (q or "").strip()
+    if not user_q:
+        return {"users": [], "q": ""}
+    like = f"%{user_q}%"
+    con = db.connect()
+    try:
+        rows = con.execute(
+            """SELECT id, username, display, team, role, feishu_open_id FROM users
+               WHERE LOWER(COALESCE(display,'')) LIKE LOWER(?)
+                  OR LOWER(COALESCE(username,'')) LIKE LOWER(?)
+                  OR LOWER(COALESCE(feishu_open_id,'')) LIKE LOWER(?)
+               ORDER BY id LIMIT 30""",
+            (like, like, like),
+        ).fetchall()
+        out = []
+        for r in rows:
+            u = dict(r)
+            eff, src = presets.resolve_sv_effective_presets(con, u)
+            u["effective_n"] = len(eff)
+            u["effective_source"] = src
+            u["effective_label"] = {
+                "user": "个人",
+                "company": "默认",
+                "none": "无",
+            }.get(src, src)
+            out.append(u)
+    finally:
+        con.close()
+    return {"users": out, "q": user_q}
+
+
+@app.get("/api/admin/sv-push/resolve")
+def api_sv_push_resolve(request: Request, user_id: int):
     auth.require_sv_push(request)
     con = db.connect()
     try:
-        rows = presets.list_sv_note_presets(con, include_disabled=True)
+        row = con.execute(
+            "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE id=?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+        user = dict(row)
+        eff, src = presets.resolve_sv_effective_presets(con, user)
+        personal = presets.list_sv_note_presets(
+            con, include_disabled=True, scope="user", user_id=int(user_id)
+        )
     finally:
         con.close()
-    return {"presets": rows}
+    return {
+        "user": user,
+        "source": src,
+        "source_label": {"user": "个人", "company": "默认", "none": "无"}.get(src, src),
+        "effective": eff,
+        "personal_presets": personal,
+    }
 
 
 @app.post("/api/admin/sv-push/presets")
@@ -4031,17 +4115,30 @@ def api_sv_push_presets_create(request: Request, payload: dict):
     cookie = auth.require_sv_push(request)
     title = (payload.get("title") or "").strip()
     question = (payload.get("question") or payload.get("question_template") or "").strip()
+    scope = (payload.get("scope") or "company").strip()
+    user_id = int(payload.get("user_id") or 0)
     enabled = 1 if int(payload.get("enabled") if payload.get("enabled") is not None else 1) else 0
     if not title or not question:
         raise HTTPException(400, "标题与问题不能为空")
+    if scope not in ("company", "user"):
+        raise HTTPException(400, "scope 需为 company 或 user")
+    if scope == "user" and not user_id:
+        raise HTTPException(400, "个人预设需要 user_id")
     con = db.connect()
     op = auth.ask_user(con, cookie)
     try:
+        if scope == "user":
+            exists = con.execute(
+                "SELECT id FROM users WHERE id=?", (user_id,)
+            ).fetchone()
+            if not exists:
+                raise HTTPException(404, "用户不存在")
         pid = presets.create_preset(
             con,
             title=title,
             question_template=question,
-            scope="company",
+            scope=scope,
+            user_id=user_id if scope == "user" else None,
             channel=presets.CHANNEL_SV_NOTE,
             schedule="manual",
             created_by=(op or {}).get("id"),
@@ -4110,8 +4207,6 @@ def api_sv_push_preview(request: Request, payload: dict):
     con = db.connect()
     try:
         pids = _resolve_sv_push_preset_ids(con, payload.get("preset_ids"))
-        if not pids:
-            raise HTTPException(400, "没有可推送的硅谷预设")
         result = push_service.preview_formal_push(
             con,
             audience={"kind": "company"},
@@ -4128,6 +4223,7 @@ def api_sv_push_preview(request: Request, payload: dict):
             if isinstance(u, dict)
         ]
         result["n_users"] = result.get("n_users") or len(users)
+        result["resolve_mode"] = "picked" if pids else "personal_then_default"
     status = 200 if result.get("ok") else 400
     return JSONResponse(result, status_code=status)
 
@@ -4140,9 +4236,8 @@ def api_sv_push_send(request: Request, payload: dict):
     op = auth.ask_user(con, cookie)
     try:
         pids = _resolve_sv_push_preset_ids(con, payload.get("preset_ids"))
-        if not pids:
-            raise HTTPException(400, "没有可推送的硅谷预设")
         card_title = push_service.PUSH_CARD_TITLE_SV
+        ch = presets.CHANNEL_SV_NOTE
         if mode == "test":
             result = push_service.send_test_push(
                 con,
@@ -4151,6 +4246,7 @@ def api_sv_push_send(request: Request, payload: dict):
                 preset_ids=pids,
                 card_title=card_title,
                 card_template="wathet",
+                preset_channel=ch,
             )
         elif mode == "formal":
             if not push_service.formal_enabled():
@@ -4165,6 +4261,7 @@ def api_sv_push_send(request: Request, payload: dict):
                 preset_ids=pids,
                 card_title=card_title,
                 card_template="wathet",
+                preset_channel=ch,
             )
         else:
             raise HTTPException(400, "mode 需为 test 或 formal")
@@ -4173,8 +4270,9 @@ def api_sv_push_send(request: Request, payload: dict):
         except Exception:
             pass
         if mode == "test" and result.get("ok"):
-            sv_ids = set(pids)
-            recent = _filter_sv_logs(push_service.recent_logs(con, 10), sv_ids)
+            recent = _filter_sv_logs(
+                push_service.recent_logs(con, 10), _sv_preset_id_set(con)
+            )
             if recent:
                 result["log"] = recent[0]
     finally:

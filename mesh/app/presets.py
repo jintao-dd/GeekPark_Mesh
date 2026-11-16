@@ -30,34 +30,61 @@ def _default_channel_sql(alias: str = "") -> str:
     )
 
 
-def _enabled_rows(con, where: str, args: tuple) -> list[dict]:
+def _channel_sql(channel: str | None, alias: str = "") -> str:
+    """channel=None/默认 → 普通小纸条；否则锁定该频道（如 sv_note）。"""
+    if channel is None or _is_default_channel(channel):
+        return _default_channel_sql(alias)
+    col = f"{alias}.channel" if alias else "channel"
+    return f"LOWER(TRIM(COALESCE({col}, '')))=?"
+
+
+def _enabled_rows(
+    con, where: str, args: tuple, *, channel: str | None = None
+) -> list[dict]:
+    ch_sql = _channel_sql(channel)
+    params: list[Any] = list(args)
+    if channel is not None and not _is_default_channel(channel):
+        params.append((channel or "").strip().lower())
     rows = con.execute(
         f"SELECT * FROM user_ask_presets WHERE enabled=1 AND ({where}) "
-        f"AND {_default_channel_sql()} ORDER BY id",
-        args,
+        f"AND {ch_sql} ORDER BY id",
+        tuple(params),
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def resolve_effective_presets(con, user: dict) -> tuple[list[dict], str]:
+def resolve_effective_presets(
+    con, user: dict, *, channel: str | None = None
+) -> tuple[list[dict], str]:
     """个人 > 部门 > 公司默认。返回 (presets, source)。
 
     source ∈ user | team | company | none
+    channel=None：普通小纸条；channel=sv_note：硅谷小纸条（个人 > 公司默认，无部门层）。
     """
     uid = user.get("id")
     team = (user.get("team") or user.get("t") or "").strip()
+    sv = channel is not None and not _is_default_channel(channel)
     if uid is not None:
-        personal = _enabled_rows(con, "scope='user' AND user_id=?", (uid,))
+        personal = _enabled_rows(
+            con, "scope='user' AND user_id=?", (uid,), channel=channel
+        )
         if personal:
             return personal, "user"
-    if team:
-        dept = _enabled_rows(con, "scope='team' AND target_team=?", (team,))
+    if not sv and team:
+        dept = _enabled_rows(
+            con, "scope='team' AND target_team=?", (team,), channel=channel
+        )
         if dept:
             return dept, "team"
-    company = _enabled_rows(con, "scope='company'", ())
+    company = _enabled_rows(con, "scope='company'", (), channel=channel)
     if company:
         return company, "company"
     return [], "none"
+
+
+def resolve_sv_effective_presets(con, user: dict) -> tuple[list[dict], str]:
+    """硅谷小纸条：个人 > 公司默认。"""
+    return resolve_effective_presets(con, user, channel=CHANNEL_SV_NOTE)
 
 
 def _normalize_preset_ids(raw: Any) -> list[int]:
@@ -93,17 +120,22 @@ def _preset_applies_to_user(preset: dict, user: dict) -> bool:
 
 
 def resolve_presets_for_push(
-    con, user: dict, preset_ids: list[int] | None = None
+    con,
+    user: dict,
+    preset_ids: list[int] | None = None,
+    *,
+    channel: str | None = None,
 ) -> tuple[list[dict], str]:
     """推送成文用的预设。
 
     - 未指定 preset_ids：与 resolve_effective_presets 相同（仅启用）。
     - 指定了：按勾选 ID 成文（可含停用）；并按同标题给本用户补齐个人/部门/公司 sibling，
       方便两人各有一条同名个人预设时只勾其中一条也能两边对齐。
+    channel：None=普通小纸条；sv_note=硅谷频道。
     """
     picks = _normalize_preset_ids(preset_ids)
     if not picks:
-        return resolve_effective_presets(con, user)
+        return resolve_effective_presets(con, user, channel=channel)
 
     rows = con.execute(
         f"SELECT * FROM user_ask_presets WHERE id IN ({','.join('?' * len(picks))})",
@@ -271,11 +303,18 @@ def list_admin(
     return [dict(r) for r in rows]
 
 
-def list_sv_note_presets(con, *, include_disabled: bool = True) -> list[dict]:
-    """硅谷小纸条题池：公司 scope + channel=sv_note。"""
+def list_sv_note_presets(
+    con,
+    *,
+    include_disabled: bool = True,
+    scope: str = "",
+    user_id: int | None = None,
+) -> list[dict]:
+    """硅谷小纸条题池：channel=sv_note；可按 scope/user 筛。"""
     return list_admin(
         con,
-        scope="company",
+        scope=(scope or "").strip(),
+        user_id=user_id,
         include_disabled=include_disabled,
         channel=CHANNEL_SV_NOTE,
     )

@@ -81,3 +81,36 @@ def test_list_admin_default_hides_sv(sv_db):
     con.commit()
     company = presets.list_admin(con, scope="company")
     assert [r["title"] for r in company] == ["A"]
+
+
+def test_sv_personal_overrides_default(sv_db):
+    con = sv_db
+    uid = _user(con, display="硅谷甲", team="硅谷 BD 团队")
+    presets.create_preset(
+        con,
+        title="默认交叉",
+        question_template="默认题",
+        scope="company",
+        channel=presets.CHANNEL_SV_NOTE,
+    )
+    presets.create_preset(
+        con,
+        title="甲专属",
+        question_template="个人题",
+        scope="user",
+        user_id=uid,
+        channel=presets.CHANNEL_SV_NOTE,
+    )
+    con.commit()
+    rows, src = presets.resolve_sv_effective_presets(
+        con, {"id": uid, "team": "硅谷 BD 团队"}
+    )
+    assert src == "user"
+    assert [r["title"] for r in rows] == ["甲专属"]
+
+    uid2 = _user(con, display="硅谷乙", team="硅谷 BD 团队")
+    rows2, src2 = presets.resolve_sv_effective_presets(
+        con, {"id": uid2, "team": "硅谷 BD 团队"}
+    )
+    assert src2 == "company"
+    assert [r["title"] for r in rows2] == ["默认交叉"]
