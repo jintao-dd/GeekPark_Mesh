@@ -42,7 +42,7 @@ def _user(con, *, display, team="硅谷 BD 团队", open_id=""):
 def test_ensure_schema_and_list_people(svb_db):
     con = svb_db
     uid = _user(con, display="甲", open_id="ou_a")
-    _user(con, display="编辑路人", team="编辑部", open_id="ou_x")
+    other = _user(con, display="编辑路人", team="编辑部", open_id="ou_x")
     presets.create_preset(
         con,
         title="默认",
@@ -52,14 +52,15 @@ def test_ensure_schema_and_list_people(svb_db):
     )
     con.commit()
     out = sv_note_batches.list_people(con, page=1, page_size=10)
-    assert out["total"] == 1
+    assert out["total"] >= 2
     assert out["page_size"] == 10
-    assert "硅谷 BD 团队" in (out.get("scope_label") or "")
+    assert out.get("scope_label") == "公司全员"
+    ids = {p["id"] for p in out["people"]}
+    assert uid in ids and other in ids
     hit = next(p for p in out["people"] if p["id"] == uid)
     assert hit["effective_source"] == "company"
     assert hit["effective_label"] == "默认题"
     assert hit["has_open_id"] is True
-    assert all(p["team"] != "编辑部" for p in out["people"])
 
 
 def test_batch_assign_creates_personal(svb_db):

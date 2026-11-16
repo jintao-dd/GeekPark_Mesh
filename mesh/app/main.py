@@ -4031,7 +4031,6 @@ def sv_push_admin(request: Request):
             people_boot=people,
             test_display=presets.PUSH_TEST_DISPLAY,
             formal_enabled=push_service.formal_enabled(),
-            sv_teams=sorted(auth.sv_push_teams()),
         ),
     )
 
@@ -4327,7 +4326,7 @@ def api_sv_push_batches_generate(request: Request, payload: dict):
             require_review=require_review,
             created_by=(op or {}).get("id"),
             note=str(payload.get("note") or ""),
-            audience_kind=str(payload.get("audience_kind") or "sv_teams"),
+            audience_kind=str(payload.get("audience_kind") or "company"),
         )
         if result.get("ok"):
             con.commit()

@@ -55,10 +55,10 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   data-formal="{{ 1 if formal_enabled else 0 }}">
 {% with nav='sv_push' %}{% include "adm_top.html" %}{% endwith %}
 <h1>硅谷小纸条</h1>
-<p class="sv-lead">给硅谷相关同事推个性化飞书卡片。流程固定三步：配题 → 生成草稿 → 审核后发送。</p>
+<p class="sv-lead">给公司同事推个性化飞书卡片。流程固定三步：配题 → 生成草稿 → 审核后发送。</p>
 <ul class="sv-steps">
   <li><b>① 配题</b>先写默认题；需要因人而异再设个人题</li>
-  <li><b>② 生成</b>勾选收件人（或不勾=队内全员），生成 AI 草稿</li>
+  <li><b>② 生成</b>勾选收件人（或不勾=公司全员），生成 AI 草稿</li>
   <li><b>③ 审核发送</b>看正文 → 通过 → 先测试再正式</li>
 </ul>
 <p class="sv-warn">测试发送硬闸仅 <b>{{ test_display }}</b>。正式发送需开闸并勾确认。</p>
@@ -83,9 +83,9 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 
 <section class="sv-sec" id="step2">
   <h2>② 收件人与生成草稿</h2>
-  <p class="hint" id="scope-hint">名单只含硅谷相关业务队（不是全公司）。</p>
+  <p class="hint" id="scope-hint">名单范围：公司全员 · 一页 10 人</p>
   <p class="sv-note">
-    <b>和花名册的关系：</b>收件人来自 Mesh 用户表里的业务队成员；飞书能否发出去看是否已绑 open_id（花名册同步）；卡片称呼（如「Hi，锦涛」）走花名册昵称。
+    <b>和花名册的关系：</b>收件人 = Mesh 用户表全员；飞书能否发出去看是否已绑 open_id（花名册同步）；卡片称呼（如「Hi，锦涛」）走花名册昵称。
   </p>
   <form id="form-people-search" class="sv-row" style="margin-top:0">
     <label class="sv-field" style="flex:1;min-width:180px">搜人
@@ -128,7 +128,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   </div>
 
   <div class="sv-bar" id="batch-bar">
-    <p class="sv-bar-title">已选 <b id="sel-count">0</b> 人 · 不勾选生成 = 队内全员</p>
+    <p class="sv-bar-title">已选 <b id="sel-count">0</b> 人 · 不勾选生成 = 公司全员</p>
     <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
     <button class="btn" type="button" id="btn-sel-clear">清空勾选</button>
     <button class="btn" type="button" id="btn-batch-assign">给勾选人设同一道个人题</button>
@@ -186,7 +186,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     <button class="btn pri" type="button" id="btn-send-test">测试发送</button>
     {% if formal_enabled %}
     <label style="display:flex;align-items:center;gap:6px;font-size:13px">
-      <input type="checkbox" id="formal-ack"> 确认正式发送影响队内受众
+      <input type="checkbox" id="formal-ack"> 确认正式发送影响公司受众
     </label>
     <button class="btn pri" type="button" id="btn-send-formal">正式发送</button>
     {% else %}
@@ -211,7 +211,6 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   'people_boot': people_boot or {},
   'test_display': test_display,
   'formal_enabled': 1 if formal_enabled else 0,
-  'sv_teams': sv_teams or [],
 }|tojson }}</script>
 <script>
 (function(){
@@ -224,7 +223,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     page: (boot.people_boot && boot.people_boot.page) || 1,
     pages: (boot.people_boot && boot.people_boot.pages) || 1,
     total: (boot.people_boot && boot.people_boot.total) || 0,
-    scopeLabel: (boot.people_boot && boot.people_boot.scope_label) || ((boot.sv_teams||[]).join(' / ')),
+    scopeLabel: (boot.people_boot && boot.people_boot.scope_label) || '公司全员',
     q: '',
     selected: {},
     editUser: null,
@@ -283,7 +282,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   function renderScope(){
     var el = document.getElementById('scope-hint');
     if (!el) return;
-    el.textContent = '名单范围：'+(state.scopeLabel || '硅谷相关队')+' · 一页 '+PAGE_SIZE+' 人 · 共 '+state.total+' 人';
+    el.textContent = '名单范围：'+(state.scopeLabel || '公司全员')+' · 一页 '+PAGE_SIZE+' 人 · 共 '+state.total+' 人';
   }
   function renderCompany(){
     var tb = document.getElementById('tbody-company');
@@ -584,11 +583,11 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     var requireReview = document.getElementById('require-review').checked;
     var msg = ids.length
       ? ('为选中的 '+ids.length+' 人生成草稿？')
-      : '未勾选将为队内全员生成草稿，确认？';
+      : '未勾选将为公司全员生成草稿，确认？';
     if (!window.confirm(msg)) return;
     btn.classList.add('is-busy');
     try {
-      var body = { require_review: requireReview, audience_kind: ids.length?'users':'sv_teams' };
+      var body = { require_review: requireReview, audience_kind: ids.length?'users':'company' };
       if (ids.length) body.user_ids = ids;
       var data = await api('/api/admin/sv-push/batches/generate', {method:'POST', body: body});
       state.batchId = data.batch_id;
