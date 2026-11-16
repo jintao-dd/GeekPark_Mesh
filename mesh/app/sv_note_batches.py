@@ -680,6 +680,16 @@ def send_approved(
                     preset_ids=str(d.get("preset_ids") or ""),
                     operator_user_id=operator_user_id,
                 )
+            # 发送成功后再桥一次私聊会话：点卡片按钮追问时能带上本轮正文
+            try:
+                presets.bridge_push_to_dm_session(
+                    open_id=oid,
+                    question=str(d.get("question") or ""),
+                    answer=body,
+                    mesh_user_id=int(d["user_id"]) if d.get("user_id") else None,
+                )
+            except Exception:
+                pass
             sent += 1
             details.append({"draft_id": d["id"], "ok": True, "message_id": mid})
         except Exception as e:

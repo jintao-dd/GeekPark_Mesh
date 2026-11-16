@@ -1496,15 +1496,30 @@ def handle_feishu_event(
     if event_type in ("card.action.trigger", "card.action.trigger_v1"):
         payload = _parse_card_action(event if isinstance(event, dict) else {})
         if not payload:
-            return {"ok": True, "skipped": True, "reason": "empty_card_action"}
+            # 飞书卡片回调需要 toast，否则客户端会表现为「点了没反应」
+            return {
+                "toast": {"type": "info", "content": "未识别的按钮"},
+                "ok": True,
+                "skipped": True,
+                "reason": "empty_card_action",
+            }
         _elog("card action ask q=%s", payload.get("text"))
+        q_toast = str(payload.get("text") or "").strip()[:40] or "追问"
         if sync:
             out = process_feishu_message_job(payload)
             out["accepted"] = True
             out["mode"] = "sync"
+            out["toast"] = {"type": "info", "content": f"收到：{q_toast}"}
             return out
         _spawn_message_job(payload)
-        return {"ok": True, "accepted": True, "mode": "async", "source": "card_action"}
+        # 立刻 toast，后台异步成文回私聊（与 im.message 同样路径）
+        return {
+            "toast": {"type": "info", "content": f"收到：{q_toast}"},
+            "ok": True,
+            "accepted": True,
+            "mode": "async",
+            "source": "card_action",
+        }
 
     # 员工入职：只落库监听，不自动推送（文案未定时保持 pending）
     from . import hire_events as hire_mod
