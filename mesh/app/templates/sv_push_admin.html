@@ -36,6 +36,20 @@
 .btn.is-busy{opacity:.55;pointer-events:none}
 .sv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px;background:#F7FAF3;margin:10px 0}
 .sv-bar .sv-bar-title{width:100%;font-size:12.5px;color:var(--ink3);margin:0 0 2px}
+.sv-actions{display:grid;gap:12px;margin-top:14px}
+@media(min-width:720px){.sv-actions{grid-template-columns:1fr 1fr}}
+.sv-action-card{padding:14px;border:1px solid var(--line);border-radius:12px;background:#FAFCF7}
+.sv-action-card h3{margin:0 0 6px;font-size:14px}
+.sv-action-card .hint{margin:0 0 10px}
+.sv-audience{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#fff;border:1px solid var(--line);font-size:13px;line-height:1.5}
+.sv-audience b{color:var(--ink)}
+.sv-loading{display:none;position:fixed;inset:0;z-index:80;background:rgba(20,28,20,.42);align-items:center;justify-content:center;padding:24px}
+.sv-loading.show{display:flex}
+.sv-loading-box{max-width:420px;width:100%;background:#fff;border-radius:16px;padding:22px 20px;box-shadow:0 12px 40px rgba(0,0,0,.18);text-align:center}
+.sv-loading-box h3{margin:0 0 8px;font-size:17px}
+.sv-loading-box p{margin:0;color:var(--ink3);font-size:13.5px;line-height:1.55}
+.sv-spinner{width:28px;height:28px;margin:0 auto 12px;border:3px solid #E5E7EB;border-top-color:#3F6E14;border-radius:50%;animation:sv-spin .8s linear infinite}
+@keyframes sv-spin{to{transform:rotate(360deg)}}
 .sv-drawer{display:none;margin-top:12px;padding:14px;border:1px dashed var(--line);border-radius:12px;background:#FCFDF9}
 .sv-drawer.show{display:block}
 .sv-body{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;max-height:200px;overflow:auto;background:#FAFCF7;border-radius:8px;padding:8px}
@@ -55,7 +69,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   data-formal="{{ 1 if formal_enabled else 0 }}">
 {% with nav='sv_push' %}{% include "adm_top.html" %}{% endwith %}
 <h1>硅谷小纸条</h1>
-<p class="sv-lead">给公司同事推个性化飞书卡片。流程固定三步：配题 → 生成草稿 → 审核后发送。</p>
+<p class="sv-lead">给公司同事推飞书可交互卡片（标题「硅谷小纸条」）。生成时不带旧会话；发出后私聊追问会带上这轮内容。流程：配题 → 生成草稿 → 审核发送。</p>
 <ul class="sv-steps">
   <li><b>① 配题</b>先写默认题；需要因人而异再设个人题</li>
   <li><b>② 生成</b>勾选收件人（或不勾=飞书通讯录全员），生成 AI 草稿</li>
@@ -127,28 +141,47 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     </div>
   </div>
 
-  <div class="sv-bar" id="batch-bar">
-    <p class="sv-bar-title">已选 <b id="sel-count">0</b> 人 · 不勾选生成 = 飞书通讯录全员</p>
-    <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
-    <button class="btn" type="button" id="btn-sel-clear">清空勾选</button>
-    <button class="btn" type="button" id="btn-batch-assign">给勾选人设同一道个人题</button>
-    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink3)">
-      <input type="checkbox" id="require-review" checked> 生成后需人工审核
-    </label>
-    <button class="btn pri" type="button" id="btn-gen-selected">生成草稿</button>
-  </div>
-  <div id="assign-drawer" class="sv-drawer">
-    <p class="hint" style="margin-top:0">把下面这道题写成所选人的<strong>个人题</strong>（同标题则覆盖）。</p>
-    <div class="sv-grid cols-2">
-      <label>标题<input id="assign-title" placeholder="交叉名单"></label>
-      <label style="grid-column:1/-1">问题模板<textarea id="assign-question"></textarea></label>
+  <div class="sv-actions" id="batch-bar">
+    <div class="sv-action-card">
+      <h3>A. 勾选后可做的事</h3>
+      <p class="hint">先在上面表格勾人。不勾也可以直接去右边生成（= 全员）。</p>
+      <p class="sv-audience">当前已选 <b id="sel-count">0</b> 人</p>
+      <div class="sv-row" style="margin-top:0">
+        <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
+        <button class="btn" type="button" id="btn-sel-clear">清空勾选</button>
+        <button class="btn" type="button" id="btn-batch-assign">给勾选人设同一道个人题</button>
+      </div>
+      <div id="assign-drawer" class="sv-drawer">
+        <p class="hint" style="margin-top:0">把下面这道题写成所选人的<strong>个人题</strong>（同标题则覆盖）。</p>
+        <div class="sv-grid cols-2">
+          <label>标题<input id="assign-title" placeholder="交叉名单"></label>
+          <label style="grid-column:1/-1">问题模板<textarea id="assign-question"></textarea></label>
+        </div>
+        <div class="sv-row">
+          <button class="btn pri" type="button" id="btn-assign-save">写入所选人</button>
+          <button class="btn" type="button" id="btn-assign-cancel">取消</button>
+        </div>
+      </div>
     </div>
-    <div class="sv-row">
-      <button class="btn pri" type="button" id="btn-assign-save">写入所选人</button>
-      <button class="btn" type="button" id="btn-assign-cancel">取消</button>
+    <div class="sv-action-card">
+      <h3>B. 生成 AI 草稿</h3>
+      <p class="hint">按每人当前用题（个人题优先，否则默认题）成文；发出去是飞书可交互卡片，私聊追问会带上这轮上下文。</p>
+      <p class="sv-audience" id="gen-audience">将为：飞书通讯录全员</p>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink3);margin-bottom:10px">
+        <input type="checkbox" id="require-review" checked> 生成后需人工审核再发
+      </label>
+      <button class="btn pri" type="button" id="btn-gen-selected">开始生成草稿</button>
     </div>
   </div>
 </section>
+
+<div class="sv-loading" id="sv-loading" aria-live="polite" aria-busy="false">
+  <div class="sv-loading-box">
+    <div class="sv-spinner" aria-hidden="true"></div>
+    <h3 id="sv-loading-title">正在生成草稿…</h3>
+    <p id="sv-loading-desc">每人要跑一轮 AI，人数多时可能要几分钟。请勿关闭或刷新页面。</p>
+  </div>
+</div>
 
 <section class="sv-sec" id="step3">
   <h2>③ 审核并发送</h2>
@@ -276,6 +309,38 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       return u && u.id && state.selected[u.select_key || u.feishu_open_id];
     }).map(function(u){ return parseInt(u.id,10); }).filter(Boolean);
   }
+  function updateAudienceHint(){
+    var n = selOpenIds().length;
+    var selEl = document.getElementById('sel-count');
+    if (selEl) selEl.textContent = String(n);
+    var genEl = document.getElementById('gen-audience');
+    if (!genEl) return;
+    if (n > 0) {
+      genEl.innerHTML = '将为：已勾选的 <b>'+n+'</b> 人生成草稿';
+    } else {
+      genEl.innerHTML = '将为：飞书通讯录全员（约 <b>'+state.total+'</b> 人；未勾选任何人）';
+    }
+  }
+  function setGenerating(on, title, desc){
+    var box = document.getElementById('sv-loading');
+    var btn = document.getElementById('btn-gen-selected');
+    if (box) {
+      box.classList.toggle('show', !!on);
+      box.setAttribute('aria-busy', on ? 'true' : 'false');
+    }
+    if (title) {
+      var t = document.getElementById('sv-loading-title');
+      if (t) t.textContent = title;
+    }
+    if (desc) {
+      var d = document.getElementById('sv-loading-desc');
+      if (d) d.textContent = desc;
+    }
+    if (btn) {
+      btn.classList.toggle('is-busy', !!on);
+      btn.textContent = on ? '生成中…' : '开始生成草稿';
+    }
+  }
   function statusTag(en){ return '<span class="sv-tag '+(en?'on':'off')+'">'+(en?'启用':'停用')+'</span>'; }
   function draftTag(st){
     var map = {pending:'warn', approved:'on', rejected:'off', sent:'on', skipped:'', failed:'off'};
@@ -306,7 +371,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   }
   function renderPeople(){
     renderScope();
-    document.getElementById('sel-count').textContent = String(selOpenIds().length);
+    updateAudienceHint();
     document.getElementById('page-label').textContent = state.page+' / '+state.pages;
     document.getElementById('total-label').textContent = '共 '+state.total+' 人';
     var tb = document.getElementById('tbody-people');
@@ -491,7 +556,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     var key = t.getAttribute('data-key') || '';
     if (!key) return;
     if (t.checked) state.selected[key]=true; else delete state.selected[key];
-    document.getElementById('sel-count').textContent = String(selOpenIds().length);
+    updateAudienceHint();
   });
   document.getElementById('btn-sel-all-page').addEventListener('click', function(){
     state.people.forEach(function(u){
@@ -590,14 +655,19 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   });
 
   document.getElementById('btn-gen-selected').addEventListener('click', async function(){
-    var btn = this;
     var oids = selOpenIds();
     var requireReview = document.getElementById('require-review').checked;
     var msg = oids.length
-      ? ('为选中的 '+oids.length+' 人生成草稿？')
-      : '未勾选将为飞书通讯录全员生成草稿，确认？';
+      ? ('确认为已勾选的 '+oids.length+' 人生成草稿？')
+      : ('未勾选任何人，将为飞书通讯录全员（约 '+state.total+' 人）生成草稿，可能较慢，确认？');
     if (!window.confirm(msg)) return;
-    btn.classList.add('is-busy');
+    setGenerating(
+      true,
+      '正在生成草稿…',
+      oids.length
+        ? ('正在为 '+oids.length+' 人成文，请稍候，勿关闭页面。')
+        : ('正在为通讯录全员（约 '+state.total+' 人）成文，人数多时可能要几分钟，请勿关闭或刷新。')
+    );
     try {
       var body = { require_review: requireReview, audience_kind: oids.length?'users':'company' };
       if (oids.length) body.open_ids = oids;
@@ -608,7 +678,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       flash(true, '批次 #'+data.batch_id+'：成功 '+(data.n_generated||0)+' · 跳过 '+(data.n_skipped||0));
       document.getElementById('step3').scrollIntoView({behavior:'smooth', block:'start'});
     } catch(e){ flash(false, e.message||String(e)); }
-    finally { btn.classList.remove('is-busy'); }
+    finally { setGenerating(false); }
   });
 
   document.getElementById('btn-batch-reload').addEventListener('click', async function(){

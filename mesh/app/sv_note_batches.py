@@ -631,7 +631,7 @@ def send_approved(
             display_text=body,
             title=push_service.PUSH_CARD_TITLE_SV,
             template="wathet",
-            query="",
+            query=str(d.get("question") or ""),
         )
         try:
             sent_msg = sender(
