@@ -635,11 +635,34 @@ def migrate(con):
             ("feishu_person_map", "synced_at", "TEXT"),
         ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
+            # Postgres：一条 ALTER 失败会脏掉整段事务；必须 rollback/savepoint，
+            # 否则后续列（如 user_ask_presets.channel）永远加不上。
+            try:
+                con.execute("SAVEPOINT mesh_pg_add_col")
+            except Exception:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+                try:
+                    con.execute("SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    pass
             try:
                 if col not in _cols(con, table):
                     con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                try:
+                    con.execute("RELEASE SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    pass
             except Exception:
-                pass
+                try:
+                    con.execute("ROLLBACK TO SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    try:
+                        con.rollback()
+                    except Exception:
+                        pass
         # 问答权限字段默认全员可见（与 SQLite migrate 对齐）
         try:
             con.execute(
@@ -647,38 +670,68 @@ def migrate(con):
                 "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
             )
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
         try:
             con.execute(
                 "UPDATE item_facts SET ask_permission='all' "
                 "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
             )
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
         try:
             from . import notion_crm
 
             notion_crm.ensure_crm_schema(con)
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
         try:
             from . import qa_log
 
             qa_log.ensure_schema(con)
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
         try:
             from .agent import usage_prefs as _usage_prefs
 
             _usage_prefs.ensure_schema(con)
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
         try:
             set_setting(con, "schema_version", SCHEMA_VERSION)
         except Exception:
-            pass
-        ensure_search_fts_schema(con)
-        _maybe_normalize_issue_slugs(con)
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            ensure_search_fts_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            _maybe_normalize_issue_slugs(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
         return
     add = [
         ("sources", "channel", "TEXT DEFAULT 'manual'"),
