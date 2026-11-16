@@ -52,7 +52,9 @@
 @keyframes sv-spin{to{transform:rotate(360deg)}}
 .sv-drawer{display:none;margin-top:12px;padding:14px;border:1px dashed var(--line);border-radius:12px;background:#FCFDF9}
 .sv-drawer.show{display:block}
-.sv-body{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;max-height:200px;overflow:auto;background:#FAFCF7;border-radius:8px;padding:8px}
+.sv-body{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;max-height:min(70vh,720px);overflow:auto;background:#FAFCF7;border-radius:8px;padding:10px 12px}
+.sv-body.is-open{max-height:none}
+.sv-body-wrap .sv-expand{margin-top:6px;padding:0;border:0;background:none;color:#3F6E14;font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline}
 .sv-pager{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--ink3)}
 .sv-tabs{display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap}
 .sv-tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
@@ -446,10 +448,14 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       return;
     }
     tb.innerHTML = state.drafts.map(function(d){
-      var body = String(d.body_md||d.error||'').slice(0, 500);
+      var body = String(d.body_md||d.error||'');
+      var long = body.length > 800;
       return '<tr><td><b>'+esc(d.display||'')+'</b></td>'
-        + '<td class="q muted">'+esc(String(d.question||'').slice(0,160))+'</td>'
-        + '<td><div class="sv-body">'+esc(body)+'</div></td>'
+        + '<td class="q muted">'+esc(String(d.question||''))+'</td>'
+        + '<td><div class="sv-body-wrap">'
+        + '<div class="sv-body" data-draft="'+d.id+'">'+esc(body)+'</div>'
+        + (long ? '<button type="button" class="sv-expand js-expand" data-draft="'+d.id+'">展开全文</button>' : '')
+        + '</div></td>'
         + '<td>'+draftTag(d.status)+(d.error?'<div class="muted">'+esc(d.error)+'</div>':'')+'</td>'
         + '<td><div class="sv-acts">'
         + (d.status==='pending' ? '<button type="button" class="btn js-ap" data-id="'+d.id+'">通过</button><button type="button" class="btn js-rj" data-id="'+d.id+'">驳回</button>' : '')
@@ -705,6 +711,16 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     if (state.draftPage<state.draftPages) try{ await loadDrafts(state.draftPage+1);}catch(e){flash(false,e.message||String(e));}
   });
   document.getElementById('tbody-drafts').addEventListener('click', async function(ev){
+    var exp = ev.target.closest('.js-expand');
+    if (exp) {
+      var wrap = exp.closest('.sv-body-wrap');
+      var bodyEl = wrap && wrap.querySelector('.sv-body');
+      if (bodyEl) {
+        var open = bodyEl.classList.toggle('is-open');
+        exp.textContent = open ? '收起' : '展开全文';
+      }
+      return;
+    }
     var t = ev.target.closest('.js-ap, .js-rj');
     if (!t || !state.batchId) return;
     var id = parseInt(t.getAttribute('data-id'),10);
