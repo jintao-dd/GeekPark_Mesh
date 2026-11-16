@@ -351,6 +351,18 @@ def test_thinking_and_answer_cards():
     assert a["config"]["update_multi"] is True
     assert "答案" in a["elements"][0]["text"]["content"]
     assert "**问：**" not in a["elements"][0]["text"]["content"]
+    # 旧版 interactive：底部可点追问按钮（card.action）
+    assert any(el.get("tag") == "action" for el in a["elements"])
+    btns = next(el for el in a["elements"] if el.get("tag") == "action")["actions"]
+    assert btns and btns[0]["tag"] == "button" and btns[0]["value"].get("q")
+
+    sv = feishu_cards.sv_note_card(
+        display_text="Hi，锦涛\n▶︎ 本周触点…",
+        query="最近硅谷硬件沟通",
+    )
+    assert sv["header"]["title"]["content"] == "硅谷小纸条"
+    sv_btns = next(el for el in sv["elements"] if el.get("tag") == "action")["actions"]
+    assert len(sv_btns) >= 1
 
 
 def test_cardkit_v2_and_stream_prefixes():

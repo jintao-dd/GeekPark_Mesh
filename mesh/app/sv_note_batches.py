@@ -627,10 +627,9 @@ def send_approved(
         if mode == "test":
             oid = presets.PUSH_TEST_OPEN_ID
             display = presets.PUSH_TEST_DISPLAY
-        card = feishu_cards.answer_card(
+        card = feishu_cards.sv_note_card(
             display_text=body,
             title=push_service.PUSH_CARD_TITLE_SV,
-            template="wathet",
             query=str(d.get("question") or ""),
         )
         try:

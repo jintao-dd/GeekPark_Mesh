@@ -268,30 +268,78 @@ def thinking_card(*, query: str = "", stage: int = 0, progress: list[str] | None
     }
 
 
+def _action_buttons(tips: list[str]) -> dict[str, Any] | None:
+    """旧版 interactive 卡片底部可点按钮（card.action.trigger → 追问）。"""
+    actions: list[dict[str, Any]] = []
+    for i, raw in enumerate(tips[:3]):
+        t = str(raw or "").strip()
+        if not t:
+            continue
+        actions.append(
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": t[:40]},
+                "type": "primary" if i == 0 else "default",
+                "value": {"q": t[:200]},
+            }
+        )
+    if not actions:
+        return None
+    return {"tag": "action", "actions": actions}
+
+
 def answer_card(
     *,
     display_text: str,
     title: str = "Mesh",
     template: str = "green",
     query: str = "",
+    buttons: list[str] | None = None,
 ) -> dict[str, Any]:
+    """推送用旧版 interactive 卡：正文 + 底部追问按钮（可点，不是纯文本）。"""
     body = _clip(display_text, 12000) or "这期没捞到可引用的证据。"
-    tips = followup_suggestions(query, display_text=display_text)
-    if tips:
-        body = body + "\n\n还可以问：\n" + "\n".join(f"· {t}" for t in tips)
+    tips = list(buttons) if buttons is not None else followup_suggestions(
+        query, display_text=display_text
+    )
+    elements: list[dict[str, Any]] = [
+        {
+            "tag": "div",
+            "text": {"tag": "lark_md", "content": body},
+        }
+    ]
+    action = _action_buttons(tips)
+    if action:
+        elements.append(action)
     return {
         "config": {"wide_screen_mode": True, "update_multi": True},
         "header": {
             "template": template,
             "title": {"tag": "plain_text", "content": (title or "Mesh")[:40]},
         },
-        "elements": [
-            {
-                "tag": "div",
-                "text": {"tag": "lark_md", "content": body},
-            }
-        ],
+        "elements": elements,
     }
+
+
+# 硅谷小纸条默认追问按钮（生成无上下文；点按钮走私聊并带上本轮桥接）
+SV_NOTE_DEFAULT_BUTTONS = ("还有别人吗？", "最近还有别的硅谷触点吗？")
+
+
+def sv_note_card(
+    *,
+    display_text: str,
+    query: str = "",
+    title: str = "硅谷小纸条",
+) -> dict[str, Any]:
+    tips = followup_suggestions(query, display_text=display_text)
+    if not tips:
+        tips = list(SV_NOTE_DEFAULT_BUTTONS)
+    return answer_card(
+        display_text=display_text,
+        title=title,
+        template="wathet",
+        query=query,
+        buttons=tips,
+    )
 
 
 def error_card(*, message: str, query: str = "") -> dict[str, Any]:
