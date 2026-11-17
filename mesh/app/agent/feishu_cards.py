@@ -151,8 +151,8 @@ def thinking_streaming_config() -> dict[str, Any]:
 
 
 def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) -> list[dict[str, Any]]:
-    """schema 2.0 可点追问按钮（behaviors.callback）。"""
-    out: list[dict[str, Any]] = []
+    """schema 2.0 快捷追问：上方引导文案 + 可点按钮（behaviors.callback）。"""
+    buttons: list[dict[str, Any]] = []
     for i, raw in enumerate(tips[:3]):
         t = str(raw or "").strip()
         if not t:
@@ -160,7 +160,7 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
         val: dict[str, Any] = {"kind": "ask", "q": t[:200]}
         if turn_id:
             val["turn_id"] = int(turn_id)
-        out.append(
+        buttons.append(
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": t[:40]},
@@ -170,7 +170,15 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
                 "behaviors": [{"type": "callback", "value": val}],
             }
         )
-    return out
+    if not buttons:
+        return []
+    return [
+        {
+            "tag": "markdown",
+            "content": "你可能还想问：",
+        },
+        *buttons,
+    ]
 
 
 def _ask_feedback_form(

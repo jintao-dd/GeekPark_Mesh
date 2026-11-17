@@ -365,6 +365,12 @@ def test_thinking_and_answer_cards():
     els = sv["body"]["elements"]
     assert any(el.get("tag") == "markdown" for el in els)
     assert sum(1 for el in els if el.get("tag") == "button" and el.get("behaviors")) >= 2
+    tip_labels = [
+        el.get("content")
+        for el in els
+        if el.get("tag") == "markdown" and "还想问" in str(el.get("content") or "")
+    ]
+    assert tip_labels, "快捷追问上方应有引导文案"
     form = next(el for el in els if el.get("tag") == "form")
     assert any(c.get("tag") == "input" and c.get("name") == "q" for c in form["elements"])
     cols = next(c for c in form["elements"] if c.get("tag") == "column_set")["columns"]
@@ -394,7 +400,11 @@ def test_cardkit_v2_and_stream_prefixes():
         turn_id=42,
     )
     assert ans["config"]["streaming_mode"] is False
-    # 终稿：可点追问按钮 + 追问/反馈表单（不再只是 markdown 列表）
+    # 终稿：引导文案 + 可点追问 + 反馈表单
+    assert any(
+        e.get("tag") == "markdown" and "还想问" in str(e.get("content") or "")
+        for e in ans["body"]["elements"]
+    )
     assert sum(
         1 for e in ans["body"]["elements"] if e.get("tag") == "button" and e.get("behaviors")
     ) >= 2
