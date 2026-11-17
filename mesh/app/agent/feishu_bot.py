@@ -683,7 +683,7 @@ def _send_interactive_answer_card(
     query: str,
     turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """直接发可交互终稿卡（追问 + 👍/👎/发送追问）。与小纸条同路径，避免流式后再换实体失败。"""
+    """直接发可交互终稿卡（快捷追问 + 反馈备注/👍👎）。与小纸条同路径。"""
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
     receive_id, rid_type = _receive_target(payload or {})
     entity = feishu_cards.answer_card_v2(

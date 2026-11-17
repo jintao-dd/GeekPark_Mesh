@@ -374,7 +374,8 @@ def test_thinking_and_answer_cards():
         for el in (col.get("elements") or [])
         if el.get("form_action_type") == "submit"
     }
-    assert submit_names >= {"mesh_ask", "mesh_fb_good", "mesh_fb_bad"}
+    assert submit_names >= {"mesh_fb_good", "mesh_fb_bad"}
+    assert "mesh_ask" not in submit_names
 
 
 def test_cardkit_v2_and_stream_prefixes():
@@ -404,8 +405,14 @@ def test_cardkit_v2_and_stream_prefixes():
         for col in cols
         for el in (col.get("elements") or [])
         if el.get("form_action_type") == "submit"
-    } >= {"mesh_ask", "mesh_fb_good", "mesh_fb_bad"}
-    # 即使无快捷追问 tips，终稿也必须有反馈/追问表单
+    } >= {"mesh_fb_good", "mesh_fb_bad"}
+    assert "mesh_ask" not in {
+        el.get("name")
+        for col in cols
+        for el in (col.get("elements") or [])
+        if el.get("form_action_type") == "submit"
+    }
+    # 即使无快捷追问 tips，终稿也必须有反馈表单
     bare = feishu_cards.card_json_v2(
         title="Mesh",
         body_md="短答。",
@@ -421,11 +428,12 @@ def test_cardkit_v2_and_stream_prefixes():
         sentiment="good",
         card_kind="mesh",
     )
-    form_l = next(e for e in locked["body"]["elements"] if e.get("tag") == "form")
-    form_txt = json.dumps(form_l, ensure_ascii=False)
-    assert "已反馈" in form_txt and "👍" in form_txt
-    assert "mesh_fb_good" not in form_txt and "mesh_fb_bad" not in form_txt
-    assert "mesh_ask" in form_txt
+    locked_txt = json.dumps(locked["body"], ensure_ascii=False)
+    assert "已反馈" in locked_txt and "👍" in locked_txt
+    assert "mesh_fb_good" not in locked_txt and "mesh_fb_bad" not in locked_txt
+    assert "mesh_ask" not in locked_txt
+    assert not any(e.get("tag") == "form" for e in locked["body"]["elements"])
+    assert not any(e.get("tag") == "input" for e in locked["body"]["elements"])
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True

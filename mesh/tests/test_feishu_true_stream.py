@@ -581,8 +581,10 @@ def test_card_action_feedback_no_ask(monkeypatch):
     assert spawned == []
     assert seen and seen[0].get("sentiment") == "good"
     assert out.get("card", {}).get("type") == "raw"
-    form_txt = json.dumps(out["card"]["data"]["body"], ensure_ascii=False)
-    assert "已反馈" in form_txt and "mesh_fb_good" not in form_txt
+    body_txt = json.dumps(out["card"]["data"]["body"], ensure_ascii=False)
+    assert "已反馈" in body_txt and "mesh_fb_good" not in body_txt
+    assert "mesh_ask" not in body_txt
+    assert '"tag": "form"' not in body_txt and '"tag":"form"' not in body_txt
 
     p = feishu_bot._parse_card_action(
         {

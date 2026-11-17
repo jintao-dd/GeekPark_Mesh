@@ -164,7 +164,7 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": t[:40]},
-                # 快捷追问一律次按钮，避免和「发送追问」抢主色
+                # 快捷追问用次按钮
                 "type": "default",
                 "width": "default",
                 "behaviors": [{"type": "callback", "value": val}],
@@ -179,19 +179,17 @@ def _ask_feedback_form(
     card_kind: str = "mesh",
     feedback_done: str | None = None,
 ) -> dict[str, Any]:
-    """追问 + 反馈表单：输入在上；👍/👎/发送追问 并排。
+    """反馈区：可选备注 + 👍/👎。追问请直接在会话里说，不再挂「发送追问」。
 
-    - 👍/👎：态度反馈，输入框作可选备注
-    - 发送追问：主行动，须有输入内容（服务端校验）
-    - feedback_done=good|bad：已反馈则去掉拇指，改展示态，避免重复点
+    - 输入框：写反馈建议 / 好评等备注（可选）
+    - 👍/👎：提交态度；备注一并落库
+    - feedback_done：只留「已反馈」文案，去掉输入框与拇指
     """
     kind = (card_kind or "mesh").strip() or "mesh"
-    ask_val: dict[str, Any] = {"kind": "ask", "card": kind}
     good_val: dict[str, Any] = {"kind": "feedback", "sentiment": "good", "card": kind}
     bad_val: dict[str, Any] = {"kind": "feedback", "sentiment": "bad", "card": kind}
     if turn_id:
         tid = int(turn_id)
-        ask_val["turn_id"] = tid
         good_val["turn_id"] = tid
         bad_val["turn_id"] = tid
 
@@ -209,42 +207,16 @@ def _ask_feedback_form(
     done = (feedback_done or "").strip().lower()
     if done in ("good", "ok", "up", "bad"):
         label = "已反馈：👍 有帮助" if done in ("good", "ok", "up") else "已反馈：👎 不准"
-        ask_btn = _btn("mesh_ask", "发送追问", typ="primary", value=ask_val)
         return {
-            "tag": "form",
-            "name": "mesh_followup",
-            "elements": [
-                {
-                    "tag": "markdown",
-                    "content": f"**{label}**（仍可继续追问）",
-                },
-                {
-                    "tag": "input",
-                    "name": "q",
-                    "required": False,
-                    "placeholder": {
-                        "tag": "plain_text",
-                        "content": "继续追问…",
-                    },
-                    "width": "fill",
-                },
-                {
-                    "tag": "column_set",
-                    "flex_mode": "none",
-                    "horizontal_spacing": "8px",
-                    "columns": [
-                        {"tag": "column", "width": "auto", "elements": [ask_btn]},
-                    ],
-                },
-            ],
+            "tag": "markdown",
+            "content": f"**{label}**",
         }
 
     good_btn = _btn("mesh_fb_good", "👍 有帮助", typ="default", value=good_val)
     bad_btn = _btn("mesh_fb_bad", "👎 不准", typ="default", value=bad_val)
-    ask_btn = _btn("mesh_ask", "发送追问", typ="primary", value=ask_val)
     return {
         "tag": "form",
-        "name": "mesh_followup",
+        "name": "mesh_feedback",
         "elements": [
             {
                 "tag": "input",
@@ -252,7 +224,7 @@ def _ask_feedback_form(
                 "required": False,
                 "placeholder": {
                     "tag": "plain_text",
-                    "content": "追问内容；或给 👍/👎 写备注（可选）",
+                    "content": "可选：反馈建议或想说的话",
                 },
                 "width": "fill",
             },
@@ -263,7 +235,6 @@ def _ask_feedback_form(
                 "columns": [
                     {"tag": "column", "width": "auto", "elements": [good_btn]},
                     {"tag": "column", "width": "auto", "elements": [bad_btn]},
-                    {"tag": "column", "width": "auto", "elements": [ask_btn]},
                 ],
             },
         ],
@@ -286,7 +257,7 @@ def card_json_v2(
 ) -> dict[str, Any]:
     """卡片 JSON 2.0（CardKit）。
 
-    streaming 中不加交互件；终稿（streaming=False）默认可点追问 + 追问/反馈表单。
+    streaming 中不加交互件；终稿（streaming=False）默认可点追问 + 反馈区。
     """
     elements: list[dict[str, Any]] = [
         {
@@ -298,8 +269,8 @@ def card_json_v2(
     tips = list(followups or [])
     want_interactive = (not streaming) if interactive is None else bool(interactive)
     if want_interactive:
-        # 终稿：有 tips 就挂快捷追问；表单（👍/👎/发送追问）始终挂上
-        if tips:
+        # 终稿：有 tips 就挂快捷追问；反馈区（备注 + 👍/👎）始终挂上
+        if tips and not feedback_done:
             elements.extend(_schema2_followup_buttons(tips, turn_id=turn_id))
         elements.append(
             _ask_feedback_form(
@@ -512,7 +483,7 @@ def sv_note_card(
     turn_id: int | None = None,
     feedback_done: str | None = None,
 ) -> dict[str, Any]:
-    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 👍/👎/发送追问表单。"""
+    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎。"""
     tips = followup_suggestions(query, display_text=display_text)
     if not tips:
         tips = list(SV_NOTE_DEFAULT_BUTTONS)
@@ -520,7 +491,8 @@ def sv_note_card(
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": body},
     ]
-    elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
+    if not feedback_done:
+        elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
     elements.append(
         _ask_feedback_form(
             turn_id=turn_id,
@@ -547,7 +519,7 @@ def card_after_feedback(
     sentiment: str = "good",
     card_kind: str = "mesh",
 ) -> dict[str, Any]:
-    """反馈后回写整卡：拇指锁成「已反馈」，保留追问。"""
+    """反馈后回写整卡：去掉输入框与拇指，只留「已反馈」。"""
     done = "good" if str(sentiment or "").lower() in ("good", "ok", "up") else "bad"
     kind = (card_kind or "mesh").strip() or "mesh"
     if kind == "sv_note":
