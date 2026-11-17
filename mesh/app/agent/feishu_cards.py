@@ -173,12 +173,30 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
 
 
 def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
-    """追问 + 反馈表单：输入选填；发送追问 / 提交反馈 两个 submit。"""
+    """追问 + 反馈表单：输入在上；发送追问 / 提交反馈 并排。"""
     ask_val: dict[str, Any] = {"kind": "ask"}
     fb_val: dict[str, Any] = {"kind": "feedback"}
     if turn_id:
         ask_val["turn_id"] = int(turn_id)
         fb_val["turn_id"] = int(turn_id)
+    ask_btn = {
+        "tag": "button",
+        "name": "mesh_ask",
+        "text": {"tag": "plain_text", "content": "发送追问"},
+        "type": "primary",
+        "width": "default",
+        "form_action_type": "submit",
+        "behaviors": [{"type": "callback", "value": ask_val}],
+    }
+    fb_btn = {
+        "tag": "button",
+        "name": "mesh_feedback",
+        "text": {"tag": "plain_text", "content": "提交反馈"},
+        "type": "default",
+        "width": "default",
+        "form_action_type": "submit",
+        "behaviors": [{"type": "callback", "value": fb_val}],
+    }
     return {
         "tag": "form",
         "name": "mesh_followup",
@@ -194,22 +212,13 @@ def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
                 "width": "fill",
             },
             {
-                "tag": "button",
-                "name": "mesh_ask",
-                "text": {"tag": "plain_text", "content": "发送追问"},
-                "type": "primary",
-                "width": "default",
-                "form_action_type": "submit",
-                "behaviors": [{"type": "callback", "value": ask_val}],
-            },
-            {
-                "tag": "button",
-                "name": "mesh_feedback",
-                "text": {"tag": "plain_text", "content": "提交反馈"},
-                "type": "default",
-                "width": "default",
-                "form_action_type": "submit",
-                "behaviors": [{"type": "callback", "value": fb_val}],
+                "tag": "column_set",
+                "flex_mode": "none",
+                "horizontal_spacing": "8px",
+                "columns": [
+                    {"tag": "column", "width": "auto", "elements": [ask_btn]},
+                    {"tag": "column", "width": "auto", "elements": [fb_btn]},
+                ],
             },
         ],
     }

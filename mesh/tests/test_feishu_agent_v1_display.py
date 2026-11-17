@@ -367,8 +367,12 @@ def test_thinking_and_answer_cards():
     assert sum(1 for el in els if el.get("tag") == "button" and el.get("behaviors")) >= 2
     form = next(el for el in els if el.get("tag") == "form")
     assert any(c.get("tag") == "input" and c.get("name") == "q" for c in form["elements"])
+    cols = next(c for c in form["elements"] if c.get("tag") == "column_set")["columns"]
     submit_names = {
-        c.get("name") for c in form["elements"] if c.get("form_action_type") == "submit"
+        el.get("name")
+        for col in cols
+        for el in (col.get("elements") or [])
+        if el.get("form_action_type") == "submit"
     }
     assert "mesh_ask" in submit_names and "mesh_feedback" in submit_names
 
@@ -394,10 +398,13 @@ def test_cardkit_v2_and_stream_prefixes():
         1 for e in ans["body"]["elements"] if e.get("tag") == "button" and e.get("behaviors")
     ) >= 2
     form = next(e for e in ans["body"]["elements"] if e.get("tag") == "form")
-    assert {c.get("name") for c in form["elements"] if c.get("form_action_type") == "submit"} >= {
-        "mesh_ask",
-        "mesh_feedback",
-    }
+    cols = next(c for c in form["elements"] if c.get("tag") == "column_set")["columns"]
+    assert {
+        el.get("name")
+        for col in cols
+        for el in (col.get("elements") or [])
+        if el.get("form_action_type") == "submit"
+    } >= {"mesh_ask", "mesh_feedback"}
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True
