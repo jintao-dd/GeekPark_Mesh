@@ -1388,7 +1388,7 @@ def _spawn_message_job(payload: dict[str, Any]) -> None:
 
 
 def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
-    """卡片按钮回传 → 伪造一条用户提问 payload。"""
+    """卡片按钮 / 表单回传 → 伪造一条用户提问 payload。"""
     action = event.get("action") or {}
     value = action.get("value") if isinstance(action, dict) else None
     if isinstance(value, str):
@@ -1399,6 +1399,18 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         value = {}
     q = str(value.get("q") or value.get("text") or "").strip()
+    # schema 2.0 表单：input name=q → action.form_value.q
+    form_value = action.get("form_value") if isinstance(action, dict) else None
+    if not q and isinstance(form_value, dict):
+        q = str(
+            form_value.get("q")
+            or form_value.get("text")
+            or form_value.get("query")
+            or ""
+        ).strip()
+    # 独立 input 组件：action.input_value
+    if not q and isinstance(action, dict):
+        q = str(action.get("input_value") or "").strip()
     if not q:
         return None
     open_id = ""
@@ -1464,6 +1476,15 @@ def handle_feishu_event(
         ok_sig, sig_reason = verify_feishu_signature(headers, raw_body or b"")
         if not ok_sig:
             _elog("feishu signature rejected reason=%s", sig_reason)
+            # 双订 trigger+v1 / 飞书重试会撞 nonce；卡片侧仍需 HTTP 200 toast
+            if sig_reason == "replayed_nonce":
+                return {
+                    "toast": {"type": "info", "content": "已收到"},
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "replayed_nonce",
+                    "source": "card_action",
+                }
             return {"ok": False, "error": "bad_signature", "reason": sig_reason}
 
     if body.get("type") == "url_verification" or (
@@ -1499,18 +1520,23 @@ def handle_feishu_event(
             # 飞书卡片回调需要 toast，否则客户端会表现为「点了没反应」
             return {
                 "toast": {"type": "info", "content": "未识别的按钮"},
-                "ok": True,
                 "skipped": True,
                 "reason": "empty_card_action",
+                "source": "card_action",
             }
         _elog("card action ask q=%s", payload.get("text"))
         q_toast = str(payload.get("text") or "").strip()[:40] or "追问"
         if sync:
             out = process_feishu_message_job(payload)
-            out["accepted"] = True
-            out["mode"] = "sync"
-            out["toast"] = {"type": "info", "content": f"收到：{q_toast}"}
-            return out
+            # 对外只依赖 toast；其它字段供单测，main 会剥成 toast-only
+            return {
+                "toast": {"type": "info", "content": f"收到：{q_toast}"},
+                "ok": True,
+                "accepted": True,
+                "mode": "sync",
+                "source": "card_action",
+                "job": out,
+            }
         _spawn_message_job(payload)
         # 立刻 toast，后台异步成文回私聊（与 im.message 同样路径）
         return {

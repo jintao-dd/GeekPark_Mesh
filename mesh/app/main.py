@@ -1081,14 +1081,21 @@ async def api_feishu_bot_event(request: Request):
         out.get("reason"),
         out.get("error"),
     )
-    if out.get("error") == "bad_verification_token":
-        raise HTTPException(403, "bad_verification_token")
-    if out.get("error") == "bad_signature":
-        raise HTTPException(403, "bad_signature")
-    if out.get("error") == "decrypt_failed":
-        raise HTTPException(400, "decrypt_failed")
+    # 卡片回传（card.action.trigger）要求业务侧必须 HTTP 200；403/400 → 客户端 200671。
+    # 校验失败时仍回 200 + toast，且不带 ok/accepted 等额外字段（否则易 200672）。
+    if out.get("error") in ("bad_verification_token", "bad_signature", "decrypt_failed"):
+        return {
+            "toast": {
+                "type": "error",
+                "content": "回调校验失败，请稍后重试",
+            }
+        }
     if "challenge" in out:
         return {"challenge": out["challenge"]}
+    if out.get("toast"):
+        return {"toast": out["toast"]}
+    if out.get("source") == "card_action" or out.get("reason") == "empty_card_action":
+        return {}
     return out
 
 

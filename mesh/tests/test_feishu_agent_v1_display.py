@@ -360,9 +360,16 @@ def test_thinking_and_answer_cards():
         display_text="Hi，锦涛\n▶︎ 本周触点…",
         query="最近硅谷硬件沟通",
     )
+    assert sv["schema"] == "2.0"
     assert sv["header"]["title"]["content"] == "硅谷小纸条"
-    sv_btns = next(el for el in sv["elements"] if el.get("tag") == "action")["actions"]
-    assert len(sv_btns) >= 1
+    els = sv["body"]["elements"]
+    assert any(el.get("tag") == "markdown" for el in els)
+    assert any(el.get("tag") == "button" and el.get("behaviors") for el in els)
+    form = next(el for el in els if el.get("tag") == "form")
+    assert any(c.get("tag") == "input" and c.get("name") == "q" for c in form["elements"])
+    assert any(
+        c.get("form_action_type") == "submit" for c in form["elements"]
+    )
 
 
 def test_cardkit_v2_and_stream_prefixes():

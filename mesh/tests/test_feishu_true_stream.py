@@ -413,6 +413,33 @@ def test_card_action_channel_matches_session_key():
     assert sk2 == "dm:ou_u2"
 
 
+def test_card_action_reads_form_value_and_input_value():
+    """schema 2.0 表单提交 / 独立 input 也能解析成追问。"""
+    from app.agent import feishu_bot
+
+    form_ev = {
+        "action": {
+            "tag": "button",
+            "name": "sv_submit",
+            "value": {"kind": "sv_followup"},
+            "form_value": {"q": "硅谷还有别的触点吗？"},
+        },
+        "operator": {"open_id": "ou_f1"},
+        "context": {"open_chat_id": "ou_f1", "open_message_id": "om_f1"},
+    }
+    p = feishu_bot._parse_card_action(form_ev)
+    assert p["text"] == "硅谷还有别的触点吗？"
+    assert p["channel"] == "feishu_dm"
+
+    input_ev = {
+        "action": {"tag": "input", "input_value": "还有别人吗？"},
+        "operator": {"open_id": "ou_f2"},
+        "context": {"open_chat_id": "ou_f2"},
+    }
+    p2 = feishu_bot._parse_card_action(input_ev)
+    assert p2["text"] == "还有别人吗？"
+
+
 def test_session_key_legacy_feishu_channel_falls_back():
     """历史 channel="feishu" 也要落到正确会话，而不是 anon:*。"""
     from app.agent import session_state as sstore

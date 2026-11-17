@@ -330,16 +330,64 @@ def sv_note_card(
     query: str = "",
     title: str = "硅谷小纸条",
 ) -> dict[str, Any]:
+    """硅谷小纸条推送卡：schema 2.0 + 快捷按钮 + 表单输入框。"""
     tips = followup_suggestions(query, display_text=display_text)
     if not tips:
         tips = list(SV_NOTE_DEFAULT_BUTTONS)
-    return answer_card(
-        display_text=display_text,
-        title=title,
-        template="wathet",
-        query=query,
-        buttons=tips,
+    body = _clip(display_text, 10000) or "这期没捞到可引用的证据。"
+    elements: list[dict[str, Any]] = [
+        {"tag": "markdown", "content": body},
+    ]
+    # 快捷追问：schema 2.0 用 behaviors.callback（不再用 tag=action）
+    for i, raw in enumerate(tips[:3]):
+        t = str(raw or "").strip()
+        if not t:
+            continue
+        elements.append(
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": t[:40]},
+                "type": "primary" if i == 0 else "default",
+                "width": "default",
+                "behaviors": [{"type": "callback", "value": {"q": t[:200]}}],
+            }
+        )
+    # 自由输入：form + input + submit → card.action.trigger.form_value.q
+    elements.append(
+        {
+            "tag": "form",
+            "name": "sv_followup",
+            "elements": [
+                {
+                    "tag": "input",
+                    "name": "q",
+                    "required": True,
+                    "placeholder": {
+                        "tag": "plain_text",
+                        "content": "继续追问，例如：硅谷还有别的触点吗？",
+                    },
+                    "width": "fill",
+                },
+                {
+                    "tag": "button",
+                    "name": "sv_submit",
+                    "text": {"tag": "plain_text", "content": "发送追问"},
+                    "type": "primary",
+                    "width": "default",
+                    "form_action_type": "submit",
+                },
+            ],
+        }
     )
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "wathet",
+            "title": {"tag": "plain_text", "content": (title or "硅谷小纸条")[:40]},
+        },
+        "body": {"elements": elements},
+    }
 
 
 def error_card(*, message: str, query: str = "") -> dict[str, Any]:
