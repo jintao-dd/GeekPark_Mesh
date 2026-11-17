@@ -405,6 +405,15 @@ def test_cardkit_v2_and_stream_prefixes():
         for el in (col.get("elements") or [])
         if el.get("form_action_type") == "submit"
     } >= {"mesh_ask", "mesh_fb_good", "mesh_fb_bad"}
+    # 即使无快捷追问 tips，终稿也必须有反馈/追问表单
+    bare = feishu_cards.card_json_v2(
+        title="Mesh",
+        body_md="短答。",
+        streaming=False,
+        followups=[],
+        interactive=True,
+    )
+    assert any(e.get("tag") == "form" for e in bare["body"]["elements"])
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True

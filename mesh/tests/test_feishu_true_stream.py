@@ -135,7 +135,8 @@ def test_llm_call_non_answer_task_not_streamed(monkeypatch):
     assert called == []
 
 
-def test_finalize_cardkit_streamed_does_not_send_new_card(monkeypatch):
+def test_finalize_cardkit_streamed_swaps_to_interactive(monkeypatch):
+    """同卡真流式收尾：关 streaming 后整卡换成可交互终稿（追问+反馈）。"""
     from app.agent import feishu_api, feishu_bot
 
     events = []
@@ -144,14 +145,14 @@ def test_finalize_cardkit_streamed_does_not_send_new_card(monkeypatch):
     monkeypatch.setattr(feishu_api, "stream_card_text", lambda **kw: events.append(("stream", kw)))
 
     def _should_not_call(**kw):
-        raise AssertionError("streamed finalize must NOT create/send a new card")
+        raise AssertionError("interactive entity ok → must NOT fallback-send a new card")
 
     monkeypatch.setattr(feishu_api, "create_card_entity", _should_not_call)
     monkeypatch.setattr(feishu_api, "send_card_entity", _should_not_call)
     monkeypatch.setattr(feishu_bot.time, "sleep", lambda *_a, **_k: None)
 
     import threading
-    # 生成期已推过相同正文 → finalize 只关 streaming，不再重播
+    # 生成期已推过相同正文 → finalize 关 streaming + 换可交互终稿，不再重播
     feishu_bot._finalize_cardkit(
         card_id="c1",
         seq=feishu_api.CardSeq(1),
@@ -164,8 +165,11 @@ def test_finalize_cardkit_streamed_does_not_send_new_card(monkeypatch):
     )
     kinds = [e[0] for e in events]
     assert "settings" in kinds
-    assert "entity" not in kinds, "streamed finalize must NOT整卡换模板（会闪）"
+    assert "entity" in kinds, "streamed finalize must 整卡换成可交互终稿"
     assert "stream" not in kinds, "same text already on card → no replay"
+    entity_card = next(e[1]["card"] for e in events if e[0] == "entity")
+    tags = [el.get("tag") for el in entity_card["body"]["elements"]]
+    assert "form" in tags
 
 
 def test_finalize_cardkit_streamed_overwrites_when_final_differs(monkeypatch):
@@ -260,12 +264,13 @@ def test_true_stream_flag(monkeypatch):
     assert feishu_bot._true_stream_enabled() is False
 
 
-def test_finalize_sends_streaming_answer_card(monkeypatch):
-    """默认路径：关思考卡 streaming → 新答案卡 → stream 终稿。"""
+def test_finalize_sends_interactive_answer_card(monkeypatch):
+    """默认路径：关思考卡 streaming → 新发可交互终稿（创建带追问/反馈，不再流式后替换）。"""
     from app.agent import feishu_api, feishu_bot
     import threading
 
     events = []
+    created = []
     monkeypatch.setattr(
         feishu_api, "update_card_settings", lambda **kw: events.append(("settings", kw))
     )
@@ -273,7 +278,9 @@ def test_finalize_sends_streaming_answer_card(monkeypatch):
         feishu_api, "stream_card_text", lambda **kw: events.append(("stream", kw))
     )
     monkeypatch.setattr(
-        feishu_api, "create_card_entity", lambda card: "new-card"
+        feishu_api,
+        "create_card_entity",
+        lambda card: created.append(card) or "new-card",
     )
     monkeypatch.setattr(
         feishu_api,
@@ -282,7 +289,7 @@ def test_finalize_sends_streaming_answer_card(monkeypatch):
     )
     monkeypatch.setattr(feishu_bot.time, "sleep", lambda *_a, **_k: None)
 
-    body = "这是终稿答案。"
+    body = "这是终稿答案，足够长以便给出续问。"
     feishu_bot._finalize_cardkit(
         card_id="think-card",
         seq=feishu_api.CardSeq(1),
@@ -294,9 +301,11 @@ def test_finalize_sends_streaming_answer_card(monkeypatch):
     )
     kinds = [e[0] for e in events]
     assert "send" in kinds
-    assert "stream" in kinds
-    stream_events = [e for e in events if e[0] == "stream"]
-    assert stream_events[-1][1]["content"] == body
+    assert "stream" not in kinds, "interactive 终稿不再走 stream 替换"
+    assert created, "must create interactive answer entity"
+    tags = [el.get("tag") for el in created[0]["body"]["elements"]]
+    assert "form" in tags
+    assert created[0]["config"]["streaming_mode"] is False
 
 
 def test_reset_cmd_detection():

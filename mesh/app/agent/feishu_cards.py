@@ -255,10 +255,12 @@ def card_json_v2(
     ]
     tips = list(followups or [])
     want_interactive = (not streaming) if interactive is None else bool(interactive)
-    if tips and want_interactive:
-        elements.extend(_schema2_followup_buttons(tips, turn_id=turn_id))
+    if want_interactive:
+        # 终稿：有 tips 就挂快捷追问；表单（👍/👎/发送追问）始终挂上
+        if tips:
+            elements.extend(_schema2_followup_buttons(tips, turn_id=turn_id))
         elements.append(_ask_feedback_form(turn_id=turn_id))
-    elif tips and not want_interactive:
+    elif tips:
         # 流式占位：仅 markdown，避免 streaming 卡挂交互组件
         tip_lines = "\n".join(f"- {t[:80]}" for t in tips[:3] if str(t).strip())
         if tip_lines:

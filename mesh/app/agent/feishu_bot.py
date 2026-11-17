@@ -676,6 +676,38 @@ def _paint_card_body(
         log.warning("feishu paint close streaming skip: %s", e)
 
 
+def _send_interactive_answer_card(
+    *,
+    payload: dict[str, Any],
+    display_text: str,
+    query: str,
+    turn_id: int | None = None,
+) -> dict[str, Any]:
+    """直接发可交互终稿卡（追问 + 👍/👎/发送追问）。与小纸条同路径，避免流式后再换实体失败。"""
+    body = (display_text or "").strip() or "这期没捞到可引用的证据。"
+    receive_id, rid_type = _receive_target(payload or {})
+    entity = feishu_cards.answer_card_v2(
+        display_text=body, query=query, streaming=False, turn_id=turn_id
+    )
+    answer_card_id = feishu_api.create_card_entity(entity)
+    sent = feishu_api.send_card_entity(
+        receive_id=receive_id,
+        receive_id_type=rid_type,
+        card_id=answer_card_id,
+    )
+    _elog(
+        "answer card interactive message_id=%s answer_card_id=%s chars=%s turn_id=%s",
+        sent.get("message_id"),
+        answer_card_id,
+        len(body),
+        turn_id,
+    )
+    return {
+        "message_id": str(sent.get("message_id") or ""),
+        "card_id": answer_card_id,
+    }
+
+
 def _send_streaming_answer_card(
     *,
     payload: dict[str, Any],
@@ -685,58 +717,19 @@ def _send_streaming_answer_card(
     chunked: bool = False,
     turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """新发一张答案卡，流式上屏后换成可交互终稿（追问按钮 + 反馈表单）。"""
-    body = (display_text or "").strip() or "这期没捞到可引用的证据。"
-    receive_id, rid_type = _receive_target(payload or {})
-    # 占位须非空且勿用「没捞到」默认文案——空/空白会被 answer_card_v2 落成该句，首帧闪给用户
-    entity = feishu_cards.answer_card_v2(display_text="…", query=query, streaming=True)
-    answer_card_id = feishu_api.create_card_entity(entity)
-    sent = feishu_api.send_card_entity(
-        receive_id=receive_id,
-        receive_id_type=rid_type,
-        card_id=answer_card_id,
+    """新发答案终稿卡（可点追问 + 反馈表单）。
+
+    不再先开 streaming 再整卡替换：飞书对「流式卡 → 加 form」的 update 常失败且被吞掉，
+    用户只看到正文、没有追问/👍👎。与硅谷小纸条一致，创建即带交互。
+    chunked 保留参数兼容调用方，已不再分段假流式。
+    """
+    _ = card_lock, chunked  # 兼容旧签名
+    return _send_interactive_answer_card(
+        payload=payload,
+        display_text=display_text,
+        query=query,
+        turn_id=turn_id,
     )
-    seq = feishu_api.CardSeq(1)
-    _paint_card_body(
-        card_id=answer_card_id,
-        seq=seq,
-        body=body,
-        card_lock=card_lock,
-        chunked=chunked,
-    )
-    # 关掉 streaming，整卡换成可点追问 + 反馈表单
-    try:
-        with card_lock:
-            feishu_api.update_card_settings(
-                card_id=answer_card_id,
-                settings={
-                    "config": {
-                        "streaming_mode": False,
-                        "summary": {"content": body.strip()[:36] or "Mesh"},
-                    }
-                },
-                sequence=seq.next(),
-            )
-            final = feishu_cards.answer_card_v2(
-                display_text=body, query=query, streaming=False, turn_id=turn_id
-            )
-            feishu_api.update_card_entity(
-                card_id=answer_card_id, card=final, sequence=seq.next()
-            )
-    except Exception as e:
-        log.warning("feishu answer interactive finalize skip: %s", e)
-    _elog(
-        "answer card streamed message_id=%s answer_card_id=%s chars=%s chunked=%s turn_id=%s",
-        sent.get("message_id"),
-        answer_card_id,
-        len(body),
-        chunked,
-        turn_id,
-    )
-    return {
-        "message_id": str(sent.get("message_id") or ""),
-        "card_id": answer_card_id,
-    }
 
 
 def _finalize_cardkit(
@@ -777,6 +770,7 @@ def _finalize_cardkit(
             pass
         except Exception as e:
             log.warning("feishu hybrid-stream final push skip: %s", e)
+        interactive_ok = False
         try:
             with card_lock:
                 feishu_api.update_card_settings(
@@ -795,8 +789,20 @@ def _finalize_cardkit(
                 feishu_api.update_card_entity(
                     card_id=card_id, card=final, sequence=seq.next()
                 )
+            interactive_ok = True
         except Exception as e:
             log.warning("feishu stream close/interactive finalize skip: %s", e)
+        if not interactive_ok and payload:
+            # 同卡换交互失败时另发一张可点终稿，避免直接提问只有正文
+            try:
+                _send_interactive_answer_card(
+                    payload=payload,
+                    display_text=body,
+                    query=query,
+                    turn_id=turn_id,
+                )
+            except Exception as e2:
+                log.warning("feishu interactive fallback send failed: %s", e2)
         return
 
     # 思考卡收尾：关 streaming，保留思考卡不改成答案
