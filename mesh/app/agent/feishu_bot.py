@@ -1591,8 +1591,22 @@ def handle_feishu_event(
                 "reason": "empty_card_action",
                 "source": "card_action",
             }
-        _elog("card action ask q=%s", payload.get("text"))
+        _elog("card action ask q=%s type=%s", payload.get("text"), event_type)
         q_toast = str(payload.get("text") or "").strip()[:40] or "追问"
+        # 飞书若同时订了 card.action.trigger + trigger_v1，同一次点击会推 2 个回调。
+        # 在 spawn 前按 message_id+问句去重，避免两张「收到，我看一下」。
+        mid = str(payload.get("inbound_message_id") or "").strip()
+        q_full = str(payload.get("text") or "").strip()
+        dedup_key = f"card_act:{mid}:{q_full}" if mid else f"card_act:{payload.get('feishu_open_id')}:{q_full}"
+        if _dedup_seen(dedup_key):
+            _elog("card action dedup skip key=%s", dedup_key[:120])
+            return {
+                "toast": {"type": "info", "content": f"收到：{q_toast}"},
+                "ok": True,
+                "skipped": True,
+                "reason": "duplicate_card_action",
+                "source": "card_action",
+            }
         if sync:
             out = process_feishu_message_job(payload)
             # 对外只依赖 toast；其它字段供单测，main 会剥成 toast-only

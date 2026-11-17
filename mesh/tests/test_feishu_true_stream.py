@@ -416,6 +416,7 @@ def test_handle_card_action_v1_flat_body(monkeypatch):
 
     monkeypatch.setenv("FEISHU_VERIFICATION_TOKEN", "vt_real")
     monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+    feishu_bot._DEDUP.clear()
     out = feishu_bot.handle_feishu_event(
         None,
         {
@@ -429,6 +430,37 @@ def test_handle_card_action_v1_flat_body(monkeypatch):
     )
     assert out.get("toast", {}).get("content", "").startswith("收到")
     assert out.get("source") == "card_action"
+
+
+def test_card_action_dedup_v1_and_v2(monkeypatch):
+    """同时订 trigger + trigger_v1 时只跑一次追问任务。"""
+    from app.agent import feishu_bot
+
+    spawned: list[dict] = []
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: spawned.append(payload))
+    feishu_bot._DEDUP.clear()
+
+    v2 = {
+        "schema": "2.0",
+        "header": {"event_type": "card.action.trigger", "token": ""},
+        "event": {
+            "operator": {"open_id": "ou_d"},
+            "action": {"value": {"q": "硅谷还有别的触点吗？"}},
+            "context": {"open_chat_id": "ou_d", "open_message_id": "om_same"},
+        },
+    }
+    v1 = {
+        "open_id": "ou_d",
+        "open_message_id": "om_same",
+        "open_chat_id": "ou_d",
+        "token": "c-update",
+        "action": {"value": {"q": "硅谷还有别的触点吗？"}, "tag": "button"},
+    }
+    out1 = feishu_bot.handle_feishu_event(None, v2)
+    out2 = feishu_bot.handle_feishu_event(None, v1)
+    assert out1.get("accepted") is True
+    assert out2.get("reason") == "duplicate_card_action"
+    assert len(spawned) == 1
 
 
 def test_card_action_channel_matches_session_key():
