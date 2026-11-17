@@ -164,7 +164,8 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": t[:40]},
-                "type": "primary" if i == 0 else "default",
+                # 快捷追问一律次按钮，避免和「发送追问」抢主色
+                "type": "default",
                 "width": "default",
                 "behaviors": [{"type": "callback", "value": val}],
             }
@@ -381,7 +382,8 @@ def _action_buttons(
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": t[:40]},
-                "type": "primary" if i == 0 else "default",
+                # 与 schema2 一致：快捷追问用次按钮
+                "type": "default",
                 "value": val,
             }
         )
