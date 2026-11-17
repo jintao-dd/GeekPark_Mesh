@@ -364,12 +364,13 @@ def test_thinking_and_answer_cards():
     assert sv["header"]["title"]["content"] == "硅谷小纸条"
     els = sv["body"]["elements"]
     assert any(el.get("tag") == "markdown" for el in els)
-    assert any(el.get("tag") == "button" and el.get("behaviors") for el in els)
+    assert sum(1 for el in els if el.get("tag") == "button" and el.get("behaviors")) >= 2
     form = next(el for el in els if el.get("tag") == "form")
     assert any(c.get("tag") == "input" and c.get("name") == "q" for c in form["elements"])
-    assert any(
-        c.get("form_action_type") == "submit" for c in form["elements"]
-    )
+    submit_names = {
+        c.get("name") for c in form["elements"] if c.get("form_action_type") == "submit"
+    }
+    assert "mesh_ask" in submit_names and "mesh_feedback" in submit_names
 
 
 def test_cardkit_v2_and_stream_prefixes():
@@ -385,13 +386,18 @@ def test_cardkit_v2_and_stream_prefixes():
         display_text="Alice 与 Bob。\n\n——\n期次：2026-9-8",
         query="最近硅谷团队沟通了哪些人",
         streaming=False,
+        turn_id=42,
     )
     assert ans["config"]["streaming_mode"] is False
-    # CardKit schema 2.0：followup 用 markdown，不再用 tag=action
-    assert any(
-        e.get("tag") == "markdown" and "接着问" in str(e.get("content") or "")
-        for e in ans["body"]["elements"]
-    )
+    # 终稿：可点追问按钮 + 追问/反馈表单（不再只是 markdown 列表）
+    assert sum(
+        1 for e in ans["body"]["elements"] if e.get("tag") == "button" and e.get("behaviors")
+    ) >= 2
+    form = next(e for e in ans["body"]["elements"] if e.get("tag") == "form")
+    assert {c.get("name") for c in form["elements"] if c.get("form_action_type") == "submit"} >= {
+        "mesh_ask",
+        "mesh_feedback",
+    }
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True

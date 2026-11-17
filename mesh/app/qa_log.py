@@ -724,3 +724,38 @@ def set_feedback(
         except Exception as pref_err:
             _log.debug("usage_prefs feedback skipped: %s", pref_err)
     return True
+
+
+def apply_card_feedback(
+    con,
+    *,
+    open_id: str = "",
+    turn_id: int | None = None,
+    note: str = "",
+    by: str = "",
+) -> dict[str, Any]:
+    """飞书卡片「提交反馈」：挂到指定 turn，或该用户最近一条问答。
+
+    自由文本反馈进入 bad 队列供人工复核（note 保留原文）。
+    """
+    tid = int(turn_id) if turn_id else 0
+    oid = (open_id or "").strip()
+    if not tid and oid:
+        row = con.execute(
+            "SELECT id FROM agent_qa_log WHERE feishu_open_id=? "
+            "ORDER BY id DESC LIMIT 1",
+            (oid[:128],),
+        ).fetchone()
+        if row:
+            tid = int(row["id"] if hasattr(row, "keys") else row[0])
+    if not tid:
+        return {"ok": False, "reason": "no_turn"}
+    note_s = (note or "").strip() or "(飞书卡片反馈，无备注)"
+    ok = set_feedback(
+        con,
+        tid,
+        feedback=FEEDBACK_BAD,
+        note=note_s[:500],
+        by=(by or oid or "feishu_card")[:64],
+    )
+    return {"ok": bool(ok), "turn_id": tid, "note": note_s[:80]}

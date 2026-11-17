@@ -496,8 +496,8 @@ def test_card_action_reads_form_value_and_input_value():
     form_ev = {
         "action": {
             "tag": "button",
-            "name": "sv_submit",
-            "value": {"kind": "sv_followup"},
+            "name": "mesh_ask",
+            "value": {"kind": "ask"},
             "form_value": {"q": "硅谷还有别的触点吗？"},
         },
         "operator": {"open_id": "ou_f1"},
@@ -505,6 +505,7 @@ def test_card_action_reads_form_value_and_input_value():
     }
     p = feishu_bot._parse_card_action(form_ev)
     assert p["text"] == "硅谷还有别的触点吗？"
+    assert p["kind"] == "ask"
     assert p["channel"] == "feishu_dm"
 
     input_ev = {
@@ -514,6 +515,44 @@ def test_card_action_reads_form_value_and_input_value():
     }
     p2 = feishu_bot._parse_card_action(input_ev)
     assert p2["text"] == "还有别人吗？"
+    assert p2["kind"] == "ask"
+
+
+def test_card_action_feedback_no_ask(monkeypatch):
+    """提交反馈：落库 toast，不 spawn 追问任务。"""
+    from app.agent import feishu_bot
+
+    spawned: list = []
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda p: spawned.append(p))
+    monkeypatch.setattr(
+        feishu_bot,
+        "_handle_card_feedback",
+        lambda p: {
+            "toast": {"type": "success", "content": "已收到反馈，谢谢"},
+            "ok": True,
+            "source": "card_action",
+            "feedback": {"ok": True, "turn_id": 9},
+        },
+    )
+    feishu_bot._DEDUP.clear()
+    out = feishu_bot.handle_feishu_event(
+        None,
+        {
+            "schema": "2.0",
+            "header": {"event_type": "card.action.trigger", "token": ""},
+            "event": {
+                "operator": {"open_id": "ou_fb"},
+                "action": {
+                    "name": "mesh_feedback",
+                    "value": {"kind": "feedback", "turn_id": 9},
+                    "form_value": {"q": "答偏了"},
+                },
+                "context": {"open_chat_id": "ou_fb", "open_message_id": "om_fb"},
+            },
+        },
+    )
+    assert out.get("toast", {}).get("content", "").startswith("已收到反馈")
+    assert spawned == []
 
 
 def test_session_key_legacy_feishu_channel_falls_back():

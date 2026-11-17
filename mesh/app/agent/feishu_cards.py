@@ -89,8 +89,19 @@ def stage_copy(
     return f"{frame} {text}{quote}"
 
 
+# 通用结构续问（不绑业务热词 / 实体名；答得上时最多 3 条）
+_GENERIC_FOLLOWUPS: tuple[str, ...] = (
+    "能再展开一点吗？",
+    "还有相关的吗？",
+    "换个角度怎么看？",
+)
+
+
 def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str]:
-    """仅在业务答得上时给轻量续问；meta/闲聊/没查到不加「还可以问」。"""
+    """仅在业务答得上时给轻量续问；meta/闲聊/没查到不加。
+
+    不用关键词表特判热门问法；续问只留通用结构形态（最多 3 条）。
+    """
     body = display_text or ""
     if any(
         k in body
@@ -108,21 +119,17 @@ def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str
         )
     ):
         return []
+    # 过短 / 纯占位不算业务答
+    if len(body.strip()) < 12 or body.strip() in ("…", ".", "。"):
+        return []
     q = (query or "").strip()
-    out: list[str] = []
-    if re.search(r"硅谷|湾区|SF|San\s*Francisco", q, re.I):
-        out.append("硅谷还有别的触点吗？")
-    if re.search(r"谁|哪些人|沟通|接触", q):
-        out.append("还有别人吗？")
-    # 禁止硬编码公司实体名表做续问（换题会绑死）；续问只留通用结构形态
-    # 去重保序
     seen: set[str] = set()
     uniq: list[str] = []
-    for s in out:
+    for s in _GENERIC_FOLLOWUPS:
         if s and s not in seen and s != q:
             seen.add(s)
             uniq.append(s)
-    return uniq[:2]
+    return uniq[:3]
 
 
 def streaming_config() -> dict[str, Any]:
@@ -143,6 +150,71 @@ def thinking_streaming_config() -> dict[str, Any]:
     }
 
 
+def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) -> list[dict[str, Any]]:
+    """schema 2.0 可点追问按钮（behaviors.callback）。"""
+    out: list[dict[str, Any]] = []
+    for i, raw in enumerate(tips[:3]):
+        t = str(raw or "").strip()
+        if not t:
+            continue
+        val: dict[str, Any] = {"kind": "ask", "q": t[:200]}
+        if turn_id:
+            val["turn_id"] = int(turn_id)
+        out.append(
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": t[:40]},
+                "type": "primary" if i == 0 else "default",
+                "width": "default",
+                "behaviors": [{"type": "callback", "value": val}],
+            }
+        )
+    return out
+
+
+def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
+    """追问 + 反馈表单：输入选填；发送追问 / 提交反馈 两个 submit。"""
+    ask_val: dict[str, Any] = {"kind": "ask"}
+    fb_val: dict[str, Any] = {"kind": "feedback"}
+    if turn_id:
+        ask_val["turn_id"] = int(turn_id)
+        fb_val["turn_id"] = int(turn_id)
+    return {
+        "tag": "form",
+        "name": "mesh_followup",
+        "elements": [
+            {
+                "tag": "input",
+                "name": "q",
+                "required": False,
+                "placeholder": {
+                    "tag": "plain_text",
+                    "content": "继续追问或写下反馈（反馈可留空）",
+                },
+                "width": "fill",
+            },
+            {
+                "tag": "button",
+                "name": "mesh_ask",
+                "text": {"tag": "plain_text", "content": "发送追问"},
+                "type": "primary",
+                "width": "default",
+                "form_action_type": "submit",
+                "behaviors": [{"type": "callback", "value": ask_val}],
+            },
+            {
+                "tag": "button",
+                "name": "mesh_feedback",
+                "text": {"tag": "plain_text", "content": "提交反馈"},
+                "type": "default",
+                "width": "default",
+                "form_action_type": "submit",
+                "behaviors": [{"type": "callback", "value": fb_val}],
+            },
+        ],
+    }
+
+
 def card_json_v2(
     *,
     title: str,
@@ -152,8 +224,13 @@ def card_json_v2(
     followups: list[str] | None = None,
     summary: str = "",
     streaming_cfg: dict[str, Any] | None = None,
+    turn_id: int | None = None,
+    interactive: bool | None = None,
 ) -> dict[str, Any]:
-    """卡片 JSON 2.0（CardKit）。"""
+    """卡片 JSON 2.0（CardKit）。
+
+    streaming 中不加交互件；终稿（streaming=False）默认可点追问 + 追问/反馈表单。
+    """
     elements: list[dict[str, Any]] = [
         {
             "tag": "markdown",
@@ -162,8 +239,12 @@ def card_json_v2(
         }
     ]
     tips = list(followups or [])
-    if tips:
-        # CardKit schema 2.0 不再支持 tag=action；改用 markdown 列表避免整卡更新失败
+    want_interactive = (not streaming) if interactive is None else bool(interactive)
+    if tips and want_interactive:
+        elements.extend(_schema2_followup_buttons(tips, turn_id=turn_id))
+        elements.append(_ask_feedback_form(turn_id=turn_id))
+    elif tips and not want_interactive:
+        # 流式占位：仅 markdown，避免 streaming 卡挂交互组件
         tip_lines = "\n".join(f"- {t[:80]}" for t in tips[:3] if str(t).strip())
         if tip_lines:
             elements.append(
@@ -217,18 +298,21 @@ def answer_card_v2(
     display_text: str,
     query: str = "",
     streaming: bool = False,
+    turn_id: int | None = None,
 ) -> dict[str, Any]:
     clipped = _clip(display_text, 10000)
     if not clipped:
         # streaming 首帧占位勿用「没捞到」——空正文会落成该默认句，用户先看到假失败
         clipped = "…" if streaming else "这期没捞到可引用的证据。"
+    tips = [] if streaming else followup_suggestions(query, display_text=display_text)
     return card_json_v2(
         title="Mesh",
         body_md=clipped,
         template="green",
         streaming=streaming,
-        followups=followup_suggestions(query, display_text=display_text),
+        followups=tips,
         summary=_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
+        turn_id=turn_id,
     )
 
 
@@ -239,8 +323,9 @@ def error_card_v2(*, message: str, query: str = "") -> dict[str, Any]:
         body_md=f"这次没答上来。\n\n`{detail}`\n\n你可以换个问法再试一次。",
         template="orange",
         streaming=False,
-        followups=followup_suggestions(query),
+        followups=[],
         summary="Mesh 出错了",
+        interactive=False,
     )
 
 
@@ -268,19 +353,39 @@ def thinking_card(*, query: str = "", stage: int = 0, progress: list[str] | None
     }
 
 
-def _action_buttons(tips: list[str]) -> dict[str, Any] | None:
-    """旧版 interactive 卡片底部可点按钮（card.action.trigger → 追问）。"""
+def _action_buttons(
+    tips: list[str],
+    *,
+    turn_id: int | None = None,
+    with_feedback: bool = True,
+) -> dict[str, Any] | None:
+    """旧版 interactive 卡片底部可点按钮（追问 + 可选反馈）。"""
     actions: list[dict[str, Any]] = []
     for i, raw in enumerate(tips[:3]):
         t = str(raw or "").strip()
         if not t:
             continue
+        val: dict[str, Any] = {"kind": "ask", "q": t[:200]}
+        if turn_id:
+            val["turn_id"] = int(turn_id)
         actions.append(
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": t[:40]},
                 "type": "primary" if i == 0 else "default",
-                "value": {"q": t[:200]},
+                "value": val,
+            }
+        )
+    if with_feedback:
+        fb: dict[str, Any] = {"kind": "feedback"}
+        if turn_id:
+            fb["turn_id"] = int(turn_id)
+        actions.append(
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": "提交反馈"},
+                "type": "default",
+                "value": fb,
             }
         )
     if not actions:
@@ -295,8 +400,9 @@ def answer_card(
     template: str = "green",
     query: str = "",
     buttons: list[str] | None = None,
+    turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """推送用旧版 interactive 卡：正文 + 底部追问按钮（可点，不是纯文本）。"""
+    """推送用旧版 interactive 卡：正文 + 底部追问/反馈按钮。"""
     body = _clip(display_text, 12000) or "这期没捞到可引用的证据。"
     tips = list(buttons) if buttons is not None else followup_suggestions(
         query, display_text=display_text
@@ -307,7 +413,7 @@ def answer_card(
             "text": {"tag": "lark_md", "content": body},
         }
     ]
-    action = _action_buttons(tips)
+    action = _action_buttons(tips, turn_id=turn_id, with_feedback=True)
     if action:
         elements.append(action)
     return {
@@ -320,8 +426,12 @@ def answer_card(
     }
 
 
-# 硅谷小纸条默认追问按钮（生成无上下文；点按钮走私聊并带上本轮桥接）
-SV_NOTE_DEFAULT_BUTTONS = ("还有别人吗？", "最近还有别的硅谷触点吗？")
+# 硅谷小纸条默认追问（生成侧无会话上下文时的结构续问，不绑实体名）
+SV_NOTE_DEFAULT_BUTTONS = (
+    "还有别人吗？",
+    "最近还有别的触点吗？",
+    "能再展开一点吗？",
+)
 
 
 def sv_note_card(
@@ -329,8 +439,9 @@ def sv_note_card(
     display_text: str,
     query: str = "",
     title: str = "硅谷小纸条",
+    turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """硅谷小纸条推送卡：schema 2.0 + 快捷按钮 + 表单输入框。"""
+    """硅谷小纸条推送卡：schema 2.0 + 最多 3 个可点追问 + 追问/反馈表单。"""
     tips = followup_suggestions(query, display_text=display_text)
     if not tips:
         tips = list(SV_NOTE_DEFAULT_BUTTONS)
@@ -338,47 +449,8 @@ def sv_note_card(
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": body},
     ]
-    # 快捷追问：schema 2.0 用 behaviors.callback（不再用 tag=action）
-    for i, raw in enumerate(tips[:3]):
-        t = str(raw or "").strip()
-        if not t:
-            continue
-        elements.append(
-            {
-                "tag": "button",
-                "text": {"tag": "plain_text", "content": t[:40]},
-                "type": "primary" if i == 0 else "default",
-                "width": "default",
-                "behaviors": [{"type": "callback", "value": {"q": t[:200]}}],
-            }
-        )
-    # 自由输入：form + input + submit → card.action.trigger.form_value.q
-    elements.append(
-        {
-            "tag": "form",
-            "name": "sv_followup",
-            "elements": [
-                {
-                    "tag": "input",
-                    "name": "q",
-                    "required": True,
-                    "placeholder": {
-                        "tag": "plain_text",
-                        "content": "继续追问，例如：硅谷还有别的触点吗？",
-                    },
-                    "width": "fill",
-                },
-                {
-                    "tag": "button",
-                    "name": "sv_submit",
-                    "text": {"tag": "plain_text", "content": "发送追问"},
-                    "type": "primary",
-                    "width": "default",
-                    "form_action_type": "submit",
-                },
-            ],
-        }
-    )
+    elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
+    elements.append(_ask_feedback_form(turn_id=turn_id))
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},

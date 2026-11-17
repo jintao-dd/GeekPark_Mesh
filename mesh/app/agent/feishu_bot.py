@@ -683,8 +683,9 @@ def _send_streaming_answer_card(
     query: str,
     card_lock: threading.Lock,
     chunked: bool = False,
+    turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """新发一张答案卡，并把终稿流式上屏（触发飞书通知）。"""
+    """新发一张答案卡，流式上屏后换成可交互终稿（追问按钮 + 反馈表单）。"""
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
     receive_id, rid_type = _receive_target(payload or {})
     # 占位须非空且勿用「没捞到」默认文案——空/空白会被 answer_card_v2 落成该句，首帧闪给用户
@@ -703,12 +704,34 @@ def _send_streaming_answer_card(
         card_lock=card_lock,
         chunked=chunked,
     )
+    # 关掉 streaming，整卡换成可点追问 + 反馈表单
+    try:
+        with card_lock:
+            feishu_api.update_card_settings(
+                card_id=answer_card_id,
+                settings={
+                    "config": {
+                        "streaming_mode": False,
+                        "summary": {"content": body.strip()[:36] or "Mesh"},
+                    }
+                },
+                sequence=seq.next(),
+            )
+            final = feishu_cards.answer_card_v2(
+                display_text=body, query=query, streaming=False, turn_id=turn_id
+            )
+            feishu_api.update_card_entity(
+                card_id=answer_card_id, card=final, sequence=seq.next()
+            )
+    except Exception as e:
+        log.warning("feishu answer interactive finalize skip: %s", e)
     _elog(
-        "answer card streamed message_id=%s answer_card_id=%s chars=%s chunked=%s",
+        "answer card streamed message_id=%s answer_card_id=%s chars=%s chunked=%s turn_id=%s",
         sent.get("message_id"),
         answer_card_id,
         len(body),
         chunked,
+        turn_id,
     )
     return {
         "message_id": str(sent.get("message_id") or ""),
@@ -728,11 +751,12 @@ def _finalize_cardkit(
     streamed: bool = False,
     streamed_text: str = "",
     pushed_text: str = "",
+    turn_id: int | None = None,
 ) -> None:
     """完成回答。
 
     默认（streamed=False）：关掉思考卡 streaming → 新发答案卡并流式刷终稿。
-    streamed=True（FEISHU_TRUE_STREAM 同卡边生成）：只补齐/关闭，不发新卡。
+    streamed=True（FEISHU_TRUE_STREAM 同卡边生成）：补齐正文后换成可交互终稿。
     """
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
 
@@ -757,12 +781,22 @@ def _finalize_cardkit(
             with card_lock:
                 feishu_api.update_card_settings(
                     card_id=card_id,
-                    settings={"config": {"streaming_mode": False,
-                                          "summary": {"content": body.strip()[:36] or "Mesh"}}},
+                    settings={
+                        "config": {
+                            "streaming_mode": False,
+                            "summary": {"content": body.strip()[:36] or "Mesh"},
+                        }
+                    },
                     sequence=seq.next(),
                 )
+                final = feishu_cards.answer_card_v2(
+                    display_text=body, query=query, streaming=False, turn_id=turn_id
+                )
+                feishu_api.update_card_entity(
+                    card_id=card_id, card=final, sequence=seq.next()
+                )
         except Exception as e:
-            log.warning("feishu stream close streaming skip: %s", e)
+            log.warning("feishu stream close/interactive finalize skip: %s", e)
         return
 
     # 思考卡收尾：关 streaming，保留思考卡不改成答案
@@ -788,10 +822,13 @@ def _finalize_cardkit(
             query=query,
             card_lock=card_lock,
             chunked=False,
+            turn_id=turn_id,
         )
     except Exception as e:
         log.warning("feishu send streaming answer card failed: %s", e)
-        final = feishu_cards.answer_card_v2(display_text=body, query=query, streaming=False)
+        final = feishu_cards.answer_card_v2(
+            display_text=body, query=query, streaming=False, turn_id=turn_id
+        )
         with card_lock:
             feishu_api.update_card_entity(
                 card_id=card_id, card=final, sequence=seq.next()
@@ -806,10 +843,13 @@ def _finalize_legacy(
     card_lock: threading.Lock,
     receive_id: str = "",
     rid_type: str = "chat_id",
+    turn_id: int | None = None,
 ) -> str:
     """无 CardKit：一次到位，不做分段假流式（分段会显得卡）。"""
     mid = message_id
-    final = feishu_cards.answer_card(display_text=display_text, query=query)
+    final = feishu_cards.answer_card(
+        display_text=display_text, query=query, turn_id=turn_id
+    )
     with card_lock:
         if mid:
             feishu_api.patch_message(message_id=mid, content=final)
@@ -1147,6 +1187,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 astream_mod = None
 
         t_agent = time.time()
+        qa_turn_id: int | None = None
         con = db.connect()
         try:
             from . import dm_canary as dm_canary_mod
@@ -1180,7 +1221,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 try:
                     from .. import qa_log
 
-                    qa_log.record_answer(
+                    qa_turn_id = qa_log.record_answer(
                         con,
                         envelope={
                             "channel": payload.get("channel") or "",
@@ -1205,7 +1246,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 try:
                     from .. import qa_log
 
-                    qa_log.record_answer(
+                    qa_turn_id = qa_log.record_answer(
                         con,
                         envelope={
                             "channel": payload.get("channel") or "",
@@ -1277,6 +1318,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                         query=query,
                         card_lock=card_lock,
                         chunked=True,
+                        turn_id=qa_turn_id,
                     )
                     card_message_id = out.get("message_id") or card_message_id
                     card_id = out.get("card_id") or card_id
@@ -1291,6 +1333,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                         card_lock=card_lock,
                         receive_id=receive_id,
                         rid_type=rid_type,
+                        turn_id=qa_turn_id,
                     )
             elif mode == "cardkit" and card_id:
                 _finalize_cardkit(
@@ -1304,6 +1347,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     streamed=bool(stream_state.get("streamed_any")),
                     streamed_text=str(stream_state.get("final_acc") or ""),
                     pushed_text=str(stream_state.get("pushed_text") or ""),
+                    turn_id=qa_turn_id,
                 )
             else:
                 receive_id, rid_type = _receive_target(payload)
@@ -1314,6 +1358,7 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     card_lock=card_lock,
                     receive_id=receive_id,
                     rid_type=rid_type,
+                    turn_id=qa_turn_id,
                 )
         timings["finalize_ms"] = int((time.time() - t_finalize) * 1000)
         timings["job_ms"] = int((time.time() - t0) * 1000)
@@ -1430,7 +1475,7 @@ def _spawn_message_job(payload: dict[str, Any]) -> None:
 
 
 def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
-    """卡片按钮 / 表单回传 → 伪造一条用户提问 payload。"""
+    """卡片按钮 / 表单回传 → ask 追问或 feedback 反馈 payload。"""
     action = event.get("action") or {}
     value = action.get("value") if isinstance(action, dict) else None
     if isinstance(value, str):
@@ -1440,6 +1485,13 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
             value = {"q": value}
     if not isinstance(value, dict):
         value = {}
+    btn_name = str(action.get("name") or "").strip() if isinstance(action, dict) else ""
+    kind = str(value.get("kind") or "").strip().lower()
+    if btn_name in ("mesh_feedback", "sv_feedback") or kind == "feedback":
+        kind = "feedback"
+    else:
+        kind = "ask"
+
     q = str(value.get("q") or value.get("text") or "").strip()
     # schema 2.0 表单：input name=q → action.form_value.q
     form_value = action.get("form_value") if isinstance(action, dict) else None
@@ -1453,8 +1505,17 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     # 独立 input 组件：action.input_value
     if not q and isinstance(action, dict):
         q = str(action.get("input_value") or "").strip()
-    if not q:
+
+    turn_id = 0
+    try:
+        turn_id = int(value.get("turn_id") or 0)
+    except Exception:
+        turn_id = 0
+
+    # 追问必须有文案；反馈允许空备注
+    if kind == "ask" and not q:
         return None
+
     open_id = ""
     operator = event.get("operator") or {}
     if isinstance(operator, dict):
@@ -1481,12 +1542,72 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     # 按钮追问会丢失上一轮上下文。
     is_group = chat_id.startswith("oc_")
     return {
+        "kind": kind,
         "text": q,
+        "turn_id": turn_id or None,
         "feishu_open_id": open_id,
         "chat_id": chat_id,
         "chat_type": "group" if is_group else "p2p",
-        "inbound_message_id": mid or f"card_action:{q[:40]}:{int(time.time() * 1000)}",
+        "inbound_message_id": mid
+        or f"card_action:{kind}:{q[:40]}:{int(time.time() * 1000)}",
         "channel": "feishu_group" if is_group else "feishu_dm",
+    }
+
+
+def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
+    """卡片「提交反馈」：落库，不跑 Ask。"""
+    from .. import db as dbmod
+    from .. import qa_log
+
+    open_id = str(payload.get("feishu_open_id") or "").strip()
+    note = str(payload.get("text") or "").strip()
+    turn_id = payload.get("turn_id")
+    try:
+        turn_id = int(turn_id) if turn_id else None
+    except Exception:
+        turn_id = None
+    mid = str(payload.get("inbound_message_id") or "").strip()
+    dedup_key = f"card_fb:{mid}:{turn_id or ''}:{note[:40]}"
+    if _dedup_seen(dedup_key):
+        return {
+            "toast": {"type": "info", "content": "已收到反馈，谢谢"},
+            "ok": True,
+            "skipped": True,
+            "reason": "duplicate_card_feedback",
+            "source": "card_action",
+        }
+    con = dbmod.connect()
+    try:
+        out = qa_log.apply_card_feedback(
+            con, open_id=open_id, turn_id=turn_id, note=note, by=open_id
+        )
+        con.commit()
+    except Exception as e:
+        log.warning("card feedback persist failed: %s", e)
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {
+            "toast": {"type": "error", "content": "反馈没记下，请稍后重试"},
+            "ok": False,
+            "reason": "feedback_persist_failed",
+            "source": "card_action",
+        }
+    finally:
+        con.close()
+    _elog(
+        "card feedback ok=%s turn_id=%s note=%s",
+        out.get("ok"),
+        out.get("turn_id"),
+        (note or "")[:40],
+    )
+    return {
+        "toast": {"type": "success", "content": "已收到反馈，谢谢"},
+        "ok": True,
+        "accepted": True,
+        "source": "card_action",
+        "feedback": out,
     }
 
 
@@ -1582,15 +1703,39 @@ def handle_feishu_event(
     )
 
     if event_type in ("card.action.trigger", "card.action.trigger_v1"):
+        # 点了「发送追问」但输入为空：_parse_card_action 返回 None
+        raw_action = event.get("action") if isinstance(event, dict) else {}
+        btn_name = ""
+        if isinstance(raw_action, dict):
+            btn_name = str(raw_action.get("name") or "").strip()
+            val0 = raw_action.get("value") if isinstance(raw_action.get("value"), dict) else {}
+            if btn_name in ("mesh_ask", "sv_submit", "sv_ask") or str(val0.get("kind") or "") == "ask":
+                # 空追问：直接提示，勿当未识别
+                form_v = raw_action.get("form_value") if isinstance(raw_action.get("form_value"), dict) else {}
+                q0 = str(
+                    (val0 or {}).get("q")
+                    or form_v.get("q")
+                    or raw_action.get("input_value")
+                    or ""
+                ).strip()
+                if not q0 and btn_name in ("mesh_ask", "sv_submit", "sv_ask"):
+                    return {
+                        "toast": {"type": "info", "content": "请先填写追问内容"},
+                        "skipped": True,
+                        "reason": "empty_ask",
+                        "source": "card_action",
+                    }
         payload = _parse_card_action(event if isinstance(event, dict) else {})
         if not payload:
-            # 飞书卡片回调需要 toast，否则客户端会表现为「点了没反应」
             return {
                 "toast": {"type": "info", "content": "未识别的按钮"},
                 "skipped": True,
                 "reason": "empty_card_action",
                 "source": "card_action",
             }
+        if payload.get("kind") == "feedback":
+            return _handle_card_feedback(payload)
+
         _elog("card action ask q=%s type=%s", payload.get("text"), event_type)
         q_toast = str(payload.get("text") or "").strip()[:40] or "追问"
         # 飞书若同时订了 card.action.trigger + trigger_v1，同一次点击会推 2 个回调。
@@ -1609,7 +1754,6 @@ def handle_feishu_event(
             }
         if sync:
             out = process_feishu_message_job(payload)
-            # 对外只依赖 toast；其它字段供单测，main 会剥成 toast-only
             return {
                 "toast": {"type": "info", "content": f"收到：{q_toast}"},
                 "ok": True,
@@ -1619,7 +1763,6 @@ def handle_feishu_event(
                 "job": out,
             }
         _spawn_message_job(payload)
-        # 立刻 toast，后台异步成文回私聊（与 im.message 同样路径）
         return {
             "toast": {"type": "info", "content": f"收到：{q_toast}"},
             "ok": True,
