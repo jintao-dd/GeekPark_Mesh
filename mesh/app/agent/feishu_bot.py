@@ -144,26 +144,54 @@ def unwrap_feishu_body(body: dict[str, Any]) -> dict[str, Any]:
     return obj
 
 
+def _parse_feishu_request_ts(ts_raw: str) -> tuple[float | None, str]:
+    """解析 X-Lark-Request-Timestamp → epoch 秒。
+
+    兼容：纯秒 / 毫秒 / 带引号 / 逗号拼接取首段。
+    """
+    s = str(ts_raw or "").strip().strip('"').strip("'")
+    if not s:
+        return None, "empty"
+    if "," in s:
+        s = s.split(",", 1)[0].strip()
+    try:
+        val = float(s)
+    except Exception:
+        return None, f"unparsed:{s[:32]}"
+    # 毫秒时间戳（约 1e12+）
+    if val > 1e12:
+        val = val / 1000.0
+    return val, "ok"
+
+
 def verify_feishu_signature(
     headers: Any,
     raw_body: bytes,
 ) -> tuple[bool, str]:
     """校验飞书回调签名（X-Lark-Signature）。
 
-    算法：sha256(timestamp + nonce + encrypt_key + body) 十六进制。
-    - 未配置 Encrypt Key：无从校验，返回 (True, "no_key")；
-    - 带签名头：必须匹配，且时间戳须在 ±FEISHU_SIGNATURE_TTL_S 内（防重放）；
-    - 无签名头：FEISHU_SIGNATURE_REQUIRED=1 时拒绝，否则放行（记警告）。
+    - 事件 / 新版卡片（card.action.trigger）：sha256(ts+nonce+encrypt_key+body)
+    - 旧版卡片（card.action.trigger_v1）：sha1(ts+nonce+verification_token+body)
+      （飞书文档明确旧卡片不支持 Encrypt Key 验签）
+    - 未配置 Encrypt Key 且无 Verification Token：无从校验，返回 (True, "no_key")
+    - 无签名头：FEISHU_SIGNATURE_REQUIRED=1 时拒绝，否则放行（记警告）
     """
     key_s = _encrypt_key()
-    if not key_s:
+    token_s = _verification_token()
+    if not key_s and not token_s:
         return True, "no_key"
     get = getattr(headers, "get", None)
     if not callable(get):
         return True, "no_headers"
     sig = str(get("X-Lark-Signature") or get("x-lark-signature") or "").strip()
-    ts = str(get("X-Lark-Request-Timestamp") or "").strip()
-    nonce = str(get("X-Lark-Request-Nonce") or "").strip()
+    ts = str(
+        get("X-Lark-Request-Timestamp")
+        or get("x-lark-request-timestamp")
+        or ""
+    ).strip()
+    nonce = str(
+        get("X-Lark-Request-Nonce") or get("x-lark-request-nonce") or ""
+    ).strip()
     if not sig:
         required = (os.environ.get("FEISHU_SIGNATURE_REQUIRED") or "0").strip().lower()
         if required in ("1", "true", "yes", "on"):
@@ -172,20 +200,34 @@ def verify_feishu_signature(
         return True, "no_signature"
     if not ts or not nonce:
         return False, "missing_timestamp_or_nonce"
-    try:
-        age = abs(time.time() - float(ts))
-    except Exception:
-        return False, "bad_timestamp"
+    ts_val, ts_reason = _parse_feishu_request_ts(ts)
     ttl = float(os.environ.get("FEISHU_SIGNATURE_TTL_S") or 300)
-    if age > ttl:
-        return False, "stale_timestamp"
-    payload = (ts + nonce + key_s).encode("utf-8") + (raw_body or b"")
-    expect = hashlib.sha256(payload).hexdigest()
-    if not hmac.compare_digest(expect, sig):
+    if ts_val is None:
+        # 时间戳解析失败仍尝试验签（签名用原始 ts 字符串）；验签通过则放行
+        _elog("feishu timestamp parse failed raw=%r reason=%s; try sig only", ts[:64], ts_reason)
+    else:
+        age = abs(time.time() - ts_val)
+        if age > ttl:
+            return False, "stale_timestamp"
+    body = raw_body or b""
+    # 签名用请求头原始 ts 字符串（与飞书算法一致），不要改写成 float
+    # 1) 新版事件/卡片：Encrypt Key + SHA256
+    matched = ""
+    if key_s:
+        expect256 = hashlib.sha256((ts + nonce + key_s).encode("utf-8") + body).hexdigest()
+        if hmac.compare_digest(expect256, sig):
+            matched = "ok_sha256"
+    # 2) 旧版卡片 card.action.trigger_v1：Verification Token + SHA1
+    if not matched and token_s:
+        expect1 = hashlib.sha1((ts + nonce + token_s).encode("utf-8") + body).hexdigest()
+        if hmac.compare_digest(expect1, sig):
+            matched = "ok_sha1"
+    if not matched:
         return False, "bad_signature"
-    if _dedup_seen(f"sig:{nonce}:{int(float(ts))}"):
+    dedup_ts = int(ts_val) if ts_val is not None else int(time.time())
+    if _dedup_seen(f"sig:{nonce}:{dedup_ts}"):
         return False, "replayed_nonce"
-    return True, "ok"
+    return True, matched
 
 
 def _extract_text(content: str) -> str:
@@ -1495,17 +1537,42 @@ def handle_feishu_event(
             return {"ok": False, "error": "bad_verification_token"}
         return {"challenge": body.get("challenge")}
 
-    token = _verification_token()
-    body_token = body.get("token") or (body.get("header") or {}).get("token")
-    if token and body_token and body_token != token:
-        return {"ok": False, "error": "bad_verification_token"}
+    header = body.get("header") if isinstance(body.get("header"), dict) else {}
+    # 旧版卡片顶层 token 是「更新卡片凭证」，不是 Verification Token，不能拿来比对
+    is_v1_card_shape = isinstance(body.get("action"), dict) and (
+        body.get("open_message_id") or body.get("open_chat_id") or body.get("open_id")
+    )
+    verify_token = _verification_token()
+    header_token = str(header.get("token") or "").strip()
+    if verify_token:
+        if header_token and header_token != verify_token:
+            return {"ok": False, "error": "bad_verification_token"}
+        if not header_token and not is_v1_card_shape:
+            body_token = str(body.get("token") or "").strip()
+            if body_token and body_token != verify_token:
+                return {"ok": False, "error": "bad_verification_token"}
 
-    header = body.get("header") or {}
     event_type = str(header.get("event_type") or body.get("type") or "").strip()
     event = body.get("event") or {}
     # 旧版：event.type == message / im.message*
     if not event_type and isinstance(event, dict):
         event_type = str(event.get("type") or event.get("event_type") or "").strip()
+    # 旧版卡片回传（card.action.trigger_v1）：扁平结构，无 header/event
+    # keys≈ app_id, open_id, open_message_id, open_chat_id, token, action
+    if not event_type and is_v1_card_shape:
+        event_type = "card.action.trigger_v1"
+        event = {
+            "operator": {
+                "open_id": str(body.get("open_id") or "").strip(),
+                "user_id": str(body.get("user_id") or "").strip(),
+            },
+            "action": body.get("action") or {},
+            "context": {
+                "open_chat_id": str(body.get("open_chat_id") or "").strip(),
+                "open_message_id": str(body.get("open_message_id") or "").strip(),
+            },
+            "token": body.get("token"),
+        }
 
     _elog(
         "parsed keys=%s event_type=%s has_event=%s",

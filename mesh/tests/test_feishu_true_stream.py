@@ -369,7 +369,7 @@ def test_verify_feishu_signature_ok_and_replay(monkeypatch):
     sig = hashlib.sha256((ts + nonce + "testkey").encode() + body).hexdigest()
     headers = {"X-Lark-Signature": sig, "X-Lark-Request-Timestamp": ts, "X-Lark-Request-Nonce": nonce}
     ok, reason = feishu_bot.verify_feishu_signature(headers, body)
-    assert ok and reason == "ok"
+    assert ok and reason == "ok_sha256"
     # 重放同一 nonce 必须拒绝
     ok2, reason2 = feishu_bot.verify_feishu_signature(headers, body)
     assert ok2 is False and reason2 == "replayed_nonce"
@@ -385,6 +385,50 @@ def test_verify_feishu_signature_bad(monkeypatch):
     headers = {"X-Lark-Signature": "deadbeef", "X-Lark-Request-Timestamp": ts, "X-Lark-Request-Nonce": "n9"}
     ok, reason = feishu_bot.verify_feishu_signature(headers, b"{}")
     assert ok is False and reason == "bad_signature"
+
+
+def test_verify_feishu_signature_card_v1_sha1(monkeypatch):
+    """旧版卡片回调：Verification Token + SHA1（不是 Encrypt Key + SHA256）。"""
+    import hashlib
+    import time as _t
+
+    from app.agent import feishu_bot
+
+    monkeypatch.setenv("FEISHU_ENCRYPT_KEY", "wrong_encrypt")
+    monkeypatch.setenv("FEISHU_VERIFICATION_TOKEN", "vt_ok")
+    feishu_bot._DEDUP.clear()
+    ts = str(int(_t.time()))
+    nonce = "nv1"
+    body = b'{"open_id":"ou_1","action":{"value":{"q":"hi"}}}'
+    sig = hashlib.sha1((ts + nonce + "vt_ok").encode() + body).hexdigest()
+    headers = {
+        "X-Lark-Signature": sig,
+        "X-Lark-Request-Timestamp": ts,
+        "X-Lark-Request-Nonce": nonce,
+    }
+    ok, reason = feishu_bot.verify_feishu_signature(headers, body)
+    assert ok and reason == "ok_sha1"
+
+
+def test_handle_card_action_v1_flat_body(monkeypatch):
+    """旧版扁平 card.action 体：不把更新卡片 token 当 Verification Token。"""
+    from app.agent import feishu_bot
+
+    monkeypatch.setenv("FEISHU_VERIFICATION_TOKEN", "vt_real")
+    monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda payload: None)
+    out = feishu_bot.handle_feishu_event(
+        None,
+        {
+            "app_id": "cli_x",
+            "open_id": "ou_real",
+            "open_message_id": "om_1",
+            "open_chat_id": "ou_real",
+            "token": "c-card-update-token",
+            "action": {"value": {"q": "还有别人吗？"}, "tag": "button"},
+        },
+    )
+    assert out.get("toast", {}).get("content", "").startswith("收到")
+    assert out.get("source") == "card_action"
 
 
 def test_card_action_channel_matches_session_key():
