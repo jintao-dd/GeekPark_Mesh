@@ -414,6 +414,18 @@ def test_cardkit_v2_and_stream_prefixes():
         interactive=True,
     )
     assert any(e.get("tag") == "form" for e in bare["body"]["elements"])
+    locked = feishu_cards.card_after_feedback(
+        display_text="Alice 与 Bob。\n\n——\n期次：2026-9-8",
+        query="最近硅谷团队沟通了哪些人",
+        turn_id=42,
+        sentiment="good",
+        card_kind="mesh",
+    )
+    form_l = next(e for e in locked["body"]["elements"] if e.get("tag") == "form")
+    form_txt = json.dumps(form_l, ensure_ascii=False)
+    assert "已反馈" in form_txt and "👍" in form_txt
+    assert "mesh_fb_good" not in form_txt and "mesh_fb_bad" not in form_txt
+    assert "mesh_ask" in form_txt
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True

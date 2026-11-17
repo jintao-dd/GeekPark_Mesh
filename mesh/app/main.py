@@ -1093,7 +1093,11 @@ async def api_feishu_bot_event(request: Request):
     if "challenge" in out:
         return {"challenge": out["challenge"]}
     if out.get("toast"):
-        return {"toast": out["toast"]}
+        # 👍/👎 成功时可带 card 回写「已反馈」态，去掉可重复点的拇指
+        resp = {"toast": out["toast"]}
+        if isinstance(out.get("card"), dict):
+            resp["card"] = out["card"]
+        return resp
     if out.get("source") == "card_action" or out.get("reason") == "empty_card_action":
         return {}
     return out

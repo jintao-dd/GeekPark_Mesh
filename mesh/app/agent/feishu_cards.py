@@ -173,15 +173,22 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
     return out
 
 
-def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
+def _ask_feedback_form(
+    *,
+    turn_id: int | None = None,
+    card_kind: str = "mesh",
+    feedback_done: str | None = None,
+) -> dict[str, Any]:
     """追问 + 反馈表单：输入在上；👍/👎/发送追问 并排。
 
     - 👍/👎：态度反馈，输入框作可选备注
     - 发送追问：主行动，须有输入内容（服务端校验）
+    - feedback_done=good|bad：已反馈则去掉拇指，改展示态，避免重复点
     """
-    ask_val: dict[str, Any] = {"kind": "ask"}
-    good_val: dict[str, Any] = {"kind": "feedback", "sentiment": "good"}
-    bad_val: dict[str, Any] = {"kind": "feedback", "sentiment": "bad"}
+    kind = (card_kind or "mesh").strip() or "mesh"
+    ask_val: dict[str, Any] = {"kind": "ask", "card": kind}
+    good_val: dict[str, Any] = {"kind": "feedback", "sentiment": "good", "card": kind}
+    bad_val: dict[str, Any] = {"kind": "feedback", "sentiment": "bad", "card": kind}
     if turn_id:
         tid = int(turn_id)
         ask_val["turn_id"] = tid
@@ -197,6 +204,39 @@ def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
             "width": "default",
             "form_action_type": "submit",
             "behaviors": [{"type": "callback", "value": value}],
+        }
+
+    done = (feedback_done or "").strip().lower()
+    if done in ("good", "ok", "up", "bad"):
+        label = "已反馈：👍 有帮助" if done in ("good", "ok", "up") else "已反馈：👎 不准"
+        ask_btn = _btn("mesh_ask", "发送追问", typ="primary", value=ask_val)
+        return {
+            "tag": "form",
+            "name": "mesh_followup",
+            "elements": [
+                {
+                    "tag": "markdown",
+                    "content": f"**{label}**（仍可继续追问）",
+                },
+                {
+                    "tag": "input",
+                    "name": "q",
+                    "required": False,
+                    "placeholder": {
+                        "tag": "plain_text",
+                        "content": "继续追问…",
+                    },
+                    "width": "fill",
+                },
+                {
+                    "tag": "column_set",
+                    "flex_mode": "none",
+                    "horizontal_spacing": "8px",
+                    "columns": [
+                        {"tag": "column", "width": "auto", "elements": [ask_btn]},
+                    ],
+                },
+            ],
         }
 
     good_btn = _btn("mesh_fb_good", "👍 有帮助", typ="default", value=good_val)
@@ -241,6 +281,8 @@ def card_json_v2(
     streaming_cfg: dict[str, Any] | None = None,
     turn_id: int | None = None,
     interactive: bool | None = None,
+    card_kind: str = "mesh",
+    feedback_done: str | None = None,
 ) -> dict[str, Any]:
     """卡片 JSON 2.0（CardKit）。
 
@@ -259,7 +301,13 @@ def card_json_v2(
         # 终稿：有 tips 就挂快捷追问；表单（👍/👎/发送追问）始终挂上
         if tips:
             elements.extend(_schema2_followup_buttons(tips, turn_id=turn_id))
-        elements.append(_ask_feedback_form(turn_id=turn_id))
+        elements.append(
+            _ask_feedback_form(
+                turn_id=turn_id,
+                card_kind=card_kind,
+                feedback_done=feedback_done,
+            )
+        )
     elif tips:
         # 流式占位：仅 markdown，避免 streaming 卡挂交互组件
         tip_lines = "\n".join(f"- {t[:80]}" for t in tips[:3] if str(t).strip())
@@ -316,6 +364,7 @@ def answer_card_v2(
     query: str = "",
     streaming: bool = False,
     turn_id: int | None = None,
+    feedback_done: str | None = None,
 ) -> dict[str, Any]:
     clipped = _clip(display_text, 10000)
     if not clipped:
@@ -330,6 +379,8 @@ def answer_card_v2(
         followups=tips,
         summary=_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
         turn_id=turn_id,
+        card_kind="mesh",
+        feedback_done=feedback_done,
     )
 
 
@@ -459,6 +510,7 @@ def sv_note_card(
     query: str = "",
     title: str = "硅谷小纸条",
     turn_id: int | None = None,
+    feedback_done: str | None = None,
 ) -> dict[str, Any]:
     """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 👍/👎/发送追问表单。"""
     tips = followup_suggestions(query, display_text=display_text)
@@ -469,7 +521,13 @@ def sv_note_card(
         {"tag": "markdown", "content": body},
     ]
     elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
-    elements.append(_ask_feedback_form(turn_id=turn_id))
+    elements.append(
+        _ask_feedback_form(
+            turn_id=turn_id,
+            card_kind="sv_note",
+            feedback_done=feedback_done,
+        )
+    )
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},
@@ -479,6 +537,33 @@ def sv_note_card(
         },
         "body": {"elements": elements},
     }
+
+
+def card_after_feedback(
+    *,
+    display_text: str,
+    query: str = "",
+    turn_id: int | None = None,
+    sentiment: str = "good",
+    card_kind: str = "mesh",
+) -> dict[str, Any]:
+    """反馈后回写整卡：拇指锁成「已反馈」，保留追问。"""
+    done = "good" if str(sentiment or "").lower() in ("good", "ok", "up") else "bad"
+    kind = (card_kind or "mesh").strip() or "mesh"
+    if kind == "sv_note":
+        return sv_note_card(
+            display_text=display_text,
+            query=query,
+            turn_id=turn_id,
+            feedback_done=done,
+        )
+    return answer_card_v2(
+        display_text=display_text,
+        query=query,
+        streaming=False,
+        turn_id=turn_id,
+        feedback_done=done,
+    )
 
 
 def error_card(*, message: str, query: str = "") -> dict[str, Any]:

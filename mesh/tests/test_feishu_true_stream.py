@@ -1,6 +1,7 @@
 """方案 B 端到端真流式：单元测试。"""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -528,12 +529,20 @@ def test_card_action_reads_form_value_and_input_value():
 
 
 def test_card_action_feedback_no_ask(monkeypatch):
-    """👍/👎 反馈：落库 toast，不 spawn 追问任务。"""
-    from app.agent import feishu_bot
+    """👍/👎 反馈：落库 toast，不 spawn 追问任务；Mesh 卡带回写锁态。"""
+    from app.agent import feishu_bot, feishu_cards
 
     spawned: list = []
     seen: list = []
     monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda p: spawned.append(p))
+
+    locked = feishu_cards.card_after_feedback(
+        display_text="答得清楚的正文。",
+        query="问一句",
+        turn_id=9,
+        sentiment="good",
+        card_kind="mesh",
+    )
 
     def _fb(p):
         seen.append(p)
@@ -542,6 +551,7 @@ def test_card_action_feedback_no_ask(monkeypatch):
             "ok": True,
             "source": "card_action",
             "feedback": {"ok": True, "turn_id": 9, "sentiment": "good"},
+            "card": {"type": "raw", "data": locked},
         }
 
     monkeypatch.setattr(feishu_bot, "_handle_card_feedback", _fb)
@@ -555,7 +565,12 @@ def test_card_action_feedback_no_ask(monkeypatch):
                 "operator": {"open_id": "ou_fb"},
                 "action": {
                     "name": "mesh_fb_good",
-                    "value": {"kind": "feedback", "sentiment": "good", "turn_id": 9},
+                    "value": {
+                        "kind": "feedback",
+                        "sentiment": "good",
+                        "turn_id": 9,
+                        "card": "mesh",
+                    },
                     "form_value": {"q": "写得清楚"},
                 },
                 "context": {"open_chat_id": "ou_fb", "open_message_id": "om_fb"},
@@ -565,12 +580,20 @@ def test_card_action_feedback_no_ask(monkeypatch):
     assert "感谢" in str(out.get("toast", {}).get("content") or "")
     assert spawned == []
     assert seen and seen[0].get("sentiment") == "good"
+    assert out.get("card", {}).get("type") == "raw"
+    form_txt = json.dumps(out["card"]["data"]["body"], ensure_ascii=False)
+    assert "已反馈" in form_txt and "mesh_fb_good" not in form_txt
 
     p = feishu_bot._parse_card_action(
         {
             "action": {
                 "name": "mesh_fb_bad",
-                "value": {"kind": "feedback", "sentiment": "bad", "turn_id": 3},
+                "value": {
+                    "kind": "feedback",
+                    "sentiment": "bad",
+                    "turn_id": 3,
+                    "card": "sv_note",
+                },
                 "form_value": {"q": "串行了"},
             },
             "operator": {"open_id": "ou_x"},
@@ -579,6 +602,7 @@ def test_card_action_feedback_no_ask(monkeypatch):
     )
     assert p and p["kind"] == "feedback" and p["sentiment"] == "bad"
     assert p["text"] == "串行了"
+    assert p.get("card_kind") == "sv_note"
 
 
 def test_session_key_legacy_feishu_channel_falls_back():

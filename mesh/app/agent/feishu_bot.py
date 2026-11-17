@@ -1560,11 +1560,13 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     # 历史实现固定 channel="feishu"，导致 session_key_of 落到 anon:* 另一个会话，
     # 按钮追问会丢失上一轮上下文。
     is_group = chat_id.startswith("oc_")
+    card_kind = str(value.get("card") or value.get("card_kind") or "mesh").strip() or "mesh"
     return {
         "kind": kind,
         "sentiment": sentiment or None,
         "text": q,
         "turn_id": turn_id or None,
+        "card_kind": card_kind,
         "feishu_open_id": open_id,
         "chat_id": chat_id,
         "chat_type": "group" if is_group else "p2p",
@@ -1574,14 +1576,52 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _feedback_card_response(
+    *,
+    turn_id: int | None,
+    sentiment: str,
+    card_kind: str = "mesh",
+) -> dict[str, Any] | None:
+    """按 turn 重建「已反馈」卡，供 card.action 回写，避免拇指可连点。"""
+    from .. import db as dbmod
+    from .. import qa_log
+
+    tid = int(turn_id) if turn_id else 0
+    if not tid:
+        return None
+    con = dbmod.connect()
+    try:
+        row = qa_log.get_turn(con, tid)
+    finally:
+        con.close()
+    if not row:
+        return None
+    body = str(row.get("answer_text") or "").strip()
+    if not body:
+        return None
+    query = str(row.get("question") or "").strip()
+    try:
+        return feishu_cards.card_after_feedback(
+            display_text=body,
+            query=query,
+            turn_id=tid,
+            sentiment=sentiment,
+            card_kind=card_kind,
+        )
+    except Exception as e:
+        log.warning("feedback card rebuild skip: %s", e)
+        return None
+
+
 def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
-    """卡片 👍/👎 反馈：落库，不跑 Ask。"""
+    """卡片 👍/👎 反馈：落库，不跑 Ask；成功后回写锁态卡。"""
     from .. import db as dbmod
     from .. import qa_log
 
     open_id = str(payload.get("feishu_open_id") or "").strip()
     note = str(payload.get("text") or "").strip()
     sentiment = str(payload.get("sentiment") or "bad").strip().lower()
+    card_kind = str(payload.get("card_kind") or "mesh").strip() or "mesh"
     turn_id = payload.get("turn_id")
     try:
         turn_id = int(turn_id) if turn_id else None
@@ -1590,14 +1630,23 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
     mid = str(payload.get("inbound_message_id") or "").strip()
     dedup_key = f"card_fb:{mid}:{turn_id or ''}:{sentiment}:{note[:40]}"
     thanks = "感谢认可 👍" if sentiment == "good" else "已收到反馈，我们会留意"
+    # 小纸条推送常无 qa_log 正文；勿拿最近 Ask turn 盖掉原文。仅 Mesh 答卡回写锁态。
+    locked = None
+    if card_kind != "sv_note":
+        locked = _feedback_card_response(
+            turn_id=turn_id, sentiment=sentiment, card_kind=card_kind
+        )
     if _dedup_seen(dedup_key):
-        return {
+        out_dup: dict[str, Any] = {
             "toast": {"type": "info", "content": thanks},
             "ok": True,
             "skipped": True,
             "reason": "duplicate_card_feedback",
             "source": "card_action",
         }
+        if locked:
+            out_dup["card"] = {"type": "raw", "data": locked}
+        return out_dup
     con = dbmod.connect()
     try:
         out = qa_log.apply_card_feedback(
@@ -1623,20 +1672,31 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
         }
     finally:
         con.close()
+    # 落库后若第一次没拿到正文，再用落库 turn_id 重建一次（仅 Mesh 答卡）
+    if not locked and card_kind != "sv_note":
+        locked = _feedback_card_response(
+            turn_id=int(out.get("turn_id") or 0) or turn_id,
+            sentiment=sentiment,
+            card_kind=card_kind,
+        )
     _elog(
-        "card feedback ok=%s turn_id=%s sentiment=%s note=%s",
+        "card feedback ok=%s turn_id=%s sentiment=%s note=%s locked=%s",
         out.get("ok"),
         out.get("turn_id"),
         sentiment,
         (note or "")[:40],
+        bool(locked),
     )
-    return {
+    resp: dict[str, Any] = {
         "toast": {"type": "success", "content": thanks},
         "ok": True,
         "accepted": True,
         "source": "card_action",
         "feedback": out,
     }
+    if locked:
+        resp["card"] = {"type": "raw", "data": locked}
+    return resp
 
 
 def handle_feishu_event(
