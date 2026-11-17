@@ -153,6 +153,8 @@ def test_finalize_cardkit_streamed_swaps_to_interactive(monkeypatch):
     monkeypatch.setattr(feishu_bot.time, "sleep", lambda *_a, **_k: None)
 
     import threading
+    from app.presets import PUSH_TEST_OPEN_ID
+
     # 生成期已推过相同正文 → finalize 关 streaming + 换可交互终稿，不再重播
     feishu_bot._finalize_cardkit(
         card_id="c1",
@@ -160,6 +162,7 @@ def test_finalize_cardkit_streamed_swaps_to_interactive(monkeypatch):
         display_text="最终清洗后的答案。",
         query="随便问",
         card_lock=threading.Lock(),
+        payload={"feishu_open_id": PUSH_TEST_OPEN_ID},
         streamed=True,
         streamed_text="最终清洗后的答案。",
         pushed_text="最终清洗后的答案。",
@@ -290,6 +293,8 @@ def test_finalize_sends_interactive_answer_card(monkeypatch):
     )
     monkeypatch.setattr(feishu_bot.time, "sleep", lambda *_a, **_k: None)
 
+    from app.presets import PUSH_TEST_OPEN_ID
+
     body = "这是终稿答案，足够长以便给出续问。"
     feishu_bot._finalize_cardkit(
         card_id="think-card",
@@ -297,7 +302,7 @@ def test_finalize_sends_interactive_answer_card(monkeypatch):
         display_text=body,
         query="随便问",
         card_lock=threading.Lock(),
-        payload={"chat_id": "oc_x"},
+        payload={"chat_id": "oc_x", "feishu_open_id": PUSH_TEST_OPEN_ID},
         streamed=False,
     )
     kinds = [e[0] for e in events]
@@ -307,6 +312,22 @@ def test_finalize_sends_interactive_answer_card(monkeypatch):
     tags = [el.get("tag") for el in created[0]["body"]["elements"]]
     assert "form" in tags
     assert created[0]["config"]["streaming_mode"] is False
+
+    # 非灰度用户：终稿只有正文
+    created.clear()
+    events.clear()
+    feishu_bot._finalize_cardkit(
+        card_id="think-card-2",
+        seq=feishu_api.CardSeq(1),
+        display_text=body,
+        query="随便问",
+        card_lock=threading.Lock(),
+        payload={"chat_id": "oc_y", "feishu_open_id": "ou_not_allowlisted"},
+        streamed=False,
+    )
+    assert created
+    tags2 = [el.get("tag") for el in created[0]["body"]["elements"]]
+    assert "form" not in tags2
 
 
 def test_reset_cmd_detection():

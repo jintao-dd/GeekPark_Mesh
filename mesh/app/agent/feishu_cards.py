@@ -344,12 +344,27 @@ def answer_card_v2(
     streaming: bool = False,
     turn_id: int | None = None,
     feedback_done: str | None = None,
+    open_id: str = "",
+    display: str = "",
+    interactive: bool | None = None,
 ) -> dict[str, Any]:
     clipped = _clip(display_text, 10000)
     if not clipped:
         # streaming 首帧占位勿用「没捞到」——空正文会落成该默认句，用户先看到假失败
         clipped = "…" if streaming else "这期没捞到可引用的证据。"
-    tips = [] if streaming else followup_suggestions(query, display_text=display_text)
+    if streaming:
+        want = False
+    elif interactive is not None:
+        want = bool(interactive)
+    else:
+        from .card_chrome import show_card_chrome
+
+        want = show_card_chrome(open_id=open_id, display=display)
+    tips = (
+        followup_suggestions(query, display_text=display_text)
+        if want and not feedback_done
+        else []
+    )
     return card_json_v2(
         title="Mesh",
         body_md=clipped,
@@ -359,7 +374,8 @@ def answer_card_v2(
         summary=_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
         turn_id=turn_id,
         card_kind="mesh",
-        feedback_done=feedback_done,
+        feedback_done=feedback_done if want else None,
+        interactive=want,
     )
 
 
@@ -450,19 +466,33 @@ def answer_card(
     query: str = "",
     buttons: list[str] | None = None,
     turn_id: int | None = None,
+    open_id: str = "",
+    display: str = "",
+    interactive: bool | None = None,
 ) -> dict[str, Any]:
     """推送用旧版 interactive 卡：正文 + 底部追问/反馈按钮。"""
+    from .card_chrome import show_card_chrome
+
     body = _clip(display_text, 12000) or "这期没捞到可引用的证据。"
-    tips = list(buttons) if buttons is not None else followup_suggestions(
-        query, display_text=display_text
+    want = (
+        bool(interactive)
+        if interactive is not None
+        else show_card_chrome(open_id=open_id, display=display)
     )
+    tips: list[str] = []
+    if want:
+        tips = list(buttons) if buttons is not None else followup_suggestions(
+            query, display_text=display_text
+        )
     elements: list[dict[str, Any]] = [
         {
             "tag": "div",
             "text": {"tag": "lark_md", "content": body},
         }
     ]
-    action = _action_buttons(tips, turn_id=turn_id, with_feedback=True)
+    action = (
+        _action_buttons(tips, turn_id=turn_id, with_feedback=True) if want else None
+    )
     if action:
         elements.append(action)
     return {
@@ -490,8 +520,18 @@ def sv_note_card(
     title: str = "硅谷小纸条",
     turn_id: int | None = None,
     feedback_done: str | None = None,
+    open_id: str = "",
+    display: str = "",
+    interactive: bool | None = None,
 ) -> dict[str, Any]:
-    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎。"""
+    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎（灰度名单可见）。"""
+    from .card_chrome import show_card_chrome
+
+    want = (
+        bool(interactive)
+        if interactive is not None
+        else show_card_chrome(open_id=open_id, display=display)
+    )
     tips = followup_suggestions(query, display_text=display_text)
     if not tips:
         tips = list(SV_NOTE_DEFAULT_BUTTONS)
@@ -499,15 +539,16 @@ def sv_note_card(
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": body},
     ]
-    if not feedback_done:
+    if want and not feedback_done:
         elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
-    elements.append(
-        _ask_feedback_form(
-            turn_id=turn_id,
-            card_kind="sv_note",
-            feedback_done=feedback_done,
+    if want:
+        elements.append(
+            _ask_feedback_form(
+                turn_id=turn_id,
+                card_kind="sv_note",
+                feedback_done=feedback_done,
+            )
         )
-    )
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},
@@ -536,6 +577,7 @@ def card_after_feedback(
             query=query,
             turn_id=turn_id,
             feedback_done=done,
+            interactive=True,
         )
     return answer_card_v2(
         display_text=display_text,
@@ -543,6 +585,7 @@ def card_after_feedback(
         streaming=False,
         turn_id=turn_id,
         feedback_done=done,
+        interactive=True,
     )
 
 

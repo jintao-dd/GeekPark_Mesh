@@ -683,11 +683,19 @@ def _send_interactive_answer_card(
     query: str,
     turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """直接发可交互终稿卡（快捷追问 + 反馈备注/👍👎）。与小纸条同路径。"""
+    """直接发终稿卡；交互足仅灰度名单可见。与小纸条同路径。"""
+    from .card_chrome import viewer_from_payload
+
     body = (display_text or "").strip() or "这期没捞到可引用的证据。"
     receive_id, rid_type = _receive_target(payload or {})
+    viewer = viewer_from_payload(payload)
     entity = feishu_cards.answer_card_v2(
-        display_text=body, query=query, streaming=False, turn_id=turn_id
+        display_text=body,
+        query=query,
+        streaming=False,
+        turn_id=turn_id,
+        open_id=viewer["open_id"],
+        display=viewer["display"],
     )
     answer_card_id = feishu_api.create_card_entity(entity)
     sent = feishu_api.send_card_entity(
@@ -783,8 +791,16 @@ def _finalize_cardkit(
                     },
                     sequence=seq.next(),
                 )
+                from .card_chrome import viewer_from_payload
+
+                viewer = viewer_from_payload(payload)
                 final = feishu_cards.answer_card_v2(
-                    display_text=body, query=query, streaming=False, turn_id=turn_id
+                    display_text=body,
+                    query=query,
+                    streaming=False,
+                    turn_id=turn_id,
+                    open_id=viewer["open_id"],
+                    display=viewer["display"],
                 )
                 feishu_api.update_card_entity(
                     card_id=card_id, card=final, sequence=seq.next()
@@ -832,8 +848,16 @@ def _finalize_cardkit(
         )
     except Exception as e:
         log.warning("feishu send streaming answer card failed: %s", e)
+        from .card_chrome import viewer_from_payload
+
+        viewer = viewer_from_payload(payload)
         final = feishu_cards.answer_card_v2(
-            display_text=body, query=query, streaming=False, turn_id=turn_id
+            display_text=body,
+            query=query,
+            streaming=False,
+            turn_id=turn_id,
+            open_id=viewer["open_id"],
+            display=viewer["display"],
         )
         with card_lock:
             feishu_api.update_card_entity(
@@ -850,11 +874,17 @@ def _finalize_legacy(
     receive_id: str = "",
     rid_type: str = "chat_id",
     turn_id: int | None = None,
+    open_id: str = "",
+    display: str = "",
 ) -> str:
     """无 CardKit：一次到位，不做分段假流式（分段会显得卡）。"""
     mid = message_id
     final = feishu_cards.answer_card(
-        display_text=display_text, query=query, turn_id=turn_id
+        display_text=display_text,
+        query=query,
+        turn_id=turn_id,
+        open_id=open_id,
+        display=display,
     )
     with card_lock:
         if mid:
@@ -1340,6 +1370,8 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                         receive_id=receive_id,
                         rid_type=rid_type,
                         turn_id=qa_turn_id,
+                        open_id=str(payload.get("feishu_open_id") or ""),
+                        display=str(payload.get("display") or payload.get("sender_name") or ""),
                     )
             elif mode == "cardkit" and card_id:
                 _finalize_cardkit(
@@ -1365,6 +1397,8 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     receive_id=receive_id,
                     rid_type=rid_type,
                     turn_id=qa_turn_id,
+                    open_id=str(payload.get("feishu_open_id") or ""),
+                    display=str(payload.get("display") or payload.get("sender_name") or ""),
                 )
         timings["finalize_ms"] = int((time.time() - t_finalize) * 1000)
         timings["job_ms"] = int((time.time() - t0) * 1000)

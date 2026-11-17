@@ -347,7 +347,11 @@ def test_thinking_and_answer_cards():
     assert "你的问题" not in t["elements"][0]["text"]["content"]
     t1 = feishu_cards.thinking_card(query="本期关注谁？", stage=1)
     assert "理解" in t1["elements"][0]["text"]["content"] or "检索" in t1["elements"][0]["text"]["content"] or "周报" in t1["elements"][0]["text"]["content"] or "找证据" in t1["elements"][0]["text"]["content"]
-    a = feishu_cards.answer_card(display_text="答案\n来源：2026-9-8 已上线周报", query="硅谷沟通了谁")
+    a = feishu_cards.answer_card(
+        display_text="答案\n来源：2026-9-8 已上线周报",
+        query="硅谷沟通了谁",
+        interactive=True,
+    )
     assert a["config"]["update_multi"] is True
     assert "答案" in a["elements"][0]["text"]["content"]
     assert "**问：**" not in a["elements"][0]["text"]["content"]
@@ -359,6 +363,7 @@ def test_thinking_and_answer_cards():
     sv = feishu_cards.sv_note_card(
         display_text="Hi，锦涛\n▶︎ 本周触点…",
         query="最近硅谷硬件沟通",
+        interactive=True,
     )
     assert sv["schema"] == "2.0"
     assert sv["header"]["title"]["content"] == "硅谷小纸条"
@@ -398,6 +403,7 @@ def test_cardkit_v2_and_stream_prefixes():
         query="最近硅谷团队沟通了哪些人",
         streaming=False,
         turn_id=42,
+        interactive=True,
     )
     assert ans["config"]["streaming_mode"] is False
     # 终稿：引导文案 + 可点追问 + 反馈表单
