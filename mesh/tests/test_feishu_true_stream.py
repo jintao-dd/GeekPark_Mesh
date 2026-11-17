@@ -519,21 +519,23 @@ def test_card_action_reads_form_value_and_input_value():
 
 
 def test_card_action_feedback_no_ask(monkeypatch):
-    """提交反馈：落库 toast，不 spawn 追问任务。"""
+    """👍/👎 反馈：落库 toast，不 spawn 追问任务。"""
     from app.agent import feishu_bot
 
     spawned: list = []
+    seen: list = []
     monkeypatch.setattr(feishu_bot, "_spawn_message_job", lambda p: spawned.append(p))
-    monkeypatch.setattr(
-        feishu_bot,
-        "_handle_card_feedback",
-        lambda p: {
-            "toast": {"type": "success", "content": "已收到反馈，谢谢"},
+
+    def _fb(p):
+        seen.append(p)
+        return {
+            "toast": {"type": "success", "content": "感谢认可 👍"},
             "ok": True,
             "source": "card_action",
-            "feedback": {"ok": True, "turn_id": 9},
-        },
-    )
+            "feedback": {"ok": True, "turn_id": 9, "sentiment": "good"},
+        }
+
+    monkeypatch.setattr(feishu_bot, "_handle_card_feedback", _fb)
     feishu_bot._DEDUP.clear()
     out = feishu_bot.handle_feishu_event(
         None,
@@ -543,16 +545,31 @@ def test_card_action_feedback_no_ask(monkeypatch):
             "event": {
                 "operator": {"open_id": "ou_fb"},
                 "action": {
-                    "name": "mesh_feedback",
-                    "value": {"kind": "feedback", "turn_id": 9},
-                    "form_value": {"q": "答偏了"},
+                    "name": "mesh_fb_good",
+                    "value": {"kind": "feedback", "sentiment": "good", "turn_id": 9},
+                    "form_value": {"q": "写得清楚"},
                 },
                 "context": {"open_chat_id": "ou_fb", "open_message_id": "om_fb"},
             },
         },
     )
-    assert out.get("toast", {}).get("content", "").startswith("已收到反馈")
+    assert "感谢" in str(out.get("toast", {}).get("content") or "")
     assert spawned == []
+    assert seen and seen[0].get("sentiment") == "good"
+
+    p = feishu_bot._parse_card_action(
+        {
+            "action": {
+                "name": "mesh_fb_bad",
+                "value": {"kind": "feedback", "sentiment": "bad", "turn_id": 3},
+                "form_value": {"q": "串行了"},
+            },
+            "operator": {"open_id": "ou_x"},
+            "context": {"open_chat_id": "ou_x"},
+        }
+    )
+    assert p and p["kind"] == "feedback" and p["sentiment"] == "bad"
+    assert p["text"] == "串行了"
 
 
 def test_session_key_legacy_feishu_channel_falls_back():

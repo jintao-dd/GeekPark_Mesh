@@ -374,7 +374,7 @@ def test_thinking_and_answer_cards():
         for el in (col.get("elements") or [])
         if el.get("form_action_type") == "submit"
     }
-    assert "mesh_ask" in submit_names and "mesh_feedback" in submit_names
+    assert submit_names >= {"mesh_ask", "mesh_fb_good", "mesh_fb_bad"}
 
 
 def test_cardkit_v2_and_stream_prefixes():
@@ -404,7 +404,7 @@ def test_cardkit_v2_and_stream_prefixes():
         for col in cols
         for el in (col.get("elements") or [])
         if el.get("form_action_type") == "submit"
-    } >= {"mesh_ask", "mesh_feedback"}
+    } >= {"mesh_ask", "mesh_fb_good", "mesh_fb_bad"}
     # streaming 空/空白占位不得落成「没捞到」（新对话首帧会闪假失败）
     placeholder = feishu_cards.answer_card_v2(
         display_text=" ", query="新对话", streaming=True

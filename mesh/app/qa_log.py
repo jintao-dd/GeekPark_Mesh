@@ -733,10 +733,11 @@ def apply_card_feedback(
     turn_id: int | None = None,
     note: str = "",
     by: str = "",
+    sentiment: str = "",
 ) -> dict[str, Any]:
-    """飞书卡片「提交反馈」：挂到指定 turn，或该用户最近一条问答。
+    """飞书卡片 👍/👎 反馈：挂到指定 turn，或该用户最近一条问答。
 
-    自由文本反馈进入 bad 队列供人工复核（note 保留原文）。
+    sentiment=good|bad；缺省按 bad（兼容旧「提交反馈」）。
     """
     tid = int(turn_id) if turn_id else 0
     oid = (open_id or "").strip()
@@ -750,12 +751,24 @@ def apply_card_feedback(
             tid = int(row["id"] if hasattr(row, "keys") else row[0])
     if not tid:
         return {"ok": False, "reason": "no_turn"}
-    note_s = (note or "").strip() or "(飞书卡片反馈，无备注)"
+    sent = (sentiment or "").strip().lower()
+    if sent in ("good", "ok", "up", "thumbsup", "👍"):
+        fb = FEEDBACK_OK
+        default_note = "(飞书卡片 👍 有帮助)"
+    else:
+        fb = FEEDBACK_BAD
+        default_note = "(飞书卡片 👎 不准)" if sent else "(飞书卡片反馈，无备注)"
+    note_s = (note or "").strip() or default_note
     ok = set_feedback(
         con,
         tid,
-        feedback=FEEDBACK_BAD,
+        feedback=fb,
         note=note_s[:500],
         by=(by or oid or "feishu_card")[:64],
     )
-    return {"ok": bool(ok), "turn_id": tid, "note": note_s[:80]}
+    return {
+        "ok": bool(ok),
+        "turn_id": tid,
+        "note": note_s[:80],
+        "sentiment": fb,
+    }

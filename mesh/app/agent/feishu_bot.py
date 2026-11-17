@@ -1487,10 +1487,23 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
         value = {}
     btn_name = str(action.get("name") or "").strip() if isinstance(action, dict) else ""
     kind = str(value.get("kind") or "").strip().lower()
-    if btn_name in ("mesh_feedback", "sv_feedback") or kind == "feedback":
+    sentiment = str(value.get("sentiment") or "").strip().lower()
+    if btn_name in ("mesh_fb_good", "mesh_feedback_good") or sentiment in (
+        "good",
+        "ok",
+        "up",
+    ):
         kind = "feedback"
+        sentiment = "good"
+    elif btn_name in ("mesh_fb_bad", "mesh_feedback_bad", "mesh_feedback", "sv_feedback") or (
+        kind == "feedback" or sentiment in ("bad", "down")
+    ):
+        kind = "feedback"
+        if sentiment not in ("good", "bad"):
+            sentiment = "bad" if btn_name != "mesh_fb_good" else "good"
     else:
         kind = "ask"
+        sentiment = ""
 
     q = str(value.get("q") or value.get("text") or "").strip()
     # schema 2.0 表单：input name=q → action.form_value.q
@@ -1543,6 +1556,7 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     is_group = chat_id.startswith("oc_")
     return {
         "kind": kind,
+        "sentiment": sentiment or None,
         "text": q,
         "turn_id": turn_id or None,
         "feishu_open_id": open_id,
@@ -1555,22 +1569,24 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
-    """卡片「提交反馈」：落库，不跑 Ask。"""
+    """卡片 👍/👎 反馈：落库，不跑 Ask。"""
     from .. import db as dbmod
     from .. import qa_log
 
     open_id = str(payload.get("feishu_open_id") or "").strip()
     note = str(payload.get("text") or "").strip()
+    sentiment = str(payload.get("sentiment") or "bad").strip().lower()
     turn_id = payload.get("turn_id")
     try:
         turn_id = int(turn_id) if turn_id else None
     except Exception:
         turn_id = None
     mid = str(payload.get("inbound_message_id") or "").strip()
-    dedup_key = f"card_fb:{mid}:{turn_id or ''}:{note[:40]}"
+    dedup_key = f"card_fb:{mid}:{turn_id or ''}:{sentiment}:{note[:40]}"
+    thanks = "感谢认可 👍" if sentiment == "good" else "已收到反馈，我们会留意"
     if _dedup_seen(dedup_key):
         return {
-            "toast": {"type": "info", "content": "已收到反馈，谢谢"},
+            "toast": {"type": "info", "content": thanks},
             "ok": True,
             "skipped": True,
             "reason": "duplicate_card_feedback",
@@ -1579,7 +1595,12 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
     con = dbmod.connect()
     try:
         out = qa_log.apply_card_feedback(
-            con, open_id=open_id, turn_id=turn_id, note=note, by=open_id
+            con,
+            open_id=open_id,
+            turn_id=turn_id,
+            note=note,
+            by=open_id,
+            sentiment=sentiment,
         )
         con.commit()
     except Exception as e:
@@ -1597,13 +1618,14 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
     finally:
         con.close()
     _elog(
-        "card feedback ok=%s turn_id=%s note=%s",
+        "card feedback ok=%s turn_id=%s sentiment=%s note=%s",
         out.get("ok"),
         out.get("turn_id"),
+        sentiment,
         (note or "")[:40],
     )
     return {
-        "toast": {"type": "success", "content": "已收到反馈，谢谢"},
+        "toast": {"type": "success", "content": thanks},
         "ok": True,
         "accepted": True,
         "source": "card_action",

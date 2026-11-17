@@ -174,30 +174,34 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
 
 
 def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
-    """追问 + 反馈表单：输入在上；发送追问 / 提交反馈 并排。"""
+    """追问 + 反馈表单：输入在上；👍/👎/发送追问 并排。
+
+    - 👍/👎：态度反馈，输入框作可选备注
+    - 发送追问：主行动，须有输入内容（服务端校验）
+    """
     ask_val: dict[str, Any] = {"kind": "ask"}
-    fb_val: dict[str, Any] = {"kind": "feedback"}
+    good_val: dict[str, Any] = {"kind": "feedback", "sentiment": "good"}
+    bad_val: dict[str, Any] = {"kind": "feedback", "sentiment": "bad"}
     if turn_id:
-        ask_val["turn_id"] = int(turn_id)
-        fb_val["turn_id"] = int(turn_id)
-    ask_btn = {
-        "tag": "button",
-        "name": "mesh_ask",
-        "text": {"tag": "plain_text", "content": "发送追问"},
-        "type": "primary",
-        "width": "default",
-        "form_action_type": "submit",
-        "behaviors": [{"type": "callback", "value": ask_val}],
-    }
-    fb_btn = {
-        "tag": "button",
-        "name": "mesh_feedback",
-        "text": {"tag": "plain_text", "content": "提交反馈"},
-        "type": "default",
-        "width": "default",
-        "form_action_type": "submit",
-        "behaviors": [{"type": "callback", "value": fb_val}],
-    }
+        tid = int(turn_id)
+        ask_val["turn_id"] = tid
+        good_val["turn_id"] = tid
+        bad_val["turn_id"] = tid
+
+    def _btn(name: str, label: str, *, typ: str, value: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "tag": "button",
+            "name": name,
+            "text": {"tag": "plain_text", "content": label},
+            "type": typ,
+            "width": "default",
+            "form_action_type": "submit",
+            "behaviors": [{"type": "callback", "value": value}],
+        }
+
+    good_btn = _btn("mesh_fb_good", "👍 有帮助", typ="default", value=good_val)
+    bad_btn = _btn("mesh_fb_bad", "👎 不准", typ="default", value=bad_val)
+    ask_btn = _btn("mesh_ask", "发送追问", typ="primary", value=ask_val)
     return {
         "tag": "form",
         "name": "mesh_followup",
@@ -208,7 +212,7 @@ def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
                 "required": False,
                 "placeholder": {
                     "tag": "plain_text",
-                    "content": "继续追问或写下反馈（反馈可留空）",
+                    "content": "追问内容；或给 👍/👎 写备注（可选）",
                 },
                 "width": "fill",
             },
@@ -217,8 +221,9 @@ def _ask_feedback_form(*, turn_id: int | None = None) -> dict[str, Any]:
                 "flex_mode": "none",
                 "horizontal_spacing": "8px",
                 "columns": [
+                    {"tag": "column", "width": "auto", "elements": [good_btn]},
+                    {"tag": "column", "width": "auto", "elements": [bad_btn]},
                     {"tag": "column", "width": "auto", "elements": [ask_btn]},
-                    {"tag": "column", "width": "auto", "elements": [fb_btn]},
                 ],
             },
         ],
@@ -388,17 +393,18 @@ def _action_buttons(
             }
         )
     if with_feedback:
-        fb: dict[str, Any] = {"kind": "feedback"}
-        if turn_id:
-            fb["turn_id"] = int(turn_id)
-        actions.append(
-            {
-                "tag": "button",
-                "text": {"tag": "plain_text", "content": "提交反馈"},
-                "type": "default",
-                "value": fb,
-            }
-        )
+        for label, sentiment in (("👍 有帮助", "good"), ("👎 不准", "bad")):
+            fb: dict[str, Any] = {"kind": "feedback", "sentiment": sentiment}
+            if turn_id:
+                fb["turn_id"] = int(turn_id)
+            actions.append(
+                {
+                    "tag": "button",
+                    "text": {"tag": "plain_text", "content": label},
+                    "type": "default",
+                    "value": fb,
+                }
+            )
     if not actions:
         return None
     return {"tag": "action", "actions": actions}
@@ -452,7 +458,7 @@ def sv_note_card(
     title: str = "硅谷小纸条",
     turn_id: int | None = None,
 ) -> dict[str, Any]:
-    """硅谷小纸条推送卡：schema 2.0 + 最多 3 个可点追问 + 追问/反馈表单。"""
+    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 👍/👎/发送追问表单。"""
     tips = followup_suggestions(query, display_text=display_text)
     if not tips:
         tips = list(SV_NOTE_DEFAULT_BUTTONS)
