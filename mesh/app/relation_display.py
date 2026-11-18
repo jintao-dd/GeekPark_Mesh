@@ -129,25 +129,35 @@ def tier_sort_key(rel: dict) -> tuple:
     return (_TIER_SORT_RANK.get(tier, 1),)
 
 
-def sort_relations_by_strength(relations: list[dict] | None) -> list[dict]:
-    """按强度排序；稳定排序保留同档原顺序。"""
+def sort_relations_by_strength(
+    relations: list[dict] | None, *, manual_order: bool = False
+) -> list[dict]:
+    """按强度排序；稳定排序保留同档原顺序。manual_order 时保持数组顺序（编辑拖拽后）。"""
     rels = [r for r in (relations or []) if isinstance(r, dict)]
+    if manual_order:
+        return rels
     return sorted(rels, key=tier_sort_key)
 
 
-def sort_relation_entries_by_strength(entries: list[dict]) -> list[dict]:
+def sort_relation_entries_by_strength(
+    entries: list[dict], *, manual_order: bool = False
+) -> list[dict]:
     """entries: [{index, rel}, ...] 按 rel 强度排序，保留原 relations 下标。"""
+    if manual_order:
+        return list(entries or [])
     return sorted(entries, key=lambda e: tier_sort_key(e.get("rel") or {}))
 
 
-def indexed_relations_for_display(relations: list | None) -> list[dict]:
-    """页面展示用：按强度排序，index 仍指向 data.relations 原下标（编辑路径不乱）。"""
+def indexed_relations_for_display(
+    relations: list | None, *, manual_order: bool = False
+) -> list[dict]:
+    """页面展示用：默认按强度排序；人工排过序则按数组顺序。index 指向原下标。"""
     entries = []
     for i, r in enumerate(relations or []):
         if not isinstance(r, dict):
             continue
         entries.append({"index": i, "rel": dedupe_body_vs_details(r)})
-    return sort_relation_entries_by_strength(entries)
+    return sort_relation_entries_by_strength(entries, manual_order=manual_order)
 
 
 def reader_visible(rel: dict) -> bool:
@@ -175,7 +185,9 @@ def is_reader_tier(rel: dict) -> bool:
     return tier in READER_TIERS
 
 
-def split_relations_for_publish(relations: list[dict]) -> tuple[list[dict], list[dict]]:
+def split_relations_for_publish(
+    relations: list[dict], *, manual_order: bool = False
+) -> tuple[list[dict], list[dict]]:
     """(reader_relations, incomplete_backlog) — 完整卡全部进读者；不完整进 backlog 仅供审计。"""
     reader: list[dict] = []
     backlog: list[dict] = []
@@ -189,7 +201,7 @@ def split_relations_for_publish(relations: list[dict]) -> tuple[list[dict], list
             reader.append(row)
         else:
             backlog.append(row)
-    reader = sort_relations_by_strength(reader)
+    reader = sort_relations_by_strength(reader, manual_order=manual_order)
     return reader, backlog
 
 
@@ -259,25 +271,30 @@ def _sync_relation_kpi(data: dict, n_reader: int) -> None:
 def build_published_projection(draft: dict | None) -> dict:
     """draft_json → published_json 唯一投影入口。
 
-    - 进草稿且完整的关系（strong/parallel/watch）全部进入 relations，按强度排序
-    - 剥离内部 `_…` 字段
+    - 进草稿且完整的关系（strong/parallel/watch）全部进入 relations
+    - 默认按强度排序；若 draft 带 ``_relations_manual_order`` 则保留人工顺序
+    - 剥离内部 `_…` 字段；清洗「GP团队」短称
     - KPI「可同步的关系」对齐读者卡数量
     """
+    from .team_labels import scrub_issue_labels
+
     src = draft if isinstance(draft, dict) else {}
+    manual = bool(src.get("_relations_manual_order"))
     data = copy.deepcopy(src)
+    scrub_issue_labels(data)
     for k in list(data.keys()):
         if k.startswith("_") or k in _INTERNAL_DRAFT_KEYS:
             data.pop(k, None)
 
     raw_rels = [r for r in (data.get("relations") or []) if isinstance(r, dict)]
     flagged = attach_reader_flags(raw_rels)
-    reader, _backlog = split_relations_for_publish(flagged)
+    reader, _backlog = split_relations_for_publish(flagged, manual_order=manual)
     # 双保险：可见性以 reader_visible 为准（完整卡），不因 tier 再砍
     reader = [r for r in reader if reader_visible(r)]
     cleaned: list[dict] = []
     for r in reader:
         row = {k: v for k, v in r.items() if k not in _INTERNAL_REL_KEYS and not str(k).startswith("_")}
         cleaned.append(row)
-    data["relations"] = sort_relations_by_strength(cleaned)
+    data["relations"] = sort_relations_by_strength(cleaned, manual_order=manual)
     _sync_relation_kpi(data, len(data["relations"]))
     return data

@@ -109,6 +109,12 @@ def finalize_preview_flags(data: dict, *, stamp: str) -> dict:
     data.pop("_preview_building", None)
     data.pop("_preview_partial_ready", None)
     data["_preview_phase"] = PHASE_DONE
+    try:
+        from .team_labels import scrub_issue_labels
+
+        scrub_issue_labels(data)
+    except Exception:
+        pass
     return data
 
 

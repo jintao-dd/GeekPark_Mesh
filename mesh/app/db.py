@@ -1364,6 +1364,11 @@ def set_setting(con, key, value):
 _TEAM_ALIAS_DEFAULT = {
     "Global Partnership": "Global Partnership 团队",
     "GP": "Global Partnership 团队",
+    "GP团队": "Global Partnership 团队",
+    "GP 团队": "Global Partnership 团队",
+    "Global Parknership": "Global Partnership 团队",
+    "Global Parknership 团队": "Global Partnership 团队",
+
     "硅谷 BD": "硅谷 BD 团队",
     "硅谷BD": "硅谷 BD 团队",
     "硅谷": "硅谷 BD 团队",

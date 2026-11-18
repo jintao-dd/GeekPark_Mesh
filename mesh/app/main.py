@@ -3010,6 +3010,10 @@ def api_edit(request: Request, payload: dict):
     r = con.execute("SELECT * FROM issues WHERE slug=?", (slug,)).fetchone()
     col = edit_json_column()
     data = json.loads(r[col] or "{}")
+    from .team_labels import scrub_gp_team_text, scrub_issue_labels
+
+    if isinstance(value, str) and payload.get("op") != "delete":
+        value = scrub_gp_team_text(value)
     ref, keys = data, [k for k in path.split(".") if k]
     try:
         for k in keys[:-1]: ref = ref[int(k)] if isinstance(ref, list) else ref[k]
@@ -3041,17 +3045,82 @@ def api_edit(request: Request, payload: dict):
                 kpis.insert(0, {"n": str(n_reader), "label": "可同步的关系"})
             data["kpis"] = kpis
         from .relation_display import attach_reader_flags, split_relations_for_publish
+        manual_rel = bool(data.get("_relations_manual_order"))
         rels = attach_reader_flags([r for r in (data.get("relations") or []) if isinstance(r, dict)])
-        reader, backlog = split_relations_for_publish(rels)
+        reader, backlog = split_relations_for_publish(rels, manual_order=manual_rel)
         data["relations"] = rels
         data["_relations_reader"] = reader
         data["_relations_backlog"] = backlog
     if _edit_invalidates_preview_gate(path):
         data = _clear_preview_gate(data)
+    scrub_issue_labels(data)
     con.execute(f"UPDATE issues SET {col}=?, updated_at=? WHERE id=?", (json.dumps(data, ensure_ascii=False), datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), r["id"]))
     con.execute("INSERT INTO edits(issue_id,user,target,before,after) VALUES(?,?,?,?,?)", (r["id"], u["u"], f"{col}:{path}", json.dumps(before, ensure_ascii=False)[:5000] if before is not None else "", json.dumps(value, ensure_ascii=False)[:5000]))
     con.commit(); con.close()
     return {"ok": True, "preview_gate_stale": bool(data.get("_preview_gate_stale"))}
+
+
+@app.post("/api/reorder_cards")
+def api_reorder_cards(request: Request, payload: dict):
+    """编辑态拖拽排序：section=relations|contacts，order=原下标的新排列。"""
+    u = auth.require(request, "editor")
+    slug = payload.get("slug")
+    section = (payload.get("section") or "").strip()
+    order = payload.get("order")
+    if section not in ("relations", "contacts"):
+        raise HTTPException(400, "section 仅支持 relations / contacts")
+    if not isinstance(order, list) or not order:
+        raise HTTPException(400, "order 须为非空下标数组")
+    try:
+        idxs = [int(x) for x in order]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "order 须为整数下标")
+    con = db.connect()
+    r = con.execute("SELECT * FROM issues WHERE slug=?", (slug,)).fetchone()
+    if not r:
+        con.close()
+        raise HTTPException(404)
+    ensure_draft_for_edit(con, r, restore_gate=(r["status"] == "published"))
+    r = con.execute("SELECT * FROM issues WHERE slug=?", (slug,)).fetchone()
+    col = edit_json_column()
+    data = json.loads(r[col] or "{}")
+    arr = [x for x in (data.get(section) or []) if isinstance(x, dict)]
+    n = len(arr)
+    if sorted(idxs) != list(range(n)):
+        con.close()
+        raise HTTPException(400, f"order 须为 0..{n - 1} 的排列")
+    data[section] = [arr[i] for i in idxs]
+    if section == "relations":
+        data["_relations_manual_order"] = True
+        try:
+            from .issue_verify import sync_kpis_from_data
+
+            data = sync_kpis_from_data(data)
+        except Exception:
+            pass
+        from .relation_display import attach_reader_flags, split_relations_for_publish
+
+        rels = attach_reader_flags([x for x in (data.get("relations") or []) if isinstance(x, dict)])
+        reader, backlog = split_relations_for_publish(rels, manual_order=True)
+        data["relations"] = rels
+        data["_relations_reader"] = reader
+        data["_relations_backlog"] = backlog
+    from .team_labels import scrub_issue_labels
+
+    scrub_issue_labels(data)
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    con.execute(
+        f"UPDATE issues SET {col}=?, updated_at=? WHERE id=?",
+        (json.dumps(data, ensure_ascii=False), now, r["id"]),
+    )
+    con.execute(
+        "INSERT INTO edits(issue_id,user,target,before,after) VALUES(?,?,?,?,?)",
+        (r["id"], u["u"], f"{col}:{section}.reorder", "", json.dumps(idxs)[:2000]),
+    )
+    con.commit()
+    con.close()
+    return {"ok": True, "section": section, "order": idxs}
+
 
 @app.post("/api/add_card")
 def api_add_card(request: Request, payload: dict):
@@ -5474,12 +5543,19 @@ def issue_page(request: Request, slug: str, preview: int = 0, edit: int = 0, syn
     data.setdefault("plans", {})
     data["plans"].setdefault("groups", [])
     data["plans"].setdefault("sources", [])
-    # 进草稿即读者可见：展示按强度排序（保留原下标）；KPI 对齐卡数
+    # 展示前清洗「GP团队」短称（不写库；写库在编辑/上线路径）
+    from .team_labels import scrub_issue_labels
+
+    scrub_issue_labels(data)
+    # 进草稿即读者可见：默认按强度排序；人工拖拽后保持数组顺序
     relations_view = []
     try:
         from .relation_display import indexed_relations_for_display, _sync_relation_kpi
         from .issue_verify import sync_kpis_from_data
-        relations_view = indexed_relations_for_display(data.get("relations") or [])
+        manual_rel = bool(data.get("_relations_manual_order"))
+        relations_view = indexed_relations_for_display(
+            data.get("relations") or [], manual_order=manual_rel
+        )
         if preview:
             data = sync_kpis_from_data(data)
         else:

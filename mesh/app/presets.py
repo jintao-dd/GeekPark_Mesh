@@ -450,6 +450,8 @@ def answer_preset(
         and not force_refresh
         and cache_key in answer_cache
     ):
+        # 成文可复用；私聊轻桥改在「真正发出」时按人挂上（见 push_service / sv_note），
+        # 避免同题缓存只给第一个生成者桥、其他人追问接不上。
         return q, answer_cache[cache_key]
 
     open_id = (user.get("feishu_open_id") or "").strip()
@@ -475,18 +477,6 @@ def answer_preset(
     ans = str(out.get("display_text") or out.get("text") or "").strip()
     if answer_cache is not None:
         answer_cache[cache_key] = ans
-    # 推送→私聊轻桥：写入 dm:{open_id}，便于用户私聊短追问承接；
-    # 推送本身仍用独立 session_id，不污染同题多人采样。
-    if open_id and (q or ans):
-        try:
-            bridge_push_to_dm_session(
-                open_id=open_id,
-                question=q,
-                answer=ans,
-                mesh_user_id=int(uid) if uid is not None else None,
-            )
-        except Exception:
-            pass
     return q, ans
 
 
@@ -497,7 +487,10 @@ def bridge_push_to_dm_session(
     answer: str,
     mesh_user_id: int | None = None,
 ) -> None:
-    """把最近一次推送 Q/A 写入私聊会话工作记忆（非企业事实缓存）。"""
+    """把最近一次推送 Q/A 写入私聊会话工作记忆（非企业事实缓存）。
+
+    约定：在飞书**发送成功之后**按收件人调用；同题成文缓存不得替代本桥。
+    """
     oid = (open_id or "").strip()
     if not oid:
         return

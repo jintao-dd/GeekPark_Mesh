@@ -76,6 +76,22 @@ def test_sort_relations_by_strength():
     assert [x["index"] for x in view] == [1, 2, 0]
 
 
+def test_manual_order_keeps_array_sequence():
+    rels = [
+        {"decision_tier": "watch", "title": "W", "body": "b", "evidence": [{}]},
+        {"decision_tier": "strong", "title": "S", "body": "b", "evidence": [{}]},
+    ]
+    view = indexed_relations_for_display(rels, manual_order=True)
+    assert [x["rel"]["title"] for x in view] == ["W", "S"]
+    pub = build_published_projection({
+        "relations": rels,
+        "_relations_manual_order": True,
+        "kpis": [{"n": "0", "label": "可同步的关系"}],
+    })
+    assert [r["title"] for r in pub["relations"]] == ["W", "S"]
+    assert "_relations_manual_order" not in pub
+
+
 def test_build_published_projection_all_tiers_sorted_strips_internal():
     draft = {
         "title": "期",

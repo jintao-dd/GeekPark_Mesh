@@ -89,47 +89,130 @@ def stage_copy(
     return f"{frame} {text}{quote}"
 
 
-# 通用结构续问（不绑业务热词 / 实体名；答得上时最多 3 条）
-_GENERIC_FOLLOWUPS: tuple[str, ...] = (
-    "能再展开一点吗？",
-    "还有相关的吗？",
-    "换个角度怎么看？",
+# 无业务内容时不给出追问（结构判断，不是热门问法特判）
+_FOLLOWUP_SKIP_MARKERS: tuple[str, ...] = (
+    "没找到",
+    "没查到",
+    "不太确定",
+    "我是 Mesh",
+    "不客气",
+    "哈哈",
+    "好。",
+    "我在。",
+    "换个说法",
+    "说名字",
+    "这期没捞到",
+)
+
+# 禁止再当按钮出现的空泛套话（旧固定文案）
+_FOLLOWUP_BANNED_GENERIC: frozenset[str] = frozenset(
+    {
+        "能再展开一点吗？",
+        "还有相关的吗？",
+        "换个角度怎么看？",
+        "还有别人吗？",
+        "最近还有别的触点吗？",
+        "详细一点",
+        "还有吗？",
+    }
 )
 
 
-def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str]:
-    """仅在业务答得上时给轻量续问；meta/闲聊/没查到不加。
+def _followup_llm_enabled() -> bool:
+    import os
 
-    不用关键词表特判热门问法；续问只留通用结构形态（最多 3 条）。
+    return (os.environ.get("MESH_FOLLOWUP_TIPS_LLM") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _normalize_followup_tip(raw: str, *, query: str = "") -> str:
+    t = str(raw or "").strip()
+    t = t.strip("「」\"'").strip()
+    t = t.replace("\n", " ").strip()
+    if not t or t == query:
+        return ""
+    if t in _FOLLOWUP_BANNED_GENERIC:
+        return ""
+    if len(t) < 4:
+        return ""
+    return t[:40]
+
+
+def _llm_followup_tips(query: str, display_text: str) -> list[str]:
+    """根据当前问句 + 本条消息正文生成续问；失败返回空。"""
+    try:
+        from .. import llm
+    except Exception:
+        return []
+    q = (query or "").strip()[:200]
+    body = (display_text or "").strip()[:2500]
+    system = (
+        "你是 GeekPark Mesh 卡片续问助手。根据用户原问和机器人刚发出的「当前消息正文」，"
+        "生成 1～3 条用户可能接着点的短追问。\n"
+        "要求：\n"
+        "1) 必须紧扣正文里出现的具体人/公司/关系/事实/动作；\n"
+        "2) 禁止空泛套话（如「能再展开一点吗」「还有相关的吗」「换个角度怎么看」）；\n"
+        "3) 每条 ≤36 字，可单独作为用户下一句提问；\n"
+        "4) 不要重复用户原问；正文不足以提出具体续问时 tips 为空数组。\n"
+        "只输出 JSON：{\"tips\":[\"...\"]}"
+    )
+    user = f"用户原问：{q or '（无）'}\n\n当前消息正文：\n{body}"
+    try:
+        raw = llm.call(
+            system,
+            user,
+            max_tokens=280,
+            json_mode=True,
+            task="default",
+        )
+    except Exception:
+        return []
+    tips_raw: list[Any] = []
+    if isinstance(raw, dict):
+        tips_raw = list(raw.get("tips") or raw.get("followups") or [])
+    elif isinstance(raw, list):
+        tips_raw = list(raw)
+    elif isinstance(raw, str):
+        try:
+            import json as _json
+
+            obj = _json.loads(raw)
+            if isinstance(obj, dict):
+                tips_raw = list(obj.get("tips") or [])
+            elif isinstance(obj, list):
+                tips_raw = list(obj)
+        except Exception:
+            return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in tips_raw:
+        tip = _normalize_followup_tip(item if isinstance(item, str) else str(item or ""), query=q)
+        if not tip or tip in seen:
+            continue
+        seen.add(tip)
+        out.append(tip)
+        if len(out) >= 3:
+            break
+    return out
+
+
+def followup_suggestions(query: str = "", *, display_text: str = "") -> list[str]:
+    """Ask 卡 / 小纸条统一：按「当前消息正文」生成可能追问；生成不出则不展示。
+
+    不使用固定三句套话；不用热门问法关键词表特判。
     """
     body = display_text or ""
-    if any(
-        k in body
-        for k in (
-            "没找到",
-            "没查到",
-            "不太确定",
-            "我是 Mesh",
-            "不客气",
-            "哈哈",
-            "好。",
-            "我在。",
-            "换个说法",
-            "说名字",
-        )
-    ):
+    if any(k in body for k in _FOLLOWUP_SKIP_MARKERS):
         return []
-    # 过短 / 纯占位不算业务答
     if len(body.strip()) < 12 or body.strip() in ("…", ".", "。"):
         return []
-    q = (query or "").strip()
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for s in _GENERIC_FOLLOWUPS:
-        if s and s not in seen and s != q:
-            seen.add(s)
-            uniq.append(s)
-    return uniq[:3]
+    if not _followup_llm_enabled():
+        return []
+    return _llm_followup_tips(query, body)
 
 
 def streaming_config() -> dict[str, Any]:
@@ -505,14 +588,6 @@ def answer_card(
     }
 
 
-# 硅谷小纸条默认追问（生成侧无会话上下文时的结构续问，不绑实体名）
-SV_NOTE_DEFAULT_BUTTONS = (
-    "还有别人吗？",
-    "最近还有别的触点吗？",
-    "能再展开一点吗？",
-)
-
-
 def sv_note_card(
     *,
     display_text: str,
@@ -523,8 +598,12 @@ def sv_note_card(
     open_id: str = "",
     display: str = "",
     interactive: bool | None = None,
+    followups: list[str] | None = None,
 ) -> dict[str, Any]:
-    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎（灰度名单可见）。"""
+    """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎（灰度名单可见）。
+
+    追问与 Ask 卡同一逻辑：按当前正文上下文生成；生成不出则不展示按钮。
+    """
     from .card_chrome import show_card_chrome
 
     want = (
@@ -532,14 +611,16 @@ def sv_note_card(
         if interactive is not None
         else show_card_chrome(open_id=open_id, display=display)
     )
-    tips = followup_suggestions(query, display_text=display_text)
-    if not tips:
-        tips = list(SV_NOTE_DEFAULT_BUTTONS)
+    tips = (
+        list(followups)
+        if followups is not None
+        else followup_suggestions(query, display_text=display_text)
+    )
     body = _clip(display_text, 10000) or "这期没捞到可引用的证据。"
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": body},
     ]
-    if want and not feedback_done:
+    if want and not feedback_done and tips:
         elements.extend(_schema2_followup_buttons(tips[:3], turn_id=turn_id))
     if want:
         elements.append(

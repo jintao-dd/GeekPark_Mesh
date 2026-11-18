@@ -934,12 +934,14 @@ def _send_one_user(
 
     used_ids: list[int] = []
     body = ""
+    bridge_question = ""
     degraded_reasons: list[str] = []
     if content_kind == "custom":
         body = (custom_text or "").strip()
         if not body:
             return {"ok": False, "error": "自定义文案为空", "user_id": user.get("id")}
         body = wrap_push_body(str(display), body, con=con)
+        bridge_question = "（本期小纸条）"
     else:
         effective, source = presets.resolve_presets_for_push(
             con, user, preset_ids, channel=preset_channel
@@ -1056,13 +1058,22 @@ def _send_one_user(
         # 轻量个人投影：同题队级底稿只改外壳称呼，不重写成文
         body = wrap_push_body(str(display), body, con=con)
         degraded_reasons = list((build_meta or {}).get("degraded_reasons") or [])
+        # 发出成功后再桥：按本收件人挂私聊记忆（与成文缓存解耦，人人必桥）
+        try:
+            bridge_question = "；".join(
+                presets.render_question(pd, user) for pd in (effective or [])
+            )[:200]
+        except Exception:
+            bridge_question = bridge_question or "（本期小纸条）"
 
     title = (card_title or "").strip() or PUSH_CARD_TITLE
     card = feishu_cards.answer_card(
         display_text=body,
         title=title,
         template=card_template,
-        query="",
+        query=bridge_question or "",
+        open_id=open_id,
+        display=str(display),
     )
     try:
         sent = send_fn(
@@ -1091,6 +1102,16 @@ def _send_one_user(
             preset_ids=",".join(str(x) for x in used_ids),
             operator_user_id=operator_user_id,
         )
+        # 飞书发出成功 → 该收件人私聊必桥（同题缓存命中也不例外）
+        try:
+            presets.bridge_push_to_dm_session(
+                open_id=open_id,
+                question=bridge_question or "（本期小纸条）",
+                answer=body,
+                mesh_user_id=int(user["id"]) if user.get("id") is not None else None,
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "user_id": user.get("id"),
@@ -1099,6 +1120,7 @@ def _send_one_user(
             "preset_ids": used_ids,
             "degraded": bool(degraded_reasons),
             "degraded_reasons": degraded_reasons,
+            "bridged": True,
         }
     except Exception as e:
         presets.insert_push_log(

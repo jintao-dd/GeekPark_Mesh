@@ -718,6 +718,7 @@
               d.addEventListener('click',async ev=>{ev.preventDefault();ev.stopPropagation();if(!(await MeshDialog.confirm({title:'删除卡片',body:'删除这张卡片？会写入版本记录。',okText:'删除',danger:true})))return;if(await save(el.dataset.path,null,'delete')){el.remove();if((el.dataset.path||'').startsWith('relations.'))syncRelationsKpi();say('已删除并保存');}});
               el.appendChild(d);
             }
+            if(typeof g._ensureReorderHandles==='function') g._ensureReorderHandles();
             if(sec==='contacts' && !el.querySelector('.addgroup')){
               const detail=el.querySelector('.detail');
               if(detail){
@@ -741,6 +742,101 @@
         });
         g.appendChild(a);
       });
+      // 编辑态：关系卡 / 人公司卡拖拽排序（手柄 ⋮⋮）
+      function wireCardReorder(section){
+        const root=document.querySelector(
+          section==='relations' ? '#rel .cards[data-addable="relations"]' : '#who .cards[data-addable="contacts"]'
+        );
+        if(!root || root.dataset.reorderWired==='1') return;
+        root.dataset.reorderWired='1';
+        let dragEl=null;
+        function cardList(){
+          return [...root.querySelectorAll(':scope > .card[data-path^="'+section+'."]')];
+        }
+        function ensureHandles(){
+          cardList().forEach(c=>{
+            if(c.querySelector('.drag')) return;
+            c.draggable=false;
+            const h=document.createElement('button');
+            h.type='button'; h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
+            h.addEventListener('pointerdown', ()=>{ c.draggable=true; });
+            c.addEventListener('dragend', ()=>{ c.draggable=false; });
+            c.insertBefore(h, c.firstChild);
+          });
+        }
+        root._ensureReorderHandles=ensureHandles;
+        ensureHandles();
+        root.addEventListener('dragstart', e=>{
+          const c=e.target.closest('.card[data-path]');
+          if(!c || !root.contains(c) || c.parentElement!==root) return;
+          if(e.target.closest('[contenteditable="true"], input, textarea, a, .del')){
+            e.preventDefault(); return;
+          }
+          dragEl=c;
+          c.classList.add('dragging');
+          try{ e.dataTransfer.setData('text/plain', c.dataset.path||''); e.dataTransfer.effectAllowed='move'; }catch(_){}
+        });
+        root.addEventListener('dragend', ()=>{
+          if(dragEl) dragEl.classList.remove('dragging');
+          dragEl=null;
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+        });
+        root.addEventListener('dragover', e=>{
+          if(!dragEl) return;
+          e.preventDefault();
+          const over=e.target.closest(':scope > .card[data-path]');
+          if(!over || over===dragEl) return;
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+          over.classList.add('drag-over');
+          const box=over.getBoundingClientRect();
+          if(e.clientY < box.top + box.height/2) root.insertBefore(dragEl, over);
+          else root.insertBefore(dragEl, over.nextSibling);
+          const add=root.querySelector('.addcard');
+          if(add) root.appendChild(add);
+        });
+        root.addEventListener('drop', async e=>{
+          e.preventDefault();
+          if(!dragEl) return;
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+          const list=cardList();
+          const order=list.map(c=>{
+            const m=String(c.dataset.path||'').match(new RegExp('^'+section+'\\.(\\d+)$'));
+            return m ? parseInt(m[1],10) : -1;
+          }).filter(i=>i>=0);
+          if(order.length!==list.length){ say('排序失败：路径异常'); location.reload(); return; }
+          // 已是 0..n-1 且未变则跳过
+          if(order.every((v,i)=>v===i)){ say('顺序未变'); return; }
+          const r=await fetch('/api/reorder_cards',{
+            method:'POST',
+            headers:{'Content-Type':'application/json','Accept':'application/json'},
+            body:JSON.stringify({slug:CFG.slug, section, order})
+          });
+          const j=await r.json().catch(()=>({}));
+          if(!r.ok){ say('排序保存失败：'+(j.detail||j.error||r.status)); location.reload(); return; }
+          list.forEach((c,i)=>{
+            const oldPath=c.dataset.path;
+            const newPath=section+'.'+i;
+            if(oldPath===newPath) return;
+            const rewrite=(attr)=>{
+              c.querySelectorAll('['+attr+']').forEach(el=>{
+                const p=el.getAttribute(attr)||'';
+                if(p===oldPath || p.startsWith(oldPath+'.')){
+                  el.setAttribute(attr, newPath+p.slice(oldPath.length));
+                }
+              });
+            };
+            rewrite('data-path');
+            rewrite('data-tip-path');
+            rewrite('data-add-path');
+            c.dataset.path=newPath;
+          });
+          const add=root.querySelector('.addcard');
+          if(add) root.appendChild(add);
+          say('已调整顺序');
+        });
+      }
+      wireCardReorder('relations');
+      wireCardReorder('contacts');
       function insertGroup(detail, groupsPath, j, beforeEl){
         const gi=j.index;
         const item=j.item||{title:'新分组',items:[{name:'新对象',rows:[{k:'说明',v:'双击修改'}],weight:1}]};

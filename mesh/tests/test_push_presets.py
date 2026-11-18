@@ -1086,3 +1086,67 @@ def test_recent_formal_dup_detects_same_preset(push_db, monkeypatch):
     assert push_service._recent_formal_dup(con, user_id=uid, preset_ids=[13]) is True
     assert push_service._recent_formal_dup(con, user_id=uid, preset_ids=[99]) is False
 
+
+def test_send_bridges_each_recipient_even_with_answer_cache(push_db, monkeypatch):
+    """同题成文缓存命中时，每个收件人发出成功后仍须挂私聊桥。"""
+    from app.agent import session_state as sstore
+
+    sstore.reset_for_tests()
+    con = push_db
+    monkeypatch.setenv("MESH_PUSH_FORMAL_ENABLED", "1")
+    ua = _user(con, display="桥甲", team="编辑部", open_id="ou_bridge_a")
+    ub = _user(con, display="桥乙", team="编辑部", open_id="ou_bridge_b")
+    presets.create_preset(
+        con,
+        title="公司桥测",
+        question_template="最近有哪些值得跟进的关系？",
+        scope="company",
+        created_by=1,
+    )
+    con.commit()
+
+    calls = {"n": 0}
+
+    def fake_answer(con, preset, user, **kwargs):
+        calls["n"] += 1
+        cache = kwargs.get("answer_cache")
+        q = "最近有哪些值得跟进的关系？"
+        team = (user.get("team") or "").strip()
+        key = (q, team)
+        if cache is not None and key in cache:
+            return q, cache[key]
+        ans = "答：样例关系卡"
+        if cache is not None:
+            cache[key] = ans
+        return q, ans
+
+    monkeypatch.setattr("app.presets.answer_preset", fake_answer)
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        return {"message_id": "om_" + receive_id[-6:]}
+
+    cache = {}
+    for uid, oid in ((ua, "ou_bridge_a"), (ub, "ou_bridge_b")):
+        row = dict(con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+        out = push_service._send_one_user(
+            con,
+            user=row,
+            content_kind="effective_presets",
+            custom_text="",
+            operator_user_id=1,
+            audience_kind="company",
+            send_fn=fake_send,
+            mode="formal",
+            answer_cache=cache,
+            force_repush=True,
+        )
+        assert out.get("ok") is True
+        assert out.get("bridged") is True
+        key = sstore.session_key_of(channel="feishu_dm", feishu_open_id=oid)
+        st = sstore.load(key)
+        assert any(
+            t.get("role") == "assistant" and "样例关系卡" in str(t.get("text") or "")
+            for t in (st.recent_turns or [])
+        ), oid
+    # 第二人应走缓存，成文只生成一次
+    assert calls["n"] == 1
