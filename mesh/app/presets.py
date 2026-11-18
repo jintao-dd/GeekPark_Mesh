@@ -638,7 +638,7 @@ def run_due_pushes(con) -> int:
 
 
 # 与 push_service / feishu_cards 发出上限对齐，后台推送日志展示完整正文（勿再砍到 2000）
-PUSH_LOG_SNIPPET_MAX = 12000
+PUSH_LOG_SNIPPET_MAX = 24000
 
 
 def insert_push_log(

@@ -81,7 +81,8 @@ def _like(q: str) -> str:
     return f"%{(q or '').strip()}%"
 
 
-_CRM_TERM_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z][A-Za-z0-9+.#-]{1,}")
+# CJK 上限 12：避免整句中文被 {2,} 贪成一个超长 LIKE 词（零命中或乱命中）
+_CRM_TERM_RE = re.compile(r"[\u4e00-\u9fff]{2,12}|[A-Za-z][A-Za-z0-9+.#-]{1,}")
 _CRM_TERM_STOP = frozenset(
     {
         "我们",
@@ -113,8 +114,37 @@ _CRM_TERM_STOP = frozenset(
         "创始人",
         "沟通",
         "跟进",
+        "我想",
+        "那边",
+        "一条",
+        "最新",
+        "近期",
     }
 )
+# 仅地标/库名、无具体人企时：按「近期 Takes」召回，避免 LIKE%硅谷% 只捞到旧的带标签条目
+_CRM_GEO_META_TERMS = frozenset(
+    {
+        "硅谷",
+        "湾区",
+        "crm",
+        "人脉库",
+        "海外",
+        "bd",
+        "思琪侧",
+        "思琪",
+        "lilyann",
+        "notion",
+    }
+)
+_LATEST_COMMS_RE = re.compile(
+    r"最新一条|最近一条|最新沟通|最近沟通|近期沟通|最新跟进|最近跟进|最新.*沟通|沟通.*最新",
+    re.I,
+)
+# 常见英文名短称：库里是 Ted Xiao，用户常写 Teddy
+_PERSON_TERM_ALIASES = {
+    "teddy": ("Ted", "Teddy"),
+    "ted": ("Ted", "Teddy"),
+}
 
 
 def _crm_query_terms(q: str) -> list[str]:
@@ -128,24 +158,68 @@ def _crm_query_terms(q: str) -> list[str]:
         if len(chunk) >= 2:
             parts.append(chunk)
     toks: list[str] = []
+
+    def _looks_like_full_question(s: str) -> bool:
+        # 整句中文问不当 LIKE 种子（会零命中或乱命中）
+        if len(s) > 16 and not re.search(r"[A-Za-z0-9]", s):
+            return True
+        if ("？" in s or "?" in s) and len(s) > 10:
+            return True
+        return False
+
     for p in parts or [raw]:
-        if 2 <= len(p) <= 24 and p not in _CRM_TERM_STOP:
+        if (
+            2 <= len(p) <= 24
+            and p not in _CRM_TERM_STOP
+            and not _looks_like_full_question(p)
+        ):
             if p not in toks:
                 toks.append(p)
         for t in _CRM_TERM_RE.findall(p):
             t = t.strip()
             if len(t) < 2 or t in _CRM_TERM_STOP:
                 continue
+            if _looks_like_full_question(t):
+                continue
             if t not in toks:
                 toks.append(t)
-    # 短整句保留作精确匹配；含分隔符的长标签串不再整句 LIKE
+            # 人名短称展开（Teddy → Ted）
+            for alt in _PERSON_TERM_ALIASES.get(t.lower(), ()):
+                if alt not in toks:
+                    toks.append(alt)
+    # 短专名/短种子保留；整句问句与长标签串不整句 LIKE
     if (
         2 <= len(raw) <= 40
         and raw not in toks
         and not re.search(r"[/／|｜,，、;；]", raw)
+        and not _looks_like_full_question(raw)
     ):
         toks.insert(0, raw)
+    toks = [t for t in toks if len(t) <= 24 and not _looks_like_full_question(t)]
     return toks[:12]
+
+
+def _wants_recent_takes(q: str, mode: str) -> bool:
+    """「最新/最近一条沟通」应走按 last_reviewed 的近期 Takes，不要被地标词筛旧。"""
+    m = (mode or "").strip().lower()
+    if m == "recent":
+        return True
+    return bool(_LATEST_COMMS_RE.search(q or ""))
+
+
+def _terms_are_geo_meta_only(terms: list[str]) -> bool:
+    if not terms:
+        return True
+    for t in terms:
+        tl = (t or "").strip().lower()
+        if not tl:
+            continue
+        if tl in _CRM_GEO_META_TERMS or (t or "").strip() in _CRM_GEO_META_TERMS:
+            continue
+        if tl in _CRM_TERM_STOP or (t or "").strip() in _CRM_TERM_STOP:
+            continue
+        return False
+    return True
 
 
 def _table_ready(con) -> bool:
@@ -678,7 +752,20 @@ def _search_takes(con, q: str = "", *, limit: int = 10) -> list[dict[str, Any]]:
         ).fetchall()
         return _takes_from_rows(rows)[: int(limit)]
 
-    terms = _crm_query_terms(q) or [q.strip()]
+    terms = _crm_query_terms(q)
+    # 分词后只剩停用/地标 → 按近期全量 Takes，避免整句或「硅谷」LIKE 把最新条目滤掉
+    if not terms or _terms_are_geo_meta_only(terms):
+        rows = con.execute(
+            """
+            SELECT notion_id, name, person_names, verdict, scenario, owner, last_reviewed, is_prospect
+            FROM crm_takes
+            WHERE verdict IS NOT NULL AND TRIM(verdict) != ''
+            ORDER BY last_reviewed DESC, name
+            LIMIT ?
+            """,
+            (int(fetch_n),),
+        ).fetchall()
+        return _takes_from_rows(rows)[: int(limit)]
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
     per = max(fetch_n, 12)
@@ -881,10 +968,13 @@ def search_crm(
     timeline_n = 10 if analysis else 8
     broad_note = ""
 
-    if m == "recent" or (m == "auto" and not q):
-        # 近期沟通以 Takes 为主（完整）；Interactions 仅作补充分
-        takes = _search_takes(con, q, limit=take_limit)
-        interactions = _search_interactions(con, q, recent=True, limit=min(8, take_limit))
+    force_recent = _wants_recent_takes(q, m)
+    if m == "recent" or force_recent or (m == "auto" and not q):
+        # 近期 / 「最新一条沟通」：按 last_reviewed 倒序 Takes；勿用「硅谷」等词把新 Take 滤掉
+        takes = _search_takes(con, "", limit=take_limit)
+        interactions = _search_interactions(
+            con, "", recent=True, limit=min(8, take_limit)
+        )
     elif m == "take":
         takes = _search_takes(con, q, limit=take_limit)
         if q:

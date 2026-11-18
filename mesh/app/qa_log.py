@@ -327,8 +327,9 @@ def record_answer(
                 env.get("mesh_user_id"),
                 str(env.get("session_id") or "")[:64],
                 str(env.get("chat_id") or "")[:128],
-                (question or "")[:4000],
-                (str(ans.get("display_text") or ans.get("text") or ""))[:8000],
+                (question or "")[:8000],
+                # 落库给排障用，勿与飞书卡片/成文预算混为一谈；TEXT 列可承载长答
+                (str(ans.get("display_text") or ans.get("text") or ""))[:200000],
                 intent[:64],
                 route[:64],
                 _json_dump(tools),

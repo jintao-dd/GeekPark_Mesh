@@ -463,10 +463,13 @@ def _build_body_from_presets(
             )
         parts.append(section)
     body = "\n\n---\n\n".join(parts)
-    if len(body) > 12000:
+    from .agent import feishu_cards as _fcards
+
+    _push_cap = int(getattr(_fcards, "CARD_BODY_MAX_PUSH", 24000) or 24000)
+    if len(body) > _push_cap:
         from .agent.supervisor.mouth import clip_text_safe
 
-        body = clip_text_safe(body, 12000)
+        body = clip_text_safe(body, _push_cap)
     return body, ids, "", meta
 
 

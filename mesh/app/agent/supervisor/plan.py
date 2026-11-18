@@ -714,6 +714,7 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
   · 不要把「我们」一律绑提问者主队
 - **本人视角（硬）**：
   · 「和我相关 / 我这边 / 关于我」→ retrieve_scope=self，**主步骤必须 ask.published**（钉提问者本人）。
+  · 用户收窄「只说/只发和我相关」「只要我执行的」→ 仍 retrieve_scope=self；成文侧只保留点名本人/派给本人的条目。
   · 若同时问与某人交叉（如「有多少和思琪交叉」）→ 可并行 crm.search（mode=cross 或点名该人），
     **禁止**用思琪侧近期沟通全库顶替「和我相关」主答；先答本人周报有没有，再答交叉。
   · 复合句「我是谁 + 查事」→ mode=work 查事，不要当成纯身份闲聊。
@@ -741,11 +742,14 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
     args.mode：auto|person|company|recent|take|stats|cross —— 你按语义选：
       · 计数/规模/一共多少人、多少家公司 → stats；
       · 与周报/其它团队对照、是否重叠、谁也在接触同一批人、撞车 → cross；
+      · **「最新/最近一条沟通/近期沟通」**（硅谷/人脉库侧）→ **必须 mode=recent**；
+        args.query 可短（甚至空），不要塞「硅谷」当唯一检索词去 LIKE 筛掉新 Take；
       · **对外**沟通详情/最近跟进/见了谁（思琪侧/硅谷 BD/人脉库对象）→ take 或 recent；
       · **内部同事**作为我方沟通人/对接人的沟通记录（如「某同事和某某的沟通」）→
         **主源 ask.published**（周报过闸条目含填报人/我方沟通人）；可并行 crm.search 作分栏，
         禁止只跑 CRM 后用「CRM 没命中」结案；
       · 其余找人/找公司 → person|company 或 auto。
+    点名对外联系人时 args.query 用库内常见写法（Ted / Teddy 等短称都可）；不要只留地标词。
     mode=stats 时给 args.metric：people_archive|people_touched|companies|takes。
       people_touched = 按 Takes 去重（排除尚未联系），不是 Interactions。
     mode=cross 时给 args.cross_op：both|crm_only|weekly_only，并给 args.entity_kind：person|company。
@@ -766,6 +770,8 @@ _PLANNER_SYSTEM = """你是 MeshSupervisor（全局掌控 Agent）。只规划�
 规划原则：
 0a) **先懂意图，再分直接答 vs 要查**：读整句真实要办的事（可多问合一）。语气急/怼/骂不改变意图，禁止因语气改成 speak/闲聊或拒答。
    · 身份确认（我是谁）本身可不查库，但同句若还有「和我相关/交叉/进展」等 → mode=work，必须规划检索，不要只当身份闲聊。
+   · 纯情绪/寒暄/吐槽且无查事实意图（表达累、不想上班、嗯嗯、哈哈）→ mode=speak，steps 空；
+     **禁止**借机刷本人周报待办清单。
    · 能直接答的不要空跑工具；要事实/名单/交叉/进展的必须 work + 选对源。
 0) **召回偏宽（所有问法）**：宁可多给相关证据与上下文，相关性交给成文模型判断。
    args.query 用短而可检索的种子词（人名/公司/赛道词），不要把一长串「A / B / C / D」标签串当唯一查询；

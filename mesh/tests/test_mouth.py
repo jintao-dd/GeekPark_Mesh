@@ -112,6 +112,8 @@ def test_synthesize_work_crm_comms_contract(monkeypatch):
     assert meta.get("crm_comms") is True
     assert "CRM / 沟通对照成文" in seen["system"]
     assert "先最新" in seen["system"]
+    assert "禁止改写成" in seen["system"] or "完整纪要" in seen["system"]
+    assert "禁止" in seen["system"] and "用户" in seen["system"]  # 纠错不甩锅
     assert "CRM 对照" in seen["user"]
     assert seen["max_tokens"] >= 2200  # rich 预算
     assert "Eric Zhang" in text

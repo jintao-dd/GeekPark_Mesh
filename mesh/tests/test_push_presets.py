@@ -242,7 +242,7 @@ def test_push_channel_shares_open_id_dm_anchor():
 
 
 def test_push_body_keeps_full_answer(push_db, monkeypatch):
-    """推送卡片层不得再被 6k 砍掉（body 与 answer_card 对齐到 12k）。"""
+    """推送卡片层不得再被旧 6k/12k 砍掉（对齐 CARD_BODY_MAX_PUSH）。"""
     con = push_db
     uid = _user(
         con,
@@ -273,7 +273,7 @@ def test_push_body_keeps_full_answer(push_db, monkeypatch):
     card = feishu_cards.answer_card(display_text=body, title="Mesh 推送", query="")
     content = card["elements"][0]["text"]["content"]
     assert long_ans in content
-    assert "已截断" not in content or len(body) <= 12000
+    assert "已截断" not in content or len(body) <= feishu_cards.CARD_BODY_MAX_PUSH
 
 
 def test_answer_preset_uses_agent_harness(push_db, monkeypatch):

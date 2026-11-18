@@ -13,6 +13,11 @@ from typing import Any
 BODY_ELEMENT_ID = "mesh_body"
 ACTIONS_ELEMENT_ID = "mesh_actions"
 
+# 飞书单 markdown 元素官方上限约 10 万字，整卡建议 ≤30KB。
+# 正文放宽到 2 万 / 2.4 万，减少重要信息被「…（已截断）」砍掉；仍远低于单元素上限。
+CARD_BODY_MAX = 20000
+CARD_BODY_MAX_PUSH = 24000
+
 
 def _clip(text: str, n: int = 6000) -> str:
     try:
@@ -353,7 +358,7 @@ def card_json_v2(
     elements: list[dict[str, Any]] = [
         {
             "tag": "markdown",
-            "content": _clip(body_md, 10000) or " ",
+            "content": _clip(body_md, CARD_BODY_MAX) or " ",
             "element_id": BODY_ELEMENT_ID,
         }
     ]
@@ -431,7 +436,7 @@ def answer_card_v2(
     display: str = "",
     interactive: bool | None = None,
 ) -> dict[str, Any]:
-    clipped = _clip(display_text, 10000)
+    clipped = _clip(display_text, CARD_BODY_MAX)
     if not clipped:
         # streaming 首帧占位勿用「没捞到」——空正文会落成该默认句，用户先看到假失败
         clipped = "…" if streaming else "这期没捞到可引用的证据。"
@@ -556,7 +561,7 @@ def answer_card(
     """推送用旧版 interactive 卡：正文 + 底部追问/反馈按钮。"""
     from .card_chrome import show_card_chrome
 
-    body = _clip(display_text, 12000) or "这期没捞到可引用的证据。"
+    body = _clip(display_text, CARD_BODY_MAX_PUSH) or "这期没捞到可引用的证据。"
     want = (
         bool(interactive)
         if interactive is not None
@@ -616,7 +621,7 @@ def sv_note_card(
         if followups is not None
         else followup_suggestions(query, display_text=display_text)
     )
-    body = _clip(display_text, 10000) or "这期没捞到可引用的证据。"
+    body = _clip(display_text, CARD_BODY_MAX) or "这期没捞到可引用的证据。"
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": body},
     ]
@@ -690,7 +695,7 @@ def estimate_typewriter_seconds(text: str) -> float:
 
 def fake_stream_prefixes(text: str, *, min_chunk: int = 48) -> list[str]:
     """B1：把终答切成递增前缀，便于多次推送（也兼容旧 patch）。"""
-    t = _clip(text, 10000)
+    t = _clip(text, CARD_BODY_MAX)
     if not t:
         return [" "]
     parts: list[str] = []
