@@ -137,7 +137,10 @@ _CRM_GEO_META_TERMS = frozenset(
     }
 )
 _LATEST_COMMS_RE = re.compile(
-    r"最新一条|最近一条|最新沟通|最近沟通|近期沟通|最新跟进|最近跟进|最新.*沟通|沟通.*最新",
+    r"最新一条|最近一条|最近一次|上一次沟通|"
+    r"最新沟通|最近沟通|近期沟通|最新跟进|最近跟进|"
+    r"最新的?沟通|最近的?沟通|最新的?跟进|最近的?跟进|"
+    r"最新.*沟通|沟通.*最新|最近.*沟通|最近见了谁|最近聊了谁",
     re.I,
 )
 # 常见英文名短称：库里是 Ted Xiao，用户常写 Teddy
@@ -145,6 +148,14 @@ _PERSON_TERM_ALIASES = {
     "teddy": ("Ted", "Teddy"),
     "ted": ("Ted", "Teddy"),
 }
+# 「最新」问句里剥掉的噪声，留下人名/公司种子
+_LATEST_NOISE_RE = re.compile(
+    r"最新一条|最近一条|最近一次|上一次|"
+    r"最新的?沟通|最近的?沟通|近期沟通|最新的?跟进|最近的?跟进|"
+    r"详细信息|详细|沟通记录|跟进记录|沟通详情|"
+    r"我想了解|了解一下|帮我查|可以看|有没有|见了谁|聊了谁",
+    re.I,
+)
 
 
 def _crm_query_terms(q: str) -> list[str]:
@@ -220,6 +231,37 @@ def _terms_are_geo_meta_only(terms: list[str]) -> bool:
             continue
         return False
     return True
+
+
+def _entity_seed_for_latest(q: str) -> str:
+    """从「人+最新」问句抽出人名/公司种子；纯最新问句则返回空（走全库近期）。"""
+    raw = (q or "").strip()
+    if not raw:
+        return ""
+    s = _LATEST_NOISE_RE.sub(" ", raw)
+    for w in sorted(_CRM_GEO_META_TERMS | _CRM_TERM_STOP, key=len, reverse=True):
+        if not w:
+            continue
+        s = re.sub(re.escape(w), " ", s, flags=re.I)
+    s = re.sub(r"[？?！!。．\.，,、；;：:\s]+", " ", s).strip()
+    # 英文专名优先保留
+    latin = re.findall(r"[A-Za-z][A-Za-z0-9+.#\-']{1,}", s)
+    out: list[str] = []
+    for t in latin:
+        if t.lower() in _CRM_GEO_META_TERMS or t.lower() in _CRM_TERM_STOP:
+            continue
+        if t not in out:
+            out.append(t)
+        for alt in _PERSON_TERM_ALIASES.get(t.lower(), ()):
+            if alt not in out:
+                out.append(alt)
+    # 剩余短中文块（2–8）当专名候选
+    for t in re.findall(r"[\u4e00-\u9fff]{2,8}", s):
+        if t in _CRM_TERM_STOP or t in _CRM_GEO_META_TERMS:
+            continue
+        if t not in out:
+            out.append(t)
+    return " ".join(out[:6]).strip()
 
 
 def _table_ready(con) -> bool:
@@ -970,11 +1012,28 @@ def search_crm(
 
     force_recent = _wants_recent_takes(q, m)
     if m == "recent" or force_recent or (m == "auto" and not q):
-        # 近期 / 「最新一条沟通」：按 last_reviewed 倒序 Takes；勿用「硅谷」等词把新 Take 滤掉
-        takes = _search_takes(con, "", limit=take_limit)
-        interactions = _search_interactions(
-            con, "", recent=True, limit=min(8, take_limit)
-        )
+        # 近期 / 「最新一条沟通」：按 last_reviewed；若问句里还有人名/公司种子则先按种子筛再按时间排
+        entity_seed = _entity_seed_for_latest(q) if q else ""
+        if entity_seed:
+            takes = _search_takes(con, entity_seed, limit=take_limit)
+            interactions = _search_interactions(
+                con, entity_seed, recent=True, limit=min(8, take_limit)
+            )
+            # 种子过窄零命中时回退全库近期，避免空答
+            if not takes:
+                takes = _search_takes(con, "", limit=take_limit)
+                interactions = _search_interactions(
+                    con, "", recent=True, limit=min(8, take_limit)
+                )
+                broad_note = (
+                    f"本轮按「{entity_seed}」精确命中 Takes 为空，已回退近期沟通候选；"
+                    "成文须先说明是否点名命中。"
+                )
+        else:
+            takes = _search_takes(con, "", limit=take_limit)
+            interactions = _search_interactions(
+                con, "", recent=True, limit=min(8, take_limit)
+            )
     elif m == "take":
         takes = _search_takes(con, q, limit=take_limit)
         if q:

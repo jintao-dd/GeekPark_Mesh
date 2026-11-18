@@ -39,6 +39,30 @@ _CALENDAR_ASK_RE = re.compile(
     re.I,
 )
 
+# 纯情绪/寒暄且无查事实意图 → 硬闸 speak，挡住 llm_error fallback 与 ensure_* 扳回 work
+_PURE_SPEAK_RE = re.compile(
+    r"^(?:"
+    r"[？?！!。.，,\s嗯哈呵哎]+|"
+    r"(?:哈哈|呵呵|嘿嘿|嗯嗯|哦哦|好吧|好的|收到|谢谢|拜拜)+|"
+    r"(?:今天)?(?:好累(?:啊|呀)?|好烦(?:啊|呀)?|不想上班(?:了)?|累死了|烦死了)"
+    r")$",
+    re.I,
+)
+_FACT_SEEK_RE = re.compile(
+    r"(相关|周报|谁|什么|多少|最新|沟通|项目|进度|待办|执行|公司|团队|有没有|哪些)",
+    re.I,
+)
+
+
+def looks_like_pure_speak(user_text: str) -> bool:
+    """短句纯情绪/寒暄：无事实检索意图。"""
+    q = (user_text or "").strip()
+    if not q or len(q) > 36:
+        return False
+    if _FACT_SEEK_RE.search(q):
+        return False
+    return bool(_PURE_SPEAK_RE.match(q))
+
 # 用户明确要硅谷/对外人脉才放行 crm.search；否则硬剥离
 # （会话里残留人名时 Planner 爱顺手加 CRM，把「商业化该关注」答成 CRM 名单）
 # 注：此正则仅作遗留 helper；选源以 planner prompt + crm_evidence_hint 软提示为准，不再硬剥离。
@@ -318,7 +342,6 @@ def strip_crm_for_company_internal(
     steps: list[PlanStep], *, retrieve_scope: str, user_text: str
 ) -> list[PlanStep]:
     """宽召回策略：不再剥 crm.search。
-
     多源材料进池，相关度由准入/成文判断；禁止在选源阶段按 company 字段砍 CRM。
     """
     _ = (retrieve_scope, user_text)
@@ -1099,6 +1122,20 @@ def plan_turn(
         log.warning("supervisor plan failed: %s", e)
         meta["error"] = str(e)[:160]
         meta["source"] = "llm_error"
+        # 纯情绪句：失败也不要 fallback 成 ask.published 刷待办
+        if looks_like_pure_speak(q):
+            meta["pure_speak_gate"] = True
+            meta["retrieve_scope"] = ""
+            meta["need_urls"] = False
+            graph = TaskGraph(
+                goal=q[:200],
+                mode="speak",
+                band="ordinary",
+                steps=[],
+                speak_hint="先接住情绪，别翻周报待办。",
+            )
+            meta["step_ids"] = []
+            return graph, meta
         fb_scope = _fallback_retrieve_scope(
             q, has_resolved=bool(resolved_people)
         )
@@ -1162,6 +1199,26 @@ def plan_turn(
     if band not in ("simple", "ordinary", "medium", "complex"):
         band = "ordinary"
     goal = str(data.get("goal") or q)[:200]
+    # 纯情绪/寒暄硬闸：直接 speak，跳过 sticky/ensure 扳回 work
+    if looks_like_pure_speak(q):
+        meta["pure_speak_gate"] = True
+        meta["retrieve_scope"] = ""
+        meta["need_urls"] = False
+        meta["need_source_record"] = False
+        meta["mode"] = "speak"
+        meta["step_ids"] = []
+        return (
+            TaskGraph(
+                goal=goal,
+                mode="speak",
+                band=band,
+                steps=[],
+                speak_hint=str(data.get("speak_hint") or "先接住情绪，别翻周报待办。")[
+                    :200
+                ],
+            ),
+            meta,
+        )
     has_resolved = bool(resolved_people)
     retrieve_scope = normalize_retrieve_scope(data.get("retrieve_scope"))
     need_urls = normalize_need_urls(data.get("need_urls"))

@@ -205,6 +205,18 @@ def load_prompt(name: str) -> str:
         _prompt_cache[name] = text
     return text
 
+def mark_length_cut(text: str, finish_reason: str | None) -> str:
+    """max_tokens 触顶时补「已截断」，与字符 clip 对齐，避免用户以为说到一半。"""
+    t = (text or "").rstrip()
+    if not t:
+        return t
+    if str(finish_reason or "").lower() != "length":
+        return t
+    if "已截断" in t[-24:]:
+        return t
+    return t + "\n…（已截断）"
+
+
 def call(
     system: str,
     user: str,
@@ -268,6 +280,7 @@ def call(
 
     for attempt in range(2 if json_mode else 1):
         t0 = time.monotonic()
+        detail = None
         try:
             if hasattr(provider, "complete_detail"):
                 detail = provider.complete_detail(system, user, max_tokens=max_tokens, task=task)
@@ -288,6 +301,8 @@ def call(
                 max_tokens,
             )
         if not json_mode:
+            fr = (detail or {}).get("finish_reason") if isinstance(detail, dict) else None
+            text = mark_length_cut(text, fr)
             # 缓存低风险任务结果
             if model and hasattr(provider, "complete_detail"):
                 llm_cache.set_cached(

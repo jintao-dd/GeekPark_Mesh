@@ -46,3 +46,17 @@ def test_geo_meta_only_terms():
     assert cs._terms_are_geo_meta_only(["硅谷"])
     assert cs._terms_are_geo_meta_only([])
     assert not cs._terms_are_geo_meta_only(["马骁腾", "硅谷"])
+
+
+def test_entity_seed_for_latest_keeps_person():
+    seed = cs._entity_seed_for_latest("马骁腾最近沟通")
+    assert "马骁腾" in seed
+    seed2 = cs._entity_seed_for_latest("Teddy Xiao 最新跟进")
+    assert "Ted" in seed2 or "Teddy" in seed2
+    # 纯最新无实体 → 空种子，走全库近期
+    assert cs._entity_seed_for_latest("我想了解一下硅谷那边最新一条沟通的详细信息") == ""
+
+
+def test_wants_recent_takes_covers_once_phrasing():
+    assert cs._wants_recent_takes("最近一次沟通是什么", "auto")
+    assert cs._wants_recent_takes("最近的沟通有哪些", "auto")

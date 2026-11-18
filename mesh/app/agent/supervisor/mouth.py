@@ -39,6 +39,14 @@ _NEGATIVE_ANSWER_RE = re.compile(
 _MATERIAL_CAP = 128000
 _SNIPPET_CAP = 16000
 
+# 用户收窄「只说和我相关 / 只要执行」：成文前硬过滤旁观项（非业务实体特判）
+_STRICT_SELF_RE = re.compile(
+    r"只(说|发|讲|要|需要).{0,12}(和?我|本人)|"
+    r"只要我?(执行|做)|需要我(做|执行)|只发给我|"
+    r"只(说|讲)和我相关|和我相关的就行",
+    re.I,
+)
+
 _ERROR_UX = {
     "open_id_required_for_user": "查同事档案时缺必要身份标识，已改用通讯录姓名检索（或请你点名具体同事）。",
     "chat_id_required_for_members": "列群成员需要先选定一个群；你可以点一个群名让我继续。",
@@ -113,6 +121,8 @@ _SYNTH_SYSTEM = """你是 GeekPark 内部同事 Mesh（唯一对外的一张嘴�
       **必须答有此人**，禁止说「没有查到叫 XX 的同事」。
     - 成文提到同事时**优先用花名**（见花名对照）；需要消歧时写「49（彭康林）」一次即可。
     - 对提问者本人也优先用其花名称呼。
+25) **纠错与甩锅（硬）**：上一轮答错被追问时，先承认「上一轮我答错了」并给出正确结论；
+    **禁止**把你自己先前的结论说成「是你（用户）说的/你报的日期」；禁止改写对话史。
 """
 
 _CROSS_SYNTH_EXTRA = """
@@ -143,8 +153,6 @@ _CRM_COMMS_SYNTH_EXTRA = """
    - **价值判断**：仅当用户原话在问价值/对公司有用/值不值得跟时，才据材料已有线索写一两句；材料没写价值就明说「材料未给价值判断」，禁止空泛战略建议。
    - 目标长度 800–1400 字（材料够时写清近期节点）；飞书侧仍要可扫——结论 1 句 + 列表/短表，不要写成编辑器长文。
    - 规则 6 对本轮放宽：允许按人/按日分条，禁止为「短」把多条 take 压成一句摘要。
-25) **纠错与甩锅（硬）**：上一轮答错被追问时，先承认「上一轮我答错了」并给出正确结论；
-    **禁止**把你自己先前的结论说成「是你（用户）说的/你报的日期」；禁止改写对话史。
 """
 
 # 小纸条 / channel=push：防元借口开场、防脚手架假成文
@@ -670,21 +678,61 @@ def _clean_snippet(text: str) -> str:
     return strip_internal_leak(t.strip())
 
 
+def wants_strict_self(user_text: str) -> bool:
+    """用户显式收窄到「只和我相关 / 只要我执行」时为真。"""
+    return bool(_STRICT_SELF_RE.search(user_text or ""))
+
+
+def _filter_published_to_asker(snippet: str, asker_keys: list[str]) -> str:
+    """周报材料按行保留点名提问者的条目；无点名行丢掉。"""
+    keys = [k for k in asker_keys if k and len(k) >= 2]
+    if not keys or not (snippet or "").strip():
+        return snippet
+    lines = (snippet or "").splitlines()
+    keep: list[str] = []
+    header_buf: list[str] = []
+    kept_any = False
+    for ln in lines:
+        if ln.lstrip().startswith("###") or ln.lstrip().startswith("【"):
+            if keep and not kept_any:
+                # 上一节全无点名，丢掉该节正文只留结构时清掉
+                pass
+            header_buf = [ln]
+            kept_any = False
+            continue
+        if any(k in ln for k in keys):
+            if header_buf:
+                keep.extend(header_buf)
+                header_buf = []
+            keep.append(ln)
+            kept_any = True
+    if not keep:
+        return "（本轮用户要求只看与本人相关：材料里没有点名本人的周报条目。）"
+    return "\n".join(keep).strip()
+
+
 def materials_block(
     envelopes: list[TieredEnvelope],
     *,
     planned_tools: list[str] | None = None,
     focus_people: list[str] | None = None,
+    strict_self_asker: str = "",
+    strict_self_keys: list[str] | None = None,
 ) -> str:
     """拼完整材料给 LLM；只做展示清洗，不做语义弱化。
 
     同时显式标注本轮没有调用的源，防止成文编造「某源没查出」。
-    不按焦点人砍 CRM/其它源：召回侧已宽给，相关度交给成文判断。
+    默认不按焦点人砍 CRM/其它源；仅当 strict_self_asker 时硬过滤周报旁观项。
     """
     parts: list[str] = []
     blockers: list[str] = []
     seen_tiers: set[str] = set()
-    _ = focus_people  # 保留参数兼容；不再用于丢弃材料
+    _ = focus_people  # 保留参数兼容；宽召回时不丢材料
+    asker_keys = [
+        str(k).strip()
+        for k in ([strict_self_asker] + list(strict_self_keys or []))
+        if str(k).strip()
+    ]
     for r in envelopes:
         if r.ok and (r.text or "").strip():
             seen_tiers.add(r.tier)
@@ -696,6 +744,11 @@ def materials_block(
             continue
         if len(snippet) > _SNIPPET_CAP:
             snippet = snippet[:_SNIPPET_CAP]
+        # 本人收窄：周报桶只留点名提问者的行；CRM 仍整段交给成文（self 题主源是周报）
+        if asker_keys and (r.tier or "") == "published":
+            snippet = _filter_published_to_asker(snippet, asker_keys)
+            if not snippet:
+                continue
         # materials 已自带「### 已上线周报 / ### Mesh数据源」时勿再包一层，避免双重标题
         if snippet.lstrip().startswith("### "):
             parts.append(snippet)
@@ -1222,11 +1275,37 @@ def synthesize_work(
         focus_people = pr.filter_known_people(focus_people)[:8]
     except Exception:
         focus_people = []
+    rs = str(getattr(graph, "retrieve_scope", "") or "").strip().lower()
+    asker = str(getattr(identity, "display_hint", "") or "").strip()
+    # 用户显式收窄时硬过滤；不强制依赖 retrieve_scope（续问「只要执行」可能未钉 self）
+    strict_self = wants_strict_self(user_text) and bool(asker)
+    strict_keys: list[str] = []
+    if strict_self:
+        strict_keys = [asker]
+        # 花名对照里的本人别名一并纳入点名过滤
+        try:
+            nick = str(getattr(identity, "nickname", None) or "").strip()
+            if nick:
+                strict_keys.append(nick)
+        except Exception:
+            pass
+        for n in focus_people:
+            if n and n not in strict_keys:
+                # 仅当焦点就是提问者时纳入（避免把点名同事当本人）
+                if n == asker or n in strict_keys:
+                    strict_keys.append(n)
     material = materials_block(
-        envelopes, planned_tools=planned_tools, focus_people=focus_people
+        envelopes,
+        planned_tools=planned_tools,
+        focus_people=focus_people,
+        strict_self_asker=asker if strict_self else "",
+        strict_self_keys=strict_keys if strict_self else None,
     )
     if focus_people:
         meta["focus_people"] = list(focus_people)
+    if strict_self:
+        meta["strict_self_filter"] = True
+        meta["strict_self_keys"] = list(strict_keys)[:6]
     retrieve_scope = str(getattr(graph, "retrieve_scope", "") or "").strip()
     # 语义筛选题：检索后相关性闸；与 retrieve_scope 对齐（company 不误裁成稿）
     try:
