@@ -6,7 +6,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.preview_gate_state import clear_preview_gate, edit_invalidates_preview_gate
+from app.preview_gate_state import (
+    clear_preview_gate,
+    edit_invalidates_preview_gate,
+    restore_preview_gate,
+)
+from app.preview_progressive import allows_preview_entry
 from app.relation_display import build_published_projection
 from app.relation_gate import filter_ungrounded_relations
 
@@ -23,6 +28,30 @@ def test_preview_gate_flag_stripped_from_published_projection():
     assert "_preview_gate_ok" not in pub
     assert "_preview_gate_at" not in pub
     assert len(pub["relations"]) == 1
+
+
+def test_restore_preview_gate_allows_reentry_after_publish_strip():
+    """上线投影剥掉 gate 后，从线上稿再编辑须能进预览页。"""
+    live = {
+        "question": "q",
+        "lead": "l",
+        "relations": [
+            {"decision_tier": "strong", "title": "S", "body": "b", "evidence": [{}]},
+        ],
+        "contacts": [],
+        "kpis": [{"n": "1", "label": "可同步的关系"}],
+        "keywords": {"groups": [], "sources": []},
+        "plans": {"groups": [], "sources": []},
+        "views": [],
+        "gaps": [],
+        "data_sources": [],
+    }
+    pub = build_published_projection({**live, "_preview_gate_ok": True})
+    assert "_preview_gate_ok" not in pub
+    assert not allows_preview_entry(pub)
+    fixed = restore_preview_gate(dict(pub), stamp="t")
+    assert fixed.get("_preview_gate_ok") is True
+    assert allows_preview_entry(fixed)
 
 
 def test_preview_gate_ok_means_publish_may_skip_recheck():

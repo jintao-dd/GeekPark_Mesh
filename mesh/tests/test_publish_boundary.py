@@ -163,6 +163,55 @@ def test_published_preview_writes_draft_only():
         con.close()
 
 
+def test_published_edit_restores_preview_gate(monkeypatch):
+    """已上线草稿若无 gate（历史上线会剥掉），点编辑铺底后须能进预览页。"""
+    monkeypatch.setenv("MESH_SECRET", "publish-boundary-test-secret")
+    monkeypatch.setenv("MESH_ADMIN_PASSWORD", "publish-boundary-test-admin")
+    with _temp_db():
+        from app import db
+        from app.main import ensure_draft_for_edit
+        from app.preview_progressive import allows_preview_entry
+
+        con = db.connect()
+        pub = {
+            "question": "q",
+            "lead": "online",
+            "relations": [
+                {"decision_tier": "strong", "title": "LIVE", "body": "b", "evidence": [{}]},
+            ],
+            "contacts": [],
+            "kpis": [{"n": "1", "label": "可同步的关系"}],
+            "keywords": {"groups": [], "sources": []},
+            "plans": {"groups": [], "sources": []},
+            "views": [],
+            "gaps": [],
+            "data_sources": [],
+        }
+        # 模拟历史上线后 draft/published 都无 _preview_gate_ok
+        blob = json.dumps(pub, ensure_ascii=False)
+        con.execute(
+            "INSERT INTO issues(slug,date_start,date_end,period_label,status,draft_json,published_json) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("bound-edit-gate", "2026-01-01", "2026-01-07", "边界测", "published", blob, blob),
+        )
+        row = con.execute("SELECT * FROM issues WHERE slug='bound-edit-gate'").fetchone()
+        assert not allows_preview_entry(json.loads(row["draft_json"]))
+        ensure_draft_for_edit(con, row, sync_from_published=True, restore_gate=True)
+        con.commit()
+        row2 = con.execute("SELECT draft_json FROM issues WHERE slug='bound-edit-gate'").fetchone()
+        draft = json.loads(row2["draft_json"])
+        assert draft.get("_preview_gate_ok") is True
+        assert allows_preview_entry(draft)
+        # 读者侧线上稿仍无内部字段
+        pub2 = json.loads(
+            con.execute(
+                "SELECT published_json FROM issues WHERE slug='bound-edit-gate'"
+            ).fetchone()["published_json"]
+        )
+        assert "_preview_gate_ok" not in pub2
+        con.close()
+
+
 def test_create_revision_keeps_published_and_ask():
     """create_revision 铺底保持 published，不清 Ask。"""
     with _temp_db():

@@ -521,26 +521,54 @@ def healthz():
     return info
 
 def ensure_draft_for_edit(
-    con, issue_row, *, sync_from_published: bool = False, force: bool = False
+    con,
+    issue_row,
+    *,
+    sync_from_published: bool = False,
+    force: bool = False,
+    restore_gate: bool = False,
 ) -> str:
-    """编辑只写草稿。无可用草稿时用线上稿铺底；force 时用线上稿覆盖草稿。"""
+    """编辑只写草稿。无可用草稿时用线上稿铺底；force 时用线上稿覆盖草稿。
+
+    已上线期进编辑时补回 ``_preview_gate_ok``：上线投影会剥掉内部字段，若不补回，
+    再点「编辑」会被进预览检查挡回素材页。
+    """
     pub = issue_row["published_json"] or ""
     draft = issue_row["draft_json"] or ""
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    out = draft
     if sync_from_published and pub.strip() and (force or not db.issue_json_renderable(draft)):
+        out = pub
         con.execute(
             "UPDATE issues SET draft_json=?, updated_at=? WHERE id=?",
-            (pub, now, issue_row["id"]),
+            (out, now, issue_row["id"]),
         )
-        return pub
-    if not draft.strip() or draft.strip() in ("{}", "null"):
-        seed = pub if pub.strip() else "{}"
+    elif not draft.strip() or draft.strip() in ("{}", "null"):
+        out = pub if pub.strip() else "{}"
         con.execute(
             "UPDATE issues SET draft_json=?, updated_at=? WHERE id=?",
-            (seed, now, issue_row["id"]),
+            (out, now, issue_row["id"]),
         )
-        return seed
-    return draft
+    # 已上线再编辑 / 从线上稿铺底：恢复门禁，避免「草稿尚未通过进预览检查」死循环
+    need_gate = (issue_row["status"] or "") == "published" and (
+        sync_from_published or force or restore_gate
+    )
+    if need_gate:
+        try:
+            obj = json.loads(out or "{}")
+        except (json.JSONDecodeError, TypeError):
+            obj = {}
+        from .preview_progressive import allows_preview_entry
+        from .preview_gate_state import restore_preview_gate
+
+        if isinstance(obj, dict) and db.issue_json_renderable(obj) and not allows_preview_entry(obj):
+            obj = restore_preview_gate(obj, stamp=now)
+            out = json.dumps(obj, ensure_ascii=False)
+            con.execute(
+                "UPDATE issues SET draft_json=?, updated_at=? WHERE id=?",
+                (out, now, issue_row["id"]),
+            )
+    return out
 
 
 def edit_json_column(_issue_row=None, _target=None) -> str:
@@ -3244,9 +3272,10 @@ def publish(request: Request, slug: str, confirm: str = Form("")):
         return fail(hint)
     data = draft_obj
     data.pop("_stale", None)
-    data.pop("_preview_gate_ok", None)
-    data.pop("_preview_gate_at", None)
+    # 读者侧 published 由投影剥离内部字段；草稿须保留门禁，否则上线后再点「编辑」进不了预览页。
     data.pop("_preview_gate_stale", None)
+    data.pop("_preview_building", None)
+    data.pop("_preview_partial_ready", None)
     from .relation_display import attach_reader_flags, build_published_projection, split_relations_for_publish
     data["relations"] = attach_reader_flags(
         [x for x in (data.get("relations") or []) if isinstance(x, dict)]
@@ -3257,7 +3286,9 @@ def publish(request: Request, slug: str, confirm: str = Form("")):
     published = build_published_projection(data)
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     from .issue_period import period_fields_for_stamp
+    from .preview_gate_state import restore_preview_gate
     period = period_fields_for_stamp(now)
+    data = restore_preview_gate(data, stamp=now)
     draft_payload = json.dumps(data, ensure_ascii=False)
     pub_payload = json.dumps(published, ensure_ascii=False)
     from .publish_lane import allow_published_write, write_publish_projection
@@ -5390,7 +5421,12 @@ def issue_page(request: Request, slug: str, preview: int = 0, edit: int = 0, syn
         raise HTTPException(404, "没有这一期")
     # 仅编辑时铺底草稿；纯预览不写空 {}，避免「查看」把未生成稿写成可渲染假象
     if preview and (edit or sync) and u and auth.ROLE_RANK.get(u["r"], 0) >= auth.ROLE_RANK["editor"]:
-        ensure_draft_for_edit(con, r, sync_from_published=bool(sync) and r["status"] == "published")
+        ensure_draft_for_edit(
+            con,
+            r,
+            sync_from_published=bool(sync) and r["status"] == "published",
+            restore_gate=(r["status"] == "published"),
+        )
         con.commit()
         r = con.execute("SELECT * FROM issues WHERE slug=?", (slug,)).fetchone()
     r, data = load_issue(con, slug, published_only=not preview)
