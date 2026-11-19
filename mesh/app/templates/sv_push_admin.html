@@ -7,7 +7,9 @@
 .sv-mode-ok{margin:0 0 10px;padding:10px 14px;border-radius:10px;background:#F4FAEC;color:#3F6E14;font-size:13px;line-height:1.5}
 .sv-ok,.sv-err{display:none;margin:0 0 12px;padding:8px 12px;border-radius:10px;font-size:13px}
 .sv-ok{background:#F4FAEC;color:#3F6E14}.sv-err{background:#FEF3F2;color:#B42318}
-.sv-ok.show,.sv-err.show{display:inline-block}
+.sv-ok.show,.sv-err.show{display:block}
+.sv-inline-err{display:none;margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#FEF3F2;color:#B42318;font-size:12.5px;line-height:1.45}
+.sv-inline-err.show{display:block}
 .sv-steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px;padding:0;list-style:none}
 .sv-steps li{flex:1;min-width:140px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#FAFCF7;font-size:13px;line-height:1.45;color:var(--ink3)}
 .sv-steps b{display:block;color:var(--ink);font-size:14px;margin-bottom:2px}
@@ -168,6 +170,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
             <span><b>先看草稿再发</b>（推荐）<br>关掉 = 生成后立刻正式发送（需开闸，不可撤回）</span>
           </label>
           <button class="btn pri" type="button" id="btn-gen-selected">开始生成草稿</button>
+          <p class="sv-inline-err" id="gen-inline-err" role="alert"></p>
         </div>
       </div>
       <div id="assign-drawer" class="sv-drawer">
@@ -251,6 +254,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     {% else %}
     <span class="muted">正式发送未开闸（MESH_PUSH_FORMAL_ENABLED）</span>
     {% endif %}
+    <p class="sv-inline-err" id="send-inline-err" role="alert" style="width:100%"></p>
   </div>
 </section>
 
@@ -308,8 +312,21 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     okEl.classList.remove('show'); errEl.classList.remove('show');
     okEl.textContent = ''; errEl.textContent = '';
     if (!msg) return;
-    if (ok) { okEl.textContent = msg; okEl.classList.add('show'); }
-    else { errEl.textContent = msg; errEl.classList.add('show'); }
+    var el = ok ? okEl : errEl;
+    el.textContent = msg;
+    el.classList.add('show');
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+  }
+  function setInlineErr(id, msg){
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.add('show');
+    } else {
+      el.textContent = '';
+      el.classList.remove('show');
+    }
   }
   async function api(url, opts){
     opts = opts || {};
@@ -377,9 +394,8 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     }
     syncPageCheck();
   }
-  function setGenerating(on, title, desc){
+  function setOverlay(on, title, desc){
     var box = document.getElementById('sv-loading');
-    var btn = document.getElementById('btn-gen-selected');
     if (box) {
       box.classList.toggle('show', !!on);
       box.setAttribute('aria-busy', on ? 'true' : 'false');
@@ -392,11 +408,38 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       var d = document.getElementById('sv-loading-desc');
       if (d) d.textContent = desc;
     }
+  }
+  function setBtnBusy(id, on, busyLabel){
+    var b = document.getElementById(id);
+    if (!b) return;
+    b.classList.toggle('is-busy', !!on);
+    if (on) {
+      if (!b.getAttribute('data-label')) b.setAttribute('data-label', b.textContent);
+      if (busyLabel) b.textContent = busyLabel;
+    } else if (b.getAttribute('data-label')) {
+      b.textContent = b.getAttribute('data-label');
+    }
+  }
+  function setGenerating(on, title, desc){
+    setOverlay(on, title, desc);
+    var btn = document.getElementById('btn-gen-selected');
     if (btn) {
       btn.classList.toggle('is-busy', !!on);
       if (on) btn.textContent = '生成中…';
       else syncGenButtonLabel();
     }
+  }
+  function setSending(on, mode){
+    setOverlay(
+      on,
+      mode === 'test' ? '正在测试发送…' : '正在正式发送…',
+      mode === 'test'
+        ? '正在发往测试账号，请稍候，勿关闭页面。'
+        : '正在向本批次可发送草稿收件人推送飞书卡片，请稍候，勿关闭页面。'
+    );
+    setBtnBusy('btn-send-test', on, '发送中…');
+    setBtnBusy('btn-send-formal', on, '发送中…');
+    setBtnBusy('btn-reject-all', on);
   }
   function statusTag(en){ return '<span class="sv-tag '+(en?'on':'off')+'">'+(en?'启用':'停用')+'</span>'; }
   function draftTag(st){
@@ -790,6 +833,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
         : ('将为飞书通讯录全员（约 '+state.total+' 人）生成并直接正式发送，确认？需已开正式闸。');
     }
     if (!window.confirm(msg)) return;
+    setInlineErr('gen-inline-err', '');
     setGenerating(
       true,
       requireReview ? '正在生成草稿…' : '正在生成并发送…',
@@ -801,22 +845,41 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       var body = { require_review: requireReview, audience_kind: oids.length?'users':'company' };
       if (oids.length) body.open_ids = oids;
       var data = await api('/api/admin/sv-push/batches/generate', {method:'POST', body: body});
+      if (data && data.ok === false) {
+        throw new Error(data.error || '生成失败');
+      }
       state.batchId = data.batch_id;
       await loadBatches();
       await loadDrafts(1);
-      var base = '批次 #'+data.batch_id+'：成功 '+(data.n_generated||0)+' · 跳过 '+(data.n_skipped||0);
+      var nOk = data.n_generated || 0;
+      var nSkip = data.n_skipped || 0;
+      var base = '批次 #'+data.batch_id+'：成功 '+nOk+' · 跳过 '+nSkip;
+      if (!nOk && nSkip) {
+        var warn = base+' · 没有生成出任何草稿，请检查默认题/个人题与飞书 open_id';
+        setInlineErr('gen-inline-err', warn);
+        flash(false, warn);
+        return;
+      }
       if (!requireReview) {
         var send = data.send || {};
         if (data.auto_sent) {
+          setInlineErr('gen-inline-err', '');
           flash(true, base+' · 已直发 '+(send.n_sent||0)+(send.n_failed?(' · 失败 '+send.n_failed):''));
         } else {
-          flash(false, base+' · 直发未完成：'+(send.error || '请确认正式开闸后，在下方手动发送'));
+          var sendErr = base+' · 直发未完成：'+(send.error || '请确认正式开闸后，在下方手动发送');
+          setInlineErr('gen-inline-err', sendErr);
+          flash(false, sendErr);
         }
       } else {
+        setInlineErr('gen-inline-err', '');
         flash(true, base);
       }
       document.getElementById('step3').scrollIntoView({behavior:'smooth', block:'start'});
-    } catch(e){ flash(false, e.message||String(e)); }
+    } catch(e){
+      var errMsg = '生成失败：'+(e.message||String(e));
+      setInlineErr('gen-inline-err', errMsg);
+      flash(false, errMsg);
+    }
     finally { setGenerating(false); }
   });
 
@@ -872,26 +935,51 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     } catch(e){ flash(false, e.message||String(e)); }
   });
   async function sendBatch(mode){
-    if (!state.batchId) { flash(false,'先选批次'); return; }
+    if (!state.batchId) { flash(false,'先选批次'); setInlineErr('send-inline-err','先选批次'); return; }
     if (mode==='formal') {
       var ack = document.getElementById('formal-ack');
-      if (!ack || !ack.checked) { flash(false,'请勾选正式发送确认'); return; }
+      if (!ack || !ack.checked) { flash(false,'请勾选正式发送确认'); setInlineErr('send-inline-err','请勾选正式发送确认'); return; }
       if (!window.confirm('确认正式发送本批次草稿（含待发/已通过，已驳回除外）？')) return;
     }
-    var data = await api('/api/admin/sv-push/batches/'+state.batchId+'/send', {method:'POST', body:{
-      mode: mode, company_ack: mode==='formal'
-    }});
-    await loadDrafts(state.draftPage); await loadBatches();
-    var logs = await api('/api/admin/sv-push/logs?limit=40');
-    state.logs = logs.logs || []; renderLogs();
-    flash(true, (mode==='test'?'测试':'正式')+'发送：成功 '+(data.n_sent||0)+' · 失败 '+(data.n_failed||0));
+    setInlineErr('send-inline-err', '');
+    setSending(true, mode);
+    try {
+      var data = await api('/api/admin/sv-push/batches/'+state.batchId+'/send', {method:'POST', body:{
+        mode: mode, company_ack: mode==='formal'
+      }});
+      if (data && data.ok === false) {
+        throw new Error(data.error || '发送失败');
+      }
+      await loadDrafts(state.draftPage); await loadBatches();
+      var logs = await api('/api/admin/sv-push/logs?limit=40');
+      state.logs = logs.logs || []; renderLogs();
+      var nSent = data.n_sent||0;
+      var nFail = data.n_failed||0;
+      var summary = (mode==='test'?'测试':'正式')+'发送：成功 '+nSent+' · 失败 '+nFail;
+      if (nFail && !nSent) {
+        setInlineErr('send-inline-err', summary+(data.error ? (' · '+data.error) : ''));
+        flash(false, summary);
+      } else if (nFail) {
+        setInlineErr('send-inline-err', summary);
+        flash(false, summary);
+      } else {
+        setInlineErr('send-inline-err', '');
+        flash(true, summary);
+      }
+    } catch(e){
+      var errMsg = '发送失败：'+(e.message||String(e));
+      setInlineErr('send-inline-err', errMsg);
+      flash(false, errMsg);
+    } finally {
+      setSending(false, mode);
+    }
   }
-  document.getElementById('btn-send-test').addEventListener('click', async function(){
-    try { await sendBatch('test'); } catch(e){ flash(false, e.message||String(e)); }
+  document.getElementById('btn-send-test').addEventListener('click', function(){
+    sendBatch('test');
   });
   var btnFormal = document.getElementById('btn-send-formal');
-  if (btnFormal) btnFormal.addEventListener('click', async function(){
-    try { await sendBatch('formal'); } catch(e){ flash(false, e.message||String(e)); }
+  if (btnFormal) btnFormal.addEventListener('click', function(){
+    sendBatch('formal');
   });
 
   renderCompany();
