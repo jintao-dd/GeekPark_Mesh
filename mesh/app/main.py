@@ -4125,9 +4125,17 @@ def sv_push_admin(request: Request):
         sv_ids = {int(r["id"]) for r in rows if int(r.get("id") or 0) > 0}
         logs = _filter_sv_logs(push_service.recent_logs(con, 80), sv_ids)[:40]
         batches = sv_note_batches.list_batches(con, limit=15)
-        people = sv_note_batches.list_people(
-            con, page=1, page_size=sv_note_batches.DEFAULT_PAGE_SIZE
-        )
+        # 名单改由前端 /api/.../people 异步拉：服务端同步走飞书通讯录会卡
+        # 几十秒，代理超时后整页 JS 残缺，表格空白却像「没人」。
+        people = {
+            "people": [],
+            "page": 1,
+            "page_size": sv_note_batches.DEFAULT_PAGE_SIZE,
+            "total": 0,
+            "pages": 1,
+            "scope_label": "公司全员（飞书通讯录）",
+            "audience_source": "feishu_directory",
+        }
     finally:
         con.close()
     return templates.TemplateResponse(

@@ -89,10 +89,15 @@ def list_people(
                 con, include_disabled=True, scope="user", user_id=int(uid)
             )
         titles = [str(p.get("title") or "") for p in eff]
+        # 列表页不塞 personal_presets 全文，避免 boot/API JSON 过大拖垮前端
         out.append(
             {
-                **u,
                 "id": uid,
+                "username": u.get("username") or "",
+                "display": u.get("display") or u.get("username") or "",
+                "team": u.get("team") or "",
+                "role": u.get("role") or "",
+                "feishu_open_id": oid,
                 "has_open_id": bool(oid),
                 "has_mesh_user": bool(uid),
                 "select_key": oid or (f"uid:{uid}" if uid else ""),
@@ -101,7 +106,6 @@ def list_people(
                 "effective_n": len(eff),
                 "effective_titles": titles,
                 "personal_n": len(personal),
-                "personal_presets": personal,
                 "can_send": bool(oid) and bool(eff),
                 "audience_source": u.get("audience_source") or "feishu_directory",
             }

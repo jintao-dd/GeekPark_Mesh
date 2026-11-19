@@ -4,6 +4,7 @@
 .adm.sv-page{max-width:980px}
 .sv-lead{margin:0 0 8px;color:var(--ink3);font-size:14px;line-height:1.6}
 .sv-warn{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13px;line-height:1.5}
+.sv-mode-ok{margin:0 0 10px;padding:10px 14px;border-radius:10px;background:#F4FAEC;color:#3F6E14;font-size:13px;line-height:1.5}
 .sv-ok,.sv-err{display:none;margin:0 0 12px;padding:8px 12px;border-radius:10px;font-size:13px}
 .sv-ok{background:#F4FAEC;color:#3F6E14}.sv-err{background:#FEF3F2;color:#B42318}
 .sv-ok.show,.sv-err.show{display:inline-block}
@@ -173,7 +174,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
         <input type="checkbox" id="require-review" checked style="margin-top:3px">
         <span><b>先看草稿再发</b>（推荐）<br><span class="muted">勾选：只生成草稿，你在③里点发送。不勾选：生成后立刻正式发送全员/所选人（需正式开闸，不可撤销）。</span></span>
       </label>
-      <p class="sv-warn" id="gen-mode-hint" style="margin:0 0 10px">当前：先生成草稿，不会自动发出。</p>
+      <p class="sv-mode-ok" id="gen-mode-hint">当前：只生成草稿，不会自动发出。生成后请到③查看并点发送。</p>
       <button class="btn pri" type="button" id="btn-gen-selected">开始生成草稿</button>
     </div>
   </div>
@@ -680,7 +681,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     if (cb.checked) {
       btn.textContent = '开始生成草稿';
       if (hint) {
-        hint.className = 'sv-ok';
+        hint.className = 'sv-mode-ok';
         hint.style.margin = '0 0 10px';
         hint.textContent = '当前：只生成草稿，不会自动发出。生成后请到③查看并点发送。';
       }
@@ -819,11 +820,12 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   renderBatches();
   renderDrafts();
   renderLogs();
-  if (state.peopleError) flash(false, state.peopleError);
-  // 刚部署冷启动时服务端首屏可能还没拉到通讯录：自动再拉一次
-  if (!state.people.length) {
-    loadPeople(1).catch(function(e){ flash(false, e.message||String(e)); });
+  // 名单一律走 API 异步拉，避免首屏同步飞书把整页拖死/拖残
+  var tbBoot = document.getElementById('tbody-people');
+  if (tbBoot && !state.people.length) {
+    tbBoot.innerHTML = '<tr><td colspan="6" class="muted" style="padding:16px">正在从飞书通讯录加载名单…</td></tr>';
   }
+  loadPeople(1).catch(function(e){ flash(false, e.message||String(e)); });
   if (state.batches.length && !state.batchId) {
     state.batchId = state.batches[0].id;
     renderBatches();
