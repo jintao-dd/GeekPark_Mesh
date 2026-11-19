@@ -258,6 +258,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     page: (boot.people_boot && boot.people_boot.page) || 1,
     pages: (boot.people_boot && boot.people_boot.pages) || 1,
     total: (boot.people_boot && boot.people_boot.total) || 0,
+    peopleError: (boot.people_boot && boot.people_boot.error) || '',
     scopeLabel: (boot.people_boot && boot.people_boot.scope_label) || '公司全员（飞书通讯录）',
     q: '',
     selected: {},
@@ -379,7 +380,12 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     document.getElementById('total-label').textContent = '共 '+state.total+' 人';
     var tb = document.getElementById('tbody-people');
     if (!state.people.length) {
-      tb.innerHTML = '<tr><td colspan="6" class="muted" style="padding:16px">该范围内没有人（检查飞书通讯录权限）</td></tr>';
+      var err = (state.peopleError || '').trim();
+      tb.innerHTML = '<tr><td colspan="6" class="muted" style="padding:16px">'
+        + (err
+          ? ('名单加载失败：'+esc(err)+'　请点「刷新」重试')
+          : '名单还没加载出来（刚重启时飞书通讯录会较慢）。请点「刷新」。')
+        + '</td></tr>';
       return;
     }
     tb.innerHTML = state.people.map(function(u){
@@ -485,8 +491,11 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     state.page = data.page || 1;
     state.pages = data.pages || 1;
     state.total = data.total || 0;
+    state.peopleError = data.error || '';
     if (data.scope_label) state.scopeLabel = data.scope_label;
     renderPeople();
+    if (state.peopleError) flash(false, state.peopleError);
+    return data;
   }
   async function loadBatches(){
     var data = await api('/api/admin/sv-push/batches?limit=20');
@@ -810,6 +819,11 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   renderBatches();
   renderDrafts();
   renderLogs();
+  if (state.peopleError) flash(false, state.peopleError);
+  // 刚部署冷启动时服务端首屏可能还没拉到通讯录：自动再拉一次
+  if (!state.people.length) {
+    loadPeople(1).catch(function(e){ flash(false, e.message||String(e)); });
+  }
   if (state.batches.length && !state.batchId) {
     state.batchId = state.batches[0].id;
     renderBatches();
