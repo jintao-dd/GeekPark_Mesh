@@ -4160,14 +4160,18 @@ def api_sv_push_people(
     q: str = "",
     page: int = 1,
     page_size: int = 10,
+    keys_only: int = 0,
 ):
     auth.require_sv_push(request)
     con = db.connect()
     try:
         db.ensure_sv_note_schema(con)
-        out = sv_note_batches.list_people(
-            con, q=q, page=page, page_size=page_size
-        )
+        if int(keys_only or 0):
+            out = sv_note_batches.list_people_select_keys(con, q=q)
+        else:
+            out = sv_note_batches.list_people(
+                con, q=q, page=page, page_size=page_size
+            )
     finally:
         con.close()
     return out
@@ -4233,25 +4237,48 @@ def api_sv_push_users(request: Request, q: str = ""):
 
 
 @app.get("/api/admin/sv-push/resolve")
-def api_sv_push_resolve(request: Request, user_id: int):
+def api_sv_push_resolve(
+    request: Request,
+    user_id: int = 0,
+    open_id: str = "",
+    display: str = "",
+    team: str = "",
+):
+    """按 Mesh user_id 或飞书 open_id 解析；仅通讯录的人会自动入库后再返回。"""
     auth.require_sv_push(request)
+    oid = (open_id or "").strip()
     con = db.connect()
+    created = False
     try:
-        row = con.execute(
-            "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE id=?",
-            (user_id,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(404)
-        user = dict(row)
+        user = None
+        if int(user_id or 0):
+            row = con.execute(
+                "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE id=?",
+                (int(user_id),),
+            ).fetchone()
+            if row:
+                user = dict(row)
+        if user is None and oid:
+            user, created = sv_note_batches.ensure_mesh_user_from_directory(
+                con,
+                open_id=oid,
+                display=display,
+                team=team,
+            )
+            if created:
+                con.commit()
+        if not user:
+            raise HTTPException(404, "找不到该用户")
+        uid = int(user.get("id") or 0)
         eff, src = presets.resolve_sv_effective_presets(con, user)
         personal = presets.list_sv_note_presets(
-            con, include_disabled=True, scope="user", user_id=int(user_id)
+            con, include_disabled=True, scope="user", user_id=uid
         )
     finally:
         con.close()
     return {
         "user": user,
+        "created": created,
         "source": src,
         "source_label": {"user": "个人题", "company": "默认题", "none": "无题"}.get(
             src, src
@@ -4354,6 +4381,8 @@ def api_sv_push_presets_batch_assign(request: Request, payload: dict):
         result = sv_note_batches.batch_assign_presets(
             con,
             user_ids=payload.get("user_ids") or [],
+            open_ids=payload.get("open_ids") or [],
+            people=payload.get("people") if isinstance(payload.get("people"), list) else None,
             title=str(payload.get("title") or ""),
             question_template=str(
                 payload.get("question") or payload.get("question_template") or ""

@@ -83,6 +83,55 @@ def test_list_people_uses_feishu_directory_not_mesh_users(svb_db, monkeypatch):
     assert only_dir["has_mesh_user"] is False
 
 
+def test_ensure_directory_user_then_personal(svb_db):
+    con = svb_db
+    u, created = sv_note_batches.ensure_mesh_user_from_directory(
+        con, open_id="ou_new", display="新同学", team="编辑部"
+    )
+    assert created is True
+    assert u["id"]
+    assert u["feishu_open_id"] == "ou_new"
+    u2, created2 = sv_note_batches.ensure_mesh_user_from_directory(
+        con, open_id="ou_new", display="忽略"
+    )
+    assert created2 is False
+    assert u2["id"] == u["id"]
+    r = sv_note_batches.batch_assign_presets(
+        con,
+        people=[{"open_id": "ou_dir2", "display": "乙", "team": "研发"}],
+        title="交叉",
+        question_template="乙的题",
+    )
+    assert r["ok"]
+    assert r["ensured"] == 1
+    assert r["created"] == 1
+    row = con.execute(
+        "SELECT id FROM users WHERE feishu_open_id=?", ("ou_dir2",)
+    ).fetchone()
+    assert row
+    rows, src = presets.resolve_sv_effective_presets(
+        con, {"id": int(row["id"]), "team": "研发"}
+    )
+    assert src == "user"
+    assert rows[0]["question_template"] == "乙的题"
+
+
+def test_list_people_select_keys(svb_db, monkeypatch):
+    con = svb_db
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory",
+        _fake_directory(
+            [
+                {"name": "甲", "open_id": "ou_a", "department_ids": []},
+                {"name": "乙", "open_id": "ou_b", "department_ids": []},
+            ]
+        ),
+    )
+    keys = sv_note_batches.list_people_select_keys(con, q="")
+    assert keys["total"] == 2
+    assert set(keys["select_keys"]) == {"ou_a", "ou_b"}
+
+
 def test_batch_assign_creates_personal(svb_db):
     con = svb_db
     a = _user(con, display="A", open_id="ou_1")

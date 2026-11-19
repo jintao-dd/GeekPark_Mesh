@@ -124,19 +124,110 @@ def list_people(
     }
 
 
+def ensure_mesh_user_from_directory(
+    con,
+    *,
+    open_id: str,
+    display: str = "",
+    team: str = "",
+) -> tuple[dict[str, Any], bool]:
+    """通讯录有人、Mesh 无账号时建一条 viewer，便于写个人题。
+
+    Returns (user_row, created).
+    """
+    oid = (open_id or "").strip()
+    if not oid:
+        raise ValueError("缺少 feishu open_id")
+    row = con.execute(
+        "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE feishu_open_id=?",
+        (oid,),
+    ).fetchone()
+    if row:
+        return dict(row), False
+    name = (display or "").strip() or oid
+    uname = "fs_" + oid[-10:]
+    base = uname
+    n = 0
+    while con.execute("SELECT 1 FROM users WHERE username=?", (uname,)).fetchone():
+        n += 1
+        uname = f"{base}_{n}"
+    uid = db.insert_id(
+        con,
+        """INSERT INTO users(username, display, role, team, feishu_open_id)
+           VALUES (?,?,?,?,?)""",
+        (uname, name, "viewer", (team or "").strip() or None, oid),
+    )
+    row = con.execute(
+        "SELECT id, username, display, team, role, feishu_open_id FROM users WHERE id=?",
+        (uid,),
+    ).fetchone()
+    out = dict(row) if row else {"id": uid, "feishu_open_id": oid, "display": name}
+    return out, True
+
+
+def list_people_select_keys(con, *, q: str = "") -> dict[str, Any]:
+    """当前筛选下全部可勾选 key（跨页全选用）。"""
+    out = list_people(con, q=q, page=1, page_size=10_000)
+    keys = []
+    for u in out.get("people") or []:
+        key = (u.get("select_key") or u.get("feishu_open_id") or "").strip()
+        if key:
+            keys.append(key)
+    return {
+        "select_keys": keys,
+        "total": int(out.get("total") or len(keys)),
+        "q": out.get("q") or (q or "").strip(),
+        "scope_label": out.get("scope_label"),
+    }
+
+
 def batch_assign_presets(
     con,
     *,
-    user_ids: list[int],
+    user_ids: list[int] | None = None,
+    open_ids: list[str] | None = None,
+    people: list[dict] | None = None,
     title: str,
     question_template: str,
     created_by: int | None = None,
     enabled: int = 1,
 ) -> dict[str, Any]:
-    """多选用户写入相同个人硅谷预设（同标题则更新题面，否则新建）。"""
+    """多选用户写入相同个人硅谷预设（同标题则更新题面，否则新建）。
+
+    open_ids / people 可带上仅通讯录的人：自动 ensure Mesh 用户后再写个人题。
+    """
     title = (title or "").strip()
     question = (question_template or "").strip()
-    ids = presets._normalize_preset_ids(user_ids)
+    ids = presets._normalize_preset_ids(user_ids or [])
+    ensured = 0
+    # people: [{open_id, display, team}, ...]
+    for p in people or []:
+        if not isinstance(p, dict):
+            continue
+        oid = str(p.get("open_id") or p.get("feishu_open_id") or "").strip()
+        if not oid:
+            continue
+        u, created_u = ensure_mesh_user_from_directory(
+            con,
+            open_id=oid,
+            display=str(p.get("display") or ""),
+            team=str(p.get("team") or ""),
+        )
+        if created_u:
+            ensured += 1
+        uid = int(u.get("id") or 0)
+        if uid and uid not in ids:
+            ids.append(uid)
+    for oid_raw in open_ids or []:
+        oid = str(oid_raw or "").strip()
+        if not oid:
+            continue
+        u, created_u = ensure_mesh_user_from_directory(con, open_id=oid)
+        if created_u:
+            ensured += 1
+        uid = int(u.get("id") or 0)
+        if uid and uid not in ids:
+            ids.append(uid)
     if not title or not question:
         return {"ok": False, "error": "标题与问题不能为空"}
     if not ids:
@@ -180,6 +271,7 @@ def batch_assign_presets(
         "ok": True,
         "created": created,
         "updated": updated,
+        "ensured": ensured,
         "missing": missing[:20],
         "n_users": len(ids),
     }
