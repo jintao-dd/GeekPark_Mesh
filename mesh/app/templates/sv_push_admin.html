@@ -37,12 +37,26 @@
 .btn.is-busy{opacity:.55;pointer-events:none}
 .sv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px;background:#F7FAF3;margin:10px 0}
 .sv-bar .sv-bar-title{width:100%;font-size:12.5px;color:var(--ink3);margin:0 0 2px}
-.sv-actions{display:grid;gap:12px;margin-top:14px}
-@media(min-width:720px){.sv-actions{grid-template-columns:1fr 1fr}}
-.sv-action-card{padding:14px;border:1px solid var(--line);border-radius:12px;background:#FAFCF7}
-.sv-action-card h3{margin:0 0 6px;font-size:14px}
-.sv-action-card .hint{margin:0 0 10px}
-.sv-audience{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#fff;border:1px solid var(--line);font-size:13px;line-height:1.5}
+.sv-people-panel{margin-top:10px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff}
+.sv-people-panel .sv-table-wrap{margin:0;border:0;border-radius:0}
+.sv-people-panel .sv-pager{margin:0;padding:10px 12px;border-top:1px solid var(--line);background:#FAFCF7}
+.sv-compose{border-top:1px solid var(--line);background:linear-gradient(180deg,#F7FAF3 0%,#EEF5E8 100%);padding:12px 14px 14px;position:sticky;bottom:8px;z-index:5}
+.sv-compose-meta{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.sv-compose-sel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--ink2)}
+.sv-compose-sel b{color:var(--ink);font-size:15px}
+.sv-compose-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sv-compose-tools .btn{padding:5px 10px;font-size:12.5px}
+.sv-compose-main{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;padding-top:10px;border-top:1px dashed #D5E0D0}
+.sv-compose-target{flex:1;min-width:220px}
+.sv-compose-target .sv-audience{margin:0;padding:0;border:0;background:transparent;font-size:14px;line-height:1.45;color:var(--ink)}
+.sv-compose-target .sv-audience b{font-size:16px}
+.sv-compose-target .sv-mode{margin:6px 0 0;font-size:12.5px;line-height:1.45}
+.sv-compose-target .sv-mode.ok{color:#3F6E14}
+.sv-compose-target .sv-mode.warn{color:#B42318}
+.sv-compose-cta{display:flex;flex-direction:column;gap:8px;align-items:stretch;min-width:min(280px,100%)}
+.sv-compose-cta .btn.pri{padding:10px 16px;font-size:14px;font-weight:700}
+.sv-compose-toggle{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--ink3);line-height:1.45;margin:0}
+.sv-compose-toggle input{margin-top:3px}
 .sv-audience b{color:var(--ink)}
 .sv-loading{display:none;position:fixed;inset:0;z-index:80;background:rgba(20,28,20,.42);align-items:center;justify-content:center;padding:24px}
 .sv-loading.show{display:flex}
@@ -75,7 +89,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 <p class="sv-lead">给公司同事推飞书可交互卡片（标题「硅谷小纸条」）。生成时不带旧会话；发出后私聊追问会带上这轮内容。</p>
 <ul class="sv-steps">
   <li><b>① 配题</b>先写默认题；需要因人而异再设个人题</li>
-  <li><b>② 生成</b>勾人选，或留空=通讯录全员。默认「先看草稿再发」；关掉则会生成后立刻正式发送</li>
+  <li><b>② 选人生成</b>表里勾人，底部一键生成；不勾=全员。默认先出草稿</li>
   <li><b>③ 发送</b>看正文后直接测发/正式发；不想发的先驳回</li>
 </ul>
 <p class="sv-warn">测试发送硬闸仅 <b>{{ test_display }}</b>。正式发送需开闸并勾确认。</p>
@@ -99,10 +113,10 @@ details.sv-fold[open]>summary{margin-bottom:10px}
 </section>
 
 <section class="sv-sec" id="step2">
-  <h2>② 收件人与生成草稿</h2>
+  <h2>② 选人并生成</h2>
   <p class="hint" id="scope-hint">名单范围：公司全员（飞书通讯录）· 一页 10 人</p>
   <p class="sv-note">
-    <b>名单来源：</b>飞书通讯录（与普通小纸条「全员」相同）。「可发」= 能推飞书卡片；没写个人题时走上面的默认题。若某人只能用默认题、不能「设个人题」，是系统里还没把她和登录用户对上号，不影响按默认题生成/发送。
+    在表里勾人，底部直接生成。不勾任何人 = 通讯录全员。「可发」表示能推飞书卡片；没个人题时用①的默认题。
   </p>
   <form id="form-people-search" class="sv-row" style="margin-top:0">
     <label class="sv-field" style="flex:1;min-width:180px">搜人
@@ -111,19 +125,57 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     <button class="btn" type="submit">搜索</button>
     <button class="btn" type="button" id="btn-people-reload">刷新</button>
   </form>
-  <div class="sv-table-wrap">
-    <table class="sv-table">
-      <thead><tr>
-        <th></th><th>姓名</th><th>部门</th><th>飞书</th><th>当前用题</th><th></th>
-      </tr></thead>
-      <tbody id="tbody-people"></tbody>
-    </table>
-  </div>
-  <div class="sv-pager">
-    <button class="btn" type="button" id="btn-prev">上一页</button>
-    <span id="page-label">1 / 1</span>
-    <button class="btn" type="button" id="btn-next">下一页</button>
-    <span id="total-label" class="muted"></span>
+
+  <div class="sv-people-panel" id="batch-bar">
+    <div class="sv-table-wrap">
+      <table class="sv-table">
+        <thead><tr>
+          <th></th><th>姓名</th><th>部门</th><th>飞书</th><th>当前用题</th><th></th>
+        </tr></thead>
+        <tbody id="tbody-people"></tbody>
+      </table>
+    </div>
+    <div class="sv-pager">
+      <button class="btn" type="button" id="btn-prev">上一页</button>
+      <span id="page-label">1 / 1</span>
+      <button class="btn" type="button" id="btn-next">下一页</button>
+      <span id="total-label" class="muted"></span>
+    </div>
+
+    <div class="sv-compose" id="sv-compose">
+      <div class="sv-compose-meta">
+        <div class="sv-compose-sel">已选 <b id="sel-count">0</b> 人</div>
+        <div class="sv-compose-tools">
+          <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
+          <button class="btn" type="button" id="btn-sel-clear">清空</button>
+          <button class="btn" type="button" id="btn-batch-assign">批量设个人题</button>
+        </div>
+      </div>
+      <div class="sv-compose-main">
+        <div class="sv-compose-target">
+          <p class="sv-audience" id="gen-audience">将为：飞书通讯录全员</p>
+          <p class="sv-mode ok" id="gen-mode-hint">只生成草稿，不会自动发出；生成后到③发送</p>
+        </div>
+        <div class="sv-compose-cta">
+          <label class="sv-compose-toggle">
+            <input type="checkbox" id="require-review" checked>
+            <span><b>先看草稿再发</b>（推荐）<br>关掉 = 生成后立刻正式发送（需开闸，不可撤回）</span>
+          </label>
+          <button class="btn pri" type="button" id="btn-gen-selected">开始生成草稿</button>
+        </div>
+      </div>
+      <div id="assign-drawer" class="sv-drawer">
+        <p class="hint" style="margin-top:0">把下面这道题写成所选人的<strong>个人题</strong>（同标题则覆盖）。</p>
+        <div class="sv-grid cols-2">
+          <label>标题<input id="assign-title" placeholder="交叉名单"></label>
+          <label style="grid-column:1/-1">问题模板<textarea id="assign-question"></textarea></label>
+        </div>
+        <div class="sv-row">
+          <button class="btn pri" type="button" id="btn-assign-save">写入所选人</button>
+          <button class="btn" type="button" id="btn-assign-cancel">取消</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="person-drawer" class="sv-drawer">
@@ -141,41 +193,6 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       <table class="sv-table"><thead><tr><th>已有个人题</th><th>状态</th><th></th></tr></thead>
         <tbody id="tbody-person-presets"></tbody>
       </table>
-    </div>
-  </div>
-
-  <div class="sv-actions" id="batch-bar">
-    <div class="sv-action-card">
-      <h3>A. 勾选后可做的事</h3>
-      <p class="hint">先在上面表格勾人。不勾也可以直接去右边生成（= 全员）。</p>
-      <p class="sv-audience">当前已选 <b id="sel-count">0</b> 人</p>
-      <div class="sv-row" style="margin-top:0">
-        <button class="btn" type="button" id="btn-sel-all-page">本页全选</button>
-        <button class="btn" type="button" id="btn-sel-clear">清空勾选</button>
-        <button class="btn" type="button" id="btn-batch-assign">给勾选人设同一道个人题</button>
-      </div>
-      <div id="assign-drawer" class="sv-drawer">
-        <p class="hint" style="margin-top:0">把下面这道题写成所选人的<strong>个人题</strong>（同标题则覆盖）。</p>
-        <div class="sv-grid cols-2">
-          <label>标题<input id="assign-title" placeholder="交叉名单"></label>
-          <label style="grid-column:1/-1">问题模板<textarea id="assign-question"></textarea></label>
-        </div>
-        <div class="sv-row">
-          <button class="btn pri" type="button" id="btn-assign-save">写入所选人</button>
-          <button class="btn" type="button" id="btn-assign-cancel">取消</button>
-        </div>
-      </div>
-    </div>
-    <div class="sv-action-card">
-      <h3>B. 生成 / 发送</h3>
-      <p class="hint">按每人当前用题成文；飞书卡片带底部追问按钮。下面开关决定「只出草稿」还是「生成完立刻正式发出」。</p>
-      <p class="sv-audience" id="gen-audience">将为：飞书通讯录全员</p>
-      <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--ink3);margin:10px 0 8px;line-height:1.45">
-        <input type="checkbox" id="require-review" checked style="margin-top:3px">
-        <span><b>先看草稿再发</b>（推荐）<br><span class="muted">勾选：只生成草稿，你在③里点发送。不勾选：生成后立刻正式发送全员/所选人（需正式开闸，不可撤销）。</span></span>
-      </label>
-      <p class="sv-mode-ok" id="gen-mode-hint">当前：只生成草稿，不会自动发出。生成后请到③查看并点发送。</p>
-      <button class="btn pri" type="button" id="btn-gen-selected">开始生成草稿</button>
     </div>
   </div>
 </section>
@@ -681,16 +698,14 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     if (cb.checked) {
       btn.textContent = '开始生成草稿';
       if (hint) {
-        hint.className = 'sv-mode-ok';
-        hint.style.margin = '0 0 10px';
-        hint.textContent = '当前：只生成草稿，不会自动发出。生成后请到③查看并点发送。';
+        hint.className = 'sv-mode ok';
+        hint.textContent = '只生成草稿，不会自动发出；生成后到③发送';
       }
     } else {
       btn.textContent = '生成并直接正式发送';
       if (hint) {
-        hint.className = 'sv-warn';
-        hint.style.margin = '0 0 10px';
-        hint.textContent = "当前：生成完成后会立刻正式发送（需已开正式闸）。发出后不可撤回，请确认收件人";
+        hint.className = 'sv-mode warn';
+        hint.textContent = '生成后会立刻正式发送（需开闸，不可撤回）';
       }
     }
   }
