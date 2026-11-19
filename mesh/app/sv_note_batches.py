@@ -323,7 +323,11 @@ def generate_batch(
     note: str = "",
     audience_kind: str = "company",
 ) -> dict[str, Any]:
-    """对受众按硅谷生效预设成文，写入草稿；默认进入 reviewing。"""
+    """对受众按硅谷生效预设成文。
+
+    require_review=True：只落草稿，进入 reviewing，等人审后再发。
+    require_review=False：生成后自动通过并正式发送（需正式开闸）。
+    """
     try:
         users = _load_users(con, user_ids, open_ids=open_ids)
     except ValueError as e:
@@ -478,14 +482,42 @@ def generate_batch(
         )
 
     batch_status = "reviewing"
+    auto_send: dict[str, Any] | None = None
     if not require_review:
-        # 免审：可审草稿直接标 approved，仍需显式 send
+        # 免审：自动通过后直接正式发送（一步到位，不再多点一次发送）
         con.execute(
             """UPDATE sv_note_drafts SET status='approved', updated_at=?
                WHERE batch_id=? AND status='pending'""",
             (_now(), bid),
         )
         batch_status = "ready"
+        con.execute(
+            "UPDATE sv_note_batches SET status=?, updated_at=? WHERE id=?",
+            (batch_status, _now(), bid),
+        )
+        _refresh_batch_counts(con, bid)
+        auto_send = send_approved(
+            con,
+            bid,
+            operator_user_id=created_by,
+            mode="formal",
+        )
+        batch = (auto_send or {}).get("batch") or get_batch(con, bid) or {}
+        return {
+            "ok": True,
+            "batch_id": bid,
+            "batch": batch,
+            "n_generated": n_ok,
+            "n_skipped": n_skip,
+            "require_review": False,
+            "auto_sent": bool((auto_send or {}).get("ok")),
+            "send": {
+                "ok": bool((auto_send or {}).get("ok")),
+                "n_sent": int((auto_send or {}).get("n_sent") or 0),
+                "n_failed": int((auto_send or {}).get("n_failed") or 0),
+                "error": (auto_send or {}).get("error") or "",
+            },
+        }
     con.execute(
         "UPDATE sv_note_batches SET status=?, updated_at=? WHERE id=?",
         (batch_status, _now(), bid),
@@ -497,7 +529,8 @@ def generate_batch(
         "batch": batch,
         "n_generated": n_ok,
         "n_skipped": n_skip,
-        "require_review": bool(require_review),
+        "require_review": True,
+        "auto_sent": False,
     }
 
 
@@ -556,9 +589,10 @@ def send_approved(
     send_fn=None,
     force_test_only: bool = False,
 ) -> dict[str, Any]:
-    """只发送 status=approved 的草稿。
+    """发送可发草稿：pending（待发草稿）+ approved。
 
-    mode=test：硬闸只发杜锦涛（若其草稿在批内）；formal：发全部 approved。
+    勾选「需审核」后不必再点通过，看完草稿可直接测发/正式发；驳回的不发。
+    mode=test：硬闸只发杜锦涛（若其草稿在批内）；formal：发全部可发草稿。
     """
     batch = get_batch(con, batch_id)
     if not batch:
@@ -572,7 +606,7 @@ def send_approved(
     drafts = _rows(
         con,
         """SELECT * FROM sv_note_drafts
-           WHERE batch_id=? AND status='approved'
+           WHERE batch_id=? AND status IN ('pending', 'approved')
            ORDER BY id""",
         (int(batch_id),),
     )
@@ -583,24 +617,25 @@ def send_approved(
             if (d.get("feishu_open_id") or "").strip() == presets.PUSH_TEST_OPEN_ID
             or (d.get("display") or "") == presets.PUSH_TEST_DISPLAY
         ]
-        # 若批内没有测试收件人草稿，用测试账号包装第一条 approved 试发
+        # 若批内没有测试收件人草稿，用测试账号包装第一条可发草稿试发
         if not drafts:
-            any_approved = _row(
+            any_ready = _row(
                 con,
                 """SELECT * FROM sv_note_drafts
-                   WHERE batch_id=? AND status='approved' AND TRIM(COALESCE(body_md,''))!=''
+                   WHERE batch_id=? AND status IN ('pending', 'approved')
+                     AND TRIM(COALESCE(body_md,''))!=''
                    ORDER BY id LIMIT 1""",
                 (int(batch_id),),
             )
-            if not any_approved:
-                return {"ok": False, "error": "没有可试发的已通过草稿"}
-            drafts = [dict(any_approved)]
+            if not any_ready:
+                return {"ok": False, "error": "没有可试发的草稿"}
+            drafts = [dict(any_ready)]
             drafts[0]["feishu_open_id"] = presets.PUSH_TEST_OPEN_ID
             drafts[0]["display"] = presets.PUSH_TEST_DISPLAY
             drafts[0]["_test_redirect"] = True
 
     if not drafts:
-        return {"ok": False, "error": "没有 status=approved 的草稿可发"}
+        return {"ok": False, "error": "没有可发送的草稿（待发/已通过）"}
 
     sender = send_fn or feishu_api.send_message
     con.execute(

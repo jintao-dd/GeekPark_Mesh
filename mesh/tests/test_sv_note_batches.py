@@ -186,3 +186,143 @@ def test_generate_company_uses_directory(svb_db, monkeypatch):
     assert drafts["total"] == 2
     oids = {d["feishu_open_id"] for d in drafts["drafts"]}
     assert oids == {"ou_a", "ou_b"}
+
+
+def test_send_includes_pending_drafts(svb_db, monkeypatch):
+    """勾选审核：草稿待发状态可直接发送，不必先点通过。"""
+    con = svb_db
+    presets.create_preset(
+        con,
+        title="默认",
+        question_template="题",
+        scope="company",
+        channel=presets.CHANNEL_SV_NOTE,
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory",
+        _fake_directory([{"name": "甲", "open_id": "ou_a", "department_ids": []}]),
+    )
+    monkeypatch.setattr(
+        "app.push_service._build_body_from_presets",
+        lambda con, user, effective, *, answer_cache=None: (
+            "▶︎ x",
+            [int(effective[0]["id"])],
+            "",
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        "app.push_service.wrap_push_body",
+        lambda display, body, con=None: body,
+    )
+    monkeypatch.setattr("app.push_service.formal_enabled", lambda: True)
+    sent: list[dict] = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        sent.append({"receive_id": receive_id})
+        return {"message_id": f"om_{receive_id}"}
+
+    monkeypatch.setattr("app.agent.feishu_api.send_message", fake_send)
+    gen = sv_note_batches.generate_batch(
+        con, open_ids=["ou_a"], require_review=True, created_by=1
+    )
+    assert gen["ok"]
+    pending = sv_note_batches.list_drafts(con, gen["batch_id"], status="pending")
+    assert pending["total"] == 1
+    out = sv_note_batches.send_approved(
+        con, gen["batch_id"], operator_user_id=1, mode="formal"
+    )
+    assert out["ok"]
+    assert out["n_sent"] == 1
+    assert len(sent) == 1
+    sent_rows = sv_note_batches.list_drafts(con, gen["batch_id"], status="sent")
+    assert sent_rows["total"] == 1
+
+
+def test_generate_without_review_auto_sends(svb_db, monkeypatch):
+    """不勾审核：生成后自动通过并正式发送，不再多一步点发送。"""
+    con = svb_db
+    presets.create_preset(
+        con,
+        title="默认",
+        question_template="题",
+        scope="company",
+        channel=presets.CHANNEL_SV_NOTE,
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory",
+        _fake_directory([{"name": "甲", "open_id": "ou_a", "department_ids": []}]),
+    )
+    monkeypatch.setattr(
+        "app.push_service._build_body_from_presets",
+        lambda con, user, effective, *, answer_cache=None: (
+            "▶︎ x",
+            [int(effective[0]["id"])],
+            "",
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        "app.push_service.wrap_push_body",
+        lambda display, body, con=None: body,
+    )
+    monkeypatch.setattr("app.push_service.formal_enabled", lambda: True)
+    sent: list[dict] = []
+
+    def fake_send(*, receive_id, receive_id_type, msg_type, content):
+        sent.append({"receive_id": receive_id, "msg_type": msg_type})
+        return {"message_id": f"om_{receive_id}"}
+
+    monkeypatch.setattr("app.agent.feishu_api.send_message", fake_send)
+    gen = sv_note_batches.generate_batch(
+        con, open_ids=["ou_a"], require_review=False, created_by=1
+    )
+    assert gen["ok"]
+    assert gen.get("require_review") is False
+    assert gen.get("auto_sent") is True
+    assert gen.get("send", {}).get("n_sent") == 1
+    assert len(sent) == 1
+    assert sent[0]["receive_id"] == "ou_a"
+    drafts = sv_note_batches.list_drafts(con, gen["batch_id"], status="sent")
+    assert drafts["total"] == 1
+
+
+def test_generate_without_review_blocks_when_formal_off(svb_db, monkeypatch):
+    """免审直发仍受正式开闸约束；未开闸则草稿已通过但不发。"""
+    con = svb_db
+    presets.create_preset(
+        con,
+        title="默认",
+        question_template="题",
+        scope="company",
+        channel=presets.CHANNEL_SV_NOTE,
+    )
+    con.commit()
+    monkeypatch.setattr(
+        "app.agent.feishu_hands.org_directory.load_directory",
+        _fake_directory([{"name": "甲", "open_id": "ou_a", "department_ids": []}]),
+    )
+    monkeypatch.setattr(
+        "app.push_service._build_body_from_presets",
+        lambda con, user, effective, *, answer_cache=None: (
+            "▶︎ x",
+            [int(effective[0]["id"])],
+            "",
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        "app.push_service.wrap_push_body",
+        lambda display, body, con=None: body,
+    )
+    monkeypatch.setattr("app.push_service.formal_enabled", lambda: False)
+    gen = sv_note_batches.generate_batch(
+        con, open_ids=["ou_a"], require_review=False, created_by=1
+    )
+    assert gen["ok"]
+    assert gen.get("auto_sent") is False
+    assert "开闸" in str(gen.get("send", {}).get("error") or "")
+    approved = sv_note_batches.list_drafts(con, gen["batch_id"], status="approved")
+    assert approved["total"] == 1

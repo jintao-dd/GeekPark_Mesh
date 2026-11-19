@@ -245,7 +245,8 @@ def _schema2_followup_buttons(tips: list[str], *, turn_id: int | None = None) ->
         t = str(raw or "").strip()
         if not t:
             continue
-        val: dict[str, Any] = {"kind": "ask", "q": t[:200]}
+        # chrome=1：下一答继承本卡交互足（群里非白名单点击人也继续挂 tip）
+        val: dict[str, Any] = {"kind": "ask", "q": t[:200], "chrome": 1}
         if turn_id:
             val["turn_id"] = int(turn_id)
         buttons.append(
@@ -435,6 +436,7 @@ def answer_card_v2(
     open_id: str = "",
     display: str = "",
     interactive: bool | None = None,
+    inherit_chrome: bool = False,
 ) -> dict[str, Any]:
     clipped = _clip(display_text, CARD_BODY_MAX)
     if not clipped:
@@ -447,7 +449,9 @@ def answer_card_v2(
     else:
         from .card_chrome import show_card_chrome
 
-        want = show_card_chrome(open_id=open_id, display=display)
+        want = show_card_chrome(
+            open_id=open_id, display=display, inherit_chrome=inherit_chrome
+        )
     tips = (
         followup_suggestions(query, display_text=display_text)
         if want and not feedback_done
@@ -516,7 +520,7 @@ def _action_buttons(
         t = str(raw or "").strip()
         if not t:
             continue
-        val: dict[str, Any] = {"kind": "ask", "q": t[:200]}
+        val: dict[str, Any] = {"kind": "ask", "q": t[:200], "chrome": 1}
         if turn_id:
             val["turn_id"] = int(turn_id)
         actions.append(
@@ -557,6 +561,7 @@ def answer_card(
     open_id: str = "",
     display: str = "",
     interactive: bool | None = None,
+    inherit_chrome: bool = False,
 ) -> dict[str, Any]:
     """推送用旧版 interactive 卡：正文 + 底部追问/反馈按钮。"""
     from .card_chrome import show_card_chrome
@@ -565,7 +570,9 @@ def answer_card(
     want = (
         bool(interactive)
         if interactive is not None
-        else show_card_chrome(open_id=open_id, display=display)
+        else show_card_chrome(
+            open_id=open_id, display=display, inherit_chrome=inherit_chrome
+        )
     )
     tips: list[str] = []
     if want:
@@ -604,6 +611,7 @@ def sv_note_card(
     display: str = "",
     interactive: bool | None = None,
     followups: list[str] | None = None,
+    inherit_chrome: bool = False,
 ) -> dict[str, Any]:
     """硅谷小纸条推送卡：schema 2.0 + 可点追问 + 反馈备注/👍👎（灰度名单可见）。
 
@@ -614,7 +622,9 @@ def sv_note_card(
     want = (
         bool(interactive)
         if interactive is not None
-        else show_card_chrome(open_id=open_id, display=display)
+        else show_card_chrome(
+            open_id=open_id, display=display, inherit_chrome=inherit_chrome
+        )
     )
     tips = (
         list(followups)

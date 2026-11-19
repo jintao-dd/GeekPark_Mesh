@@ -696,6 +696,7 @@ def _send_interactive_answer_card(
         turn_id=turn_id,
         open_id=viewer["open_id"],
         display=viewer["display"],
+        inherit_chrome=bool(viewer.get("inherit_chrome")),
     )
     answer_card_id = feishu_api.create_card_entity(entity)
     sent = feishu_api.send_card_entity(
@@ -801,6 +802,7 @@ def _finalize_cardkit(
                     turn_id=turn_id,
                     open_id=viewer["open_id"],
                     display=viewer["display"],
+                    inherit_chrome=bool(viewer.get("inherit_chrome")),
                 )
                 feishu_api.update_card_entity(
                     card_id=card_id, card=final, sequence=seq.next()
@@ -858,6 +860,7 @@ def _finalize_cardkit(
             turn_id=turn_id,
             open_id=viewer["open_id"],
             display=viewer["display"],
+            inherit_chrome=bool(viewer.get("inherit_chrome")),
         )
         with card_lock:
             feishu_api.update_card_entity(
@@ -876,6 +879,7 @@ def _finalize_legacy(
     turn_id: int | None = None,
     open_id: str = "",
     display: str = "",
+    inherit_chrome: bool = False,
 ) -> str:
     """无 CardKit：一次到位，不做分段假流式（分段会显得卡）。"""
     mid = message_id
@@ -885,6 +889,7 @@ def _finalize_legacy(
         turn_id=turn_id,
         open_id=open_id,
         display=display,
+        inherit_chrome=inherit_chrome,
     )
     with card_lock:
         if mid:
@@ -1361,7 +1366,10 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     mode = "cardkit"
                 except Exception as e:
                     log.warning("feishu direct stream answer failed: %s", e)
+                    from .card_chrome import viewer_from_payload
+
                     receive_id, rid_type = _receive_target(payload)
+                    viewer = viewer_from_payload(payload)
                     card_message_id = _finalize_legacy(
                         message_id="",
                         display_text=reply,
@@ -1370,8 +1378,9 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                         receive_id=receive_id,
                         rid_type=rid_type,
                         turn_id=qa_turn_id,
-                        open_id=str(payload.get("feishu_open_id") or ""),
-                        display=str(payload.get("display") or payload.get("sender_name") or ""),
+                        open_id=viewer["open_id"],
+                        display=viewer["display"],
+                        inherit_chrome=bool(viewer.get("inherit_chrome")),
                     )
             elif mode == "cardkit" and card_id:
                 _finalize_cardkit(
@@ -1388,7 +1397,10 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     turn_id=qa_turn_id,
                 )
             else:
+                from .card_chrome import viewer_from_payload
+
                 receive_id, rid_type = _receive_target(payload)
+                viewer = viewer_from_payload(payload)
                 card_message_id = _finalize_legacy(
                     message_id=card_message_id,
                     display_text=reply,
@@ -1397,8 +1409,9 @@ def process_feishu_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                     receive_id=receive_id,
                     rid_type=rid_type,
                     turn_id=qa_turn_id,
-                    open_id=str(payload.get("feishu_open_id") or ""),
-                    display=str(payload.get("display") or payload.get("sender_name") or ""),
+                    open_id=viewer["open_id"],
+                    display=viewer["display"],
+                    inherit_chrome=bool(viewer.get("inherit_chrome")),
                 )
         timings["finalize_ms"] = int((time.time() - t_finalize) * 1000)
         timings["job_ms"] = int((time.time() - t0) * 1000)
@@ -1595,6 +1608,23 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
     # 按钮追问会丢失上一轮上下文。
     is_group = chat_id.startswith("oc_")
     card_kind = str(value.get("card") or value.get("card_kind") or "mesh").strip() or "mesh"
+    # tip 按钮只挂在已开 chrome 的卡上：下一答继承交互足；open_id 经花名册回填 display
+    from .card_chrome import resolve_display
+
+    display = resolve_display(open_id=open_id)
+    inherit_chrome = False
+    if kind == "ask":
+        # 新 tip 带 chrome=1；旧 tip 无标记也继承（能点到 = 原卡有 tip）
+        chrome_raw = value.get("chrome")
+        if chrome_raw is None:
+            inherit_chrome = True
+        else:
+            inherit_chrome = str(chrome_raw).strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
     return {
         "kind": kind,
         "sentiment": sentiment or None,
@@ -1602,6 +1632,8 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
         "turn_id": turn_id or None,
         "card_kind": card_kind,
         "feishu_open_id": open_id,
+        "display": display,
+        "inherit_chrome": inherit_chrome,
         "chat_id": chat_id,
         "chat_type": "group" if is_group else "p2p",
         "inbound_message_id": mid
