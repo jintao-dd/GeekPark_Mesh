@@ -306,6 +306,16 @@ details.sv-fold[open]>summary{margin-bottom:10px}
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
       .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
+  function dlgConfirm(opts){
+    if (window.MeshDialog && MeshDialog.confirm) return MeshDialog.confirm(opts);
+    var text = (opts && opts.title ? opts.title + '\n' : '') + (opts && opts.body ? String(opts.body) : '');
+    return Promise.resolve(window.confirm(text));
+  }
+  function dlgPrompt(opts){
+    if (window.MeshDialog && MeshDialog.prompt) return MeshDialog.prompt(opts);
+    var v = window.prompt((opts && opts.title) || '请输入', (opts && opts.value) || '');
+    return Promise.resolve(v);
+  }
   function flash(ok, msg){
     var okEl = document.getElementById('sv-flash-ok');
     var errEl = document.getElementById('sv-flash-err');
@@ -637,16 +647,16 @@ details.sv-fold[open]>summary{margin-bottom:10px}
         if (data.preset) state.company = state.company.map(function(p){ return p.id===id?data.preset:p; });
         renderCompany(); flash(true, en?'已启用':'已停用');
       } else if (t.classList.contains('js-c-del')) {
-        if (!window.confirm('删除这条默认题？')) return;
+        if (!(await dlgConfirm({title:'删除默认题', body:'删除这条默认题？', okText:'删除', danger:true}))) return;
         await api('/api/admin/sv-push/presets/'+id, {method:'DELETE'});
         state.company = state.company.filter(function(p){ return p.id!==id; });
         renderCompany(); flash(true, '已删除');
       } else {
         var p = state.company.find(function(x){ return x.id===id; });
         if (!p) return;
-        var title = window.prompt('标题', p.title||'');
+        var title = await dlgPrompt({title:'改标题', body:'默认题标题', value:p.title||''});
         if (title==null) return;
-        var q = window.prompt('问题模板', p.question_template||'');
+        var q = await dlgPrompt({title:'改问题模板', body:'可用 {user} {team} {today}', value:p.question_template||''});
         if (q==null) return;
         var data2 = await api('/api/admin/sv-push/presets/'+id, {method:'PATCH', body:{title:title, question_template:q}});
         if (data2.preset) state.company = state.company.map(function(x){ return x.id===id?data2.preset:x; });
@@ -779,16 +789,16 @@ details.sv-fold[open]>summary{margin-bottom:10px}
         if (data.preset) state.editPresets = state.editPresets.map(function(p){ return p.id===id?data.preset:p; });
         renderPersonDrawer(); await loadPeople(state.page);
       } else if (t.classList.contains('js-p-del')) {
-        if (!window.confirm('删除该个人题？将回退默认题。')) return;
+        if (!(await dlgConfirm({title:'删除个人题', body:'删除该个人题？将回退默认题。', okText:'删除', danger:true}))) return;
         await api('/api/admin/sv-push/presets/'+id, {method:'DELETE'});
         state.editPresets = state.editPresets.filter(function(p){ return p.id!==id; });
         renderPersonDrawer(); await loadPeople(state.page); flash(true,'已删除');
       } else {
         var p = state.editPresets.find(function(x){ return x.id===id; });
         if (!p) return;
-        var title = window.prompt('标题', p.title||'');
+        var title = await dlgPrompt({title:'改标题', body:'个人题标题', value:p.title||''});
         if (title==null) return;
-        var q = window.prompt('问题模板', p.question_template||'');
+        var q = await dlgPrompt({title:'改问题模板', body:'可用 {user} {team} {today}', value:p.question_template||''});
         if (q==null) return;
         var data2 = await api('/api/admin/sv-push/presets/'+id, {method:'PATCH', body:{title:title, question_template:q}});
         if (data2.preset) state.editPresets = state.editPresets.map(function(x){ return x.id===id?data2.preset:x; });
@@ -822,17 +832,26 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   document.getElementById('btn-gen-selected').addEventListener('click', async function(){
     var oids = selOpenIds();
     var requireReview = document.getElementById('require-review').checked;
-    var msg;
+    var dlg;
     if (requireReview) {
-      msg = oids.length
-        ? ('确认为已勾选的 '+oids.length+' 人生成草稿（不发送）？')
-        : ('未勾选任何人，将为飞书通讯录全员（约 '+state.total+' 人）生成草稿（不发送），可能较慢，确认？');
+      dlg = {
+        title: '生成草稿',
+        body: oids.length
+          ? ('确认为已勾选的 '+oids.length+' 人生成草稿（不发送）？')
+          : ('未勾选任何人，将为飞书通讯录全员（约 '+state.total+' 人）生成草稿（不发送），可能较慢。'),
+        okText: '开始生成'
+      };
     } else {
-      msg = oids.length
-        ? ('将为已勾选的 '+oids.length+' 人生成并直接正式发送，确认？')
-        : ('将为飞书通讯录全员（约 '+state.total+' 人）生成并直接正式发送，确认？需已开正式闸。');
+      dlg = {
+        title: '生成并正式发送',
+        body: oids.length
+          ? ('将为已勾选的 '+oids.length+' 人生成并直接正式发送。发出后不可撤回。')
+          : ('将为飞书通讯录全员（约 '+state.total+' 人）生成并直接正式发送。需已开正式闸，发出后不可撤回。'),
+        okText: '生成并发送',
+        danger: true
+      };
     }
-    if (!window.confirm(msg)) return;
+    if (!(await dlgConfirm(dlg))) return;
     setInlineErr('gen-inline-err', '');
     setGenerating(
       true,
@@ -928,7 +947,7 @@ details.sv-fold[open]>summary{margin-bottom:10px}
   });
   document.getElementById('btn-reject-all').addEventListener('click', async function(){
     if (!state.batchId) { flash(false,'先选批次'); return; }
-    if (!window.confirm('确认驳回本批次全部草稿？驳回后不会发送。')) return;
+    if (!(await dlgConfirm({title:'全部驳回', body:'确认驳回本批次全部草稿？驳回后不会发送。', okText:'全部驳回', danger:true}))) return;
     try {
       await api('/api/admin/sv-push/batches/'+state.batchId+'/decide', {method:'POST', body:{action:'reject', all_pending:true}});
       await loadDrafts(1); await loadBatches(); flash(true,'已全部驳回草稿');
@@ -939,7 +958,12 @@ details.sv-fold[open]>summary{margin-bottom:10px}
     if (mode==='formal') {
       var ack = document.getElementById('formal-ack');
       if (!ack || !ack.checked) { flash(false,'请勾选正式发送确认'); setInlineErr('send-inline-err','请勾选正式发送确认'); return; }
-      if (!window.confirm('确认正式发送本批次草稿（含待发/已通过，已驳回除外）？')) return;
+      if (!(await dlgConfirm({
+        title:'正式发送',
+        body:'确认正式发送本批次草稿（含待发/已通过，已驳回除外）？发出后不可撤回。',
+        okText:'正式发送',
+        danger:true
+      }))) return;
     }
     setInlineErr('send-inline-err', '');
     setSending(true, mode);

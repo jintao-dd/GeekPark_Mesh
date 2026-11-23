@@ -115,7 +115,7 @@
       okBtn.classList.toggle("danger", !!opts.danger);
       if (mode === "prompt") {
         inputWrap.hidden = false;
-        inputEl.value = "";
+        inputEl.value = opts.value != null ? String(opts.value) : "";
         inputEl.placeholder = opts.placeholder || "";
       } else {
         inputWrap.hidden = true;
@@ -124,8 +124,10 @@
       root.hidden = false;
       root.classList.add("on");
       requestAnimationFrame(function () {
-        if (mode === "prompt") inputEl.focus();
-        else okBtn.focus();
+        if (mode === "prompt") {
+          inputEl.focus();
+          try { inputEl.select(); } catch (_) {}
+        } else okBtn.focus();
       });
     });
   }
