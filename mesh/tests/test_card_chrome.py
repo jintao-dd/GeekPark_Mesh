@@ -155,3 +155,30 @@ def test_parse_card_action_tip_inherits_and_roster(monkeypatch):
     )
     assert p_fb["kind"] == "feedback"
     assert p_fb["inherit_chrome"] is False
+
+
+def test_card_summary_preview_does_not_say_truncated():
+    """会话列表摘要短裁切不得写「已截断」，避免误判正文被砍。"""
+    from app.agent import feishu_cards
+
+    long = "主视觉动态延展和票务 demo 都在 IF 2027，由某某跟进，并补充更多上下文。" * 3
+    card = feishu_cards.answer_card_v2(
+        display_text=long,
+        query="谁在跟",
+        open_id="ou_x",
+        interactive=False,
+    )
+    # CardKit v2：会话列表预览在 config.summary.content
+    s = (((card.get("config") or {}).get("summary") or {}).get("content") or "")
+    assert s
+    assert "已截断" not in s
+    assert len(s) <= 40
+    body = ""
+    for el in (card.get("body") or {}).get("elements") or []:
+        if el.get("tag") == "markdown" or el.get("element_id") == "mesh_body":
+            body = el.get("content") or ""
+            break
+    assert body
+    assert "已截断" not in body
+    assert "主视觉动态延展" in body
+    assert len(body) > len(s)

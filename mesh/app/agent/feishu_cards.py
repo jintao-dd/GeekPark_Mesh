@@ -31,6 +31,19 @@ def _clip(text: str, n: int = 6000) -> str:
         return t[: n - 20] + "\n…（已截断）"
 
 
+def _summary_clip(text: str, n: int = 36) -> str:
+    """会话列表/通知预览：短摘要只用省略号，禁止写「已截断」（易被当成正文被砍）。"""
+    try:
+        from .supervisor.mouth import clip_text_safe
+
+        return clip_text_safe(text, n, suffix="…")
+    except Exception:
+        t = (text or "").strip()
+        if len(t) <= n:
+            return t
+        return t[: max(0, n - 1)] + "…"
+
+
 # 思考阶段动态轮播文案。阶段数越大越接近完成。
 _THINKING_STAGES: list[str] = [
     "收到，我看一下…",
@@ -392,7 +405,7 @@ def card_json_v2(
         "wide_screen_mode": True,
         "update_multi": True,
         "streaming_mode": bool(streaming),
-        "summary": {"content": summary or ("[生成中…]" if streaming else _clip(body_md, 40))},
+        "summary": {"content": summary or ("[生成中…]" if streaming else _summary_clip(body_md, 40))},
     }
     if streaming:
         cfg["streaming_config"] = streaming_cfg or streaming_config()
@@ -463,7 +476,7 @@ def answer_card_v2(
         template="green",
         streaming=streaming,
         followups=tips,
-        summary=_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
+        summary=_summary_clip(display_text, 36) or ("…" if streaming else "Mesh 回答"),
         turn_id=turn_id,
         card_kind="mesh",
         feedback_done=feedback_done if want else None,
