@@ -926,16 +926,24 @@ async def api_debug_role(request: Request):
     return resp
 
 @app.get("/archive", response_class=HTMLResponse)
-def archive(request: Request):
+def archive(request: Request, page: int = 1, page_size: int = 20):
     auth.require(request, "viewer")
     con = db.connect()
-    from .issue_period import sql_order_published_desc
-    rows = con.execute(
-        f"SELECT slug, period_label, date_start, date_end, published_at, updated_at "
-        f"FROM issues WHERE status='published' ORDER BY {sql_order_published_desc()}"
-    ).fetchall()
+    listing = _list_issues_paged(
+        con, page=page, page_size=page_size, published_only=True, with_admin_meta=False
+    )
     con.close()
-    return templates.TemplateResponse("archive.html", ctx(request, issues=[_enrich_issue(r) for r in rows]))
+    return templates.TemplateResponse(
+        "archive.html",
+        ctx(
+            request,
+            issues=listing["issues"],
+            page=listing["page"],
+            page_size=listing["page_size"],
+            pages=listing["pages"],
+            total=listing["total"],
+        ),
+    )
 
 @app.get("/api/search")
 def api_search(request: Request, q: str = "", slug: str = ""):
@@ -1983,6 +1991,113 @@ def suggest_next_issue(con) -> dict:
     }
 
 
+def _clamp_issue_page(page: int, page_size: int, *, default_size: int = 20) -> tuple[int, int]:
+    try:
+        ps = int(page_size)
+    except (TypeError, ValueError):
+        ps = default_size
+    if ps <= 0:
+        ps = default_size
+    try:
+        p = int(page)
+    except (TypeError, ValueError):
+        p = 1
+    if p <= 0:
+        p = 1
+    return p, min(ps, 100)
+
+
+def _archive_dropdown_list(con, current_slug: str = "", *, limit: int = 12) -> list[dict]:
+    """读者页「往期」下拉：最近 N 期；当前期若不在 TopN 则插入列表首位。"""
+    from .issue_period import sql_order_published_desc
+
+    try:
+        n = int(limit or 12)
+    except (TypeError, ValueError):
+        n = 12
+    n = max(1, min(n, 50))
+    cols = "slug, period_label, date_end, published_at, updated_at, status"
+    order = sql_order_published_desc()
+    rows = con.execute(
+        f"SELECT {cols} FROM issues WHERE status='published' ORDER BY {order} LIMIT ?",
+        (n,),
+    ).fetchall()
+    out = [_enrich_issue(x) for x in rows]
+    cur = (current_slug or "").strip()
+    if not cur:
+        return out
+    if any((i.get("slug") or "") == cur for i in out):
+        return out
+    row = con.execute(
+        f"SELECT {cols} FROM issues WHERE slug=? AND status='published'",
+        (cur,),
+    ).fetchone()
+    if not row:
+        # 预览草稿：仍标「本期」，避免下拉找不到自己
+        row = con.execute(f"SELECT {cols} FROM issues WHERE slug=?", (cur,)).fetchone()
+    if not row:
+        return out
+    cur_issue = _enrich_issue(row)
+    return [cur_issue] + out[: max(0, n - 1)]
+
+
+def _list_issues_paged(
+    con,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    published_only: bool = False,
+    with_admin_meta: bool = False,
+) -> dict:
+    """各期列表分页。admin 全状态；archive 仅已上线。"""
+    from .issue_period import sql_order_published_desc
+
+    page, page_size = _clamp_issue_page(page, page_size)
+    where = "WHERE status='published'" if published_only else ""
+    total = int(con.execute(f"SELECT COUNT(*) AS c FROM issues {where}").fetchone()["c"] or 0)
+    pages = max(1, (total + page_size - 1) // page_size) if total else 1
+    if page > pages:
+        page = pages
+    offset = (page - 1) * page_size
+    if with_admin_meta:
+        cols = (
+            "id, slug, period_label, status, updated_at, published_at, date_end, draft_json, "
+            "embedding_status, embedding_total, embedding_done, embedding_model"
+        )
+        order = (
+            f"CASE WHEN status='published' THEN 0 ELSE 1 END, "
+            f"{sql_order_published_desc()}, date_end DESC, id DESC"
+        )
+    else:
+        cols = "slug, period_label, date_start, date_end, published_at, updated_at"
+        order = f"{sql_order_published_desc()}, date_end DESC, id DESC"
+    rows = con.execute(
+        f"SELECT {cols} FROM issues {where} ORDER BY {order} LIMIT ? OFFSET ?",
+        (page_size, offset),
+    ).fetchall()
+    issues = []
+    for r in rows:
+        i = _enrich_issue(r)
+        if with_admin_meta:
+            draft = i.pop("draft_json", None)
+            i["has_preview"] = db.issue_json_renderable(draft)
+            if i.get("status") != "published":
+                blockers = publish_blockers(con, i["id"], draft or "")
+                i["can_go_live"] = len(blockers) == 0
+                i["publish_hint"] = "；".join(blockers) if blockers else ""
+            else:
+                i["can_go_live"] = False
+                i["publish_hint"] = ""
+        issues.append(i)
+    return {
+        "issues": issues,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "total": total,
+    }
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_home(request: Request):
     """管理后台入口：先看各期列表，再选一期进入制作。"""
@@ -2007,31 +2122,28 @@ def admin_eval_dashboard(request: Request, current: str = "", baseline: str = ""
     )
 
 @app.get("/admin/issues", response_class=HTMLResponse)
-def admin_issue_list(request: Request, err: str = ""):
-    u = auth.require(request, "editor")
+def admin_issue_list(request: Request, err: str = "", page: int = 1, page_size: int = 20):
+    auth.require(request, "editor")
     con = db.connect()
-    from .issue_period import sql_order_published_desc
-    issues = [_enrich_issue(r) for r in con.execute(
-        f"""SELECT id, slug, period_label, status, updated_at, published_at, date_end, draft_json,
-                  embedding_status, embedding_total, embedding_done, embedding_model
-           FROM issues ORDER BY CASE WHEN status='published' THEN 0 ELSE 1 END,
-                {sql_order_published_desc()}, date_end DESC, id DESC"""
-    )]
-    for i in issues:
-        draft = i.pop("draft_json", None)
-        i["has_preview"] = db.issue_json_renderable(draft)
-        if i["status"] != "published":
-            blockers = publish_blockers(con, i["id"], draft or "")
-            i["can_go_live"] = len(blockers) == 0
-            i["publish_hint"] = "；".join(blockers) if blockers else ""
-        else:
-            i["can_go_live"] = False
-            i["publish_hint"] = ""
+    listing = _list_issues_paged(
+        con, page=page, page_size=page_size, published_only=False, with_admin_meta=True
+    )
     suggest = suggest_next_issue(con)
     con.close()
     return templates.TemplateResponse(
         "admin.html",
-        ctx(request, issues=issues, suggest=suggest, stypes=ingest.SOURCE_TYPES, teams=ingest.TEAMS, flash_err=err or None),
+        ctx(
+            request,
+            issues=listing["issues"],
+            suggest=suggest,
+            stypes=ingest.SOURCE_TYPES,
+            teams=ingest.TEAMS,
+            flash_err=err or None,
+            page=listing["page"],
+            page_size=listing["page_size"],
+            pages=listing["pages"],
+            total=listing["total"],
+        ),
     )
 
 @app.post("/admin/issue/new")
@@ -2058,28 +2170,24 @@ def issue_new(request: Request, slug: str = Form(...), date_start: str = Form(""
     exists = con.execute("SELECT 1 FROM issues WHERE slug=?", (slug,)).fetchone()
     if exists:
         suggest = suggest_next_issue(con)
-        from .issue_period import sql_order_published_desc
-        issues = [_enrich_issue(r) for r in con.execute(
-            f"""SELECT id, slug, period_label, status, updated_at, published_at, date_end, draft_json,
-                      embedding_status, embedding_total, embedding_done, embedding_model
-               FROM issues ORDER BY CASE WHEN status='published' THEN 0 ELSE 1 END,
-                    {sql_order_published_desc()}, date_end DESC, id DESC"""
-        )]
-        for i in issues:
-            draft = i.pop("draft_json", None)
-            i["has_preview"] = db.issue_json_renderable(draft)
-            if i["status"] != "published":
-                blockers = publish_blockers(con, i["id"], draft or "")
-                i["can_go_live"] = len(blockers) == 0
-                i["publish_hint"] = "；".join(blockers) if blockers else ""
-            else:
-                i["can_go_live"] = False
-                i["publish_hint"] = ""
+        listing = _list_issues_paged(
+            con, page=1, page_size=20, published_only=False, with_admin_meta=True
+        )
         con.close()
         return templates.TemplateResponse(
             "admin.html",
-            ctx(request, issues=issues, suggest=suggest, stypes=ingest.SOURCE_TYPES, teams=ingest.TEAMS,
-                flash_err=f"期号「{slug}」已存在，请换一个（例如今天日期）"),
+            ctx(
+                request,
+                issues=listing["issues"],
+                suggest=suggest,
+                stypes=ingest.SOURCE_TYPES,
+                teams=ingest.TEAMS,
+                flash_err=f"期号「{slug}」已存在，请换一个（例如今天日期）",
+                page=listing["page"],
+                page_size=listing["page_size"],
+                pages=listing["pages"],
+                total=listing["total"],
+            ),
             status_code=400,
         )
     con.execute("INSERT INTO issues(slug,date_start,date_end,period_label,version,status,updated_at) VALUES(?,?,?,?,?,'draft',?)",
@@ -5609,11 +5717,7 @@ def issue_page(request: Request, slug: str, preview: int = 0, edit: int = 0, syn
             if isinstance(r, dict)
         ]
     con = db.connect()
-    from .issue_period import sql_order_published_desc
-    arch = [_enrich_issue(x) for x in con.execute(
-        f"SELECT slug, period_label, date_end, published_at, updated_at FROM issues "
-        f"WHERE status='published' ORDER BY {sql_order_published_desc()} LIMIT 12"
-    )]
+    arch = _archive_dropdown_list(con, (r["slug"] if r else "") or "", limit=12)
     con.close()
     return templates.TemplateResponse(
         "issue.html",

@@ -1,7 +1,21 @@
 {% extends "base.html" %}{% block title %}往期周报 · GeekPark Mesh{% endblock %}
 {% block body %}
 <div class="adm"><a href="/"><img src="/static/assets/mesh_logo.png" style="height:60px"></a><h1>往期周报</h1>
+{% set _pages = pages|default(1) %}
+{% set _page = page|default(1) %}
+{% set _total = total|default(issues|length) %}
+{% set _ps = page_size|default(20) %}
+<p class="muted" style="margin:0 0 12px">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
 <table><tr><th>期</th><th>发布时间</th></tr>
-{% for i in issues %}<tr><td><a href="/{{ i.slug }}"><b>{{ i.display_date }}</b></a></td><td>{{ i.published_at or '—' }}</td></tr>{% endfor %}
-</table></div>
+{% for i in issues %}<tr><td><a href="/{{ i.slug }}"><b>{{ i.display_date }}</b></a></td><td>{{ i.published_at or '—' }}</td></tr>{% else %}
+<tr><td colspan="2" class="muted">暂无已上线周报</td></tr>
+{% endfor %}
+</table>
+{% if _pages > 1 %}
+<div style="display:flex;gap:8px;align-items:center;margin:14px 0 0;flex-wrap:wrap">
+  {% if _page > 1 %}<a class="btn" href="/archive?page={{ _page - 1 }}&page_size={{ _ps }}">上一页</a>{% endif %}
+  {% if _page < _pages %}<a class="btn" href="/archive?page={{ _page + 1 }}&page_size={{ _ps }}">下一页</a>{% endif %}
+</div>
+{% endif %}
+</div>
 {% endblock %}

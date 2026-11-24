@@ -67,6 +67,7 @@ a.calbtn{display:inline-flex;text-decoration:none;align-items:center;justify-con
 .pop .ph b{color:var(--ink);font-size:13.5px}
 .wip{font-size:11px;font-weight:700;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:var(--r-pill);padding:1px 8px}
 .pop .m{font-size:12px;font-weight:700;color:var(--ink3);margin:8px 6px 4px;font-family:var(--mono)}
+.pop .pop-iss-list{max-height:min(50vh,320px);overflow:auto;margin:0 -2px;padding:0 2px 4px;-webkit-overflow-scrolling:touch}
 .pop a.iss{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:var(--r-in);text-decoration:none;color:var(--ink);font-size:14px}
 .pop a.iss:hover{background:var(--blue-bg)}
 .pop a.iss.cur{background:var(--blue-bg);font-weight:700}
