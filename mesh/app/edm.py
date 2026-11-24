@@ -959,7 +959,11 @@ def send_for_issue(
 
             slug = (issue.get("slug") or "").strip()
             if slug:
-                push_after_edm_job.enqueue_after_edm(slug, by="edm")
+                push_after_edm_job.enqueue_after_edm(
+                    slug,
+                    by="edm",
+                    published_at=str(issue.get("published_at") or ""),
+                )
         except Exception as e:
             import logging
 

@@ -92,7 +92,7 @@ def _auto_send(slug: str, by: str, retries: int, token: int) -> None:
             data = json.loads(r["published_json"] or "{}")
             base = os.environ.get("MESH_BASE_URL", "")
             logo = os.environ.get("MESH_LOGO_URL", "")
-            edm.send_for_issue(
+            ok, err, _subj = edm.send_for_issue(
                 con,
                 dict(r),
                 data,
@@ -101,6 +101,8 @@ def _auto_send(slug: str, by: str, retries: int, token: int) -> None:
                 base_url=base,
                 logo_url=logo,
             )
+            if not ok:
+                raise RuntimeError((err or "EDM 发送失败")[:300])
             _set(slug, token, running=False, done=True, error=None, phase="done", message="发送成功")
             return
         except Exception as e:

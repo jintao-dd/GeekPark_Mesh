@@ -38,36 +38,50 @@ def _defaults(slug: str) -> dict:
     }
 
 
-def get_state(slug: str) -> dict:
-    return job_store.get(KIND, (slug or "").strip(), _defaults(slug or ""))
+def job_key(slug: str, published_at: str = "") -> str:
+    """去重键：slug@published_at，避免同 slug 撤回再上线被旧成功态挡住。"""
+    s = (slug or "").strip()
+    pub = (published_at or "").strip()
+    if not s:
+        return ""
+    return f"{s}@{pub}" if pub else s
 
 
-def _set(slug: str, token: int, **kw) -> None:
-    st = get_state(slug)
+def get_state(key: str) -> dict:
+    k = (key or "").strip()
+    slug = k.split("@", 1)[0] if k else ""
+    return job_store.get(KIND, k, _defaults(slug))
+
+
+def _set(key: str, token: int, **kw) -> None:
+    st = get_state(key)
     if int(st.get("token") or 0) != int(token):
         return
     st.update(kw)
-    job_store.put(KIND, slug, st)
+    job_store.put(KIND, key, st)
 
 
-def enqueue_after_edm(slug: str, *, by: str = "edm") -> dict:
-    """EDM 正式成功后调用。同一 slug 已成功推过则不再抢占。"""
+def enqueue_after_edm(
+    slug: str, *, by: str = "edm", published_at: str = ""
+) -> dict:
+    """EDM 正式成功后调用。同一上线版本（slug@published_at）成功过则不重推。"""
     from . import job_runtime, push_service
 
-    key = (slug or "").strip()
+    s = (slug or "").strip()
+    key = job_key(s, published_at)
     if not key:
         return _defaults("")
 
     st = get_state(key)
     if st.get("running"):
         return st
-    # 已成功推过：EDM 重试不双发
+    # 本上线版本已成功推过：EDM 重试不双发
     if st.get("done") and (st.get("phase") or "") == "done":
         return st
 
     if not after_edm_enabled():
-        log.info("push_after_edm skip slug=%s (AFTER_EDM off)", key[:40])
-        out = _defaults(key)
+        log.info("push_after_edm skip key=%s (AFTER_EDM off)", key[:60])
+        out = _defaults(s)
         out.update(
             phase="disabled",
             message="MESH_PUSH_AFTER_EDM 关闭",
@@ -77,8 +91,8 @@ def enqueue_after_edm(slug: str, *, by: str = "edm") -> dict:
         return out
 
     if not push_service.formal_enabled():
-        log.info("push_after_edm skip slug=%s (formal off)", key[:40])
-        out = _defaults(key)
+        log.info("push_after_edm skip key=%s (formal off)", key[:60])
+        out = _defaults(s)
         out.update(
             phase="disabled",
             message="正式推送未开闸（MESH_PUSH_FORMAL_ENABLED）",
@@ -87,28 +101,29 @@ def enqueue_after_edm(slug: str, *, by: str = "edm") -> dict:
         )
         return out
 
-    new_st = _defaults(key)
+    new_st = _defaults(s)
     new_st.update(
         {
             "phase": "queued",
             "message": f"排队全员推送（{by}）",
             "by": by,
+            "published_at": (published_at or "").strip(),
         }
     )
-    claimed = job_store.try_claim(KIND, key, _defaults(key), new_st, force=False)
+    claimed = job_store.try_claim(KIND, key, _defaults(s), new_st, force=False)
     if not claimed:
         return get_state(key)
     token = int(claimed.get("token") or 0)
     job_runtime.spawn_after_claim(
-        KIND, key, _defaults(key), _run, (key, by, token),
+        KIND, key, _defaults(s), _run, (key, by, token),
     )
     return get_state(key)
 
 
-def _run(slug: str, by: str, token: int) -> None:
+def _run(job_key_s: str, by: str, token: int) -> None:
     from . import push_service
 
-    key = (slug or "").strip()
+    key = (job_key_s or "").strip()
     if int(get_state(key).get("token") or 0) != int(token):
         return
     _set(key, token, running=True, phase="sending", message="全员推送中", by=by)
@@ -179,8 +194,8 @@ def _run(slug: str, by: str, token: int) -> None:
                 n_failed=int(result.get("n_failed") or 0),
             )
             log.info(
-                "push_after_edm done slug=%s sent=%s skipped=%s failed=%s",
-                key[:40],
+                "push_after_edm done key=%s sent=%s skipped=%s failed=%s",
+                key[:60],
                 result.get("n_sent"),
                 result.get("n_skipped"),
                 result.get("n_failed"),
@@ -202,7 +217,7 @@ def _run(slug: str, by: str, token: int) -> None:
             n_skipped=int(result.get("n_skipped") or 0),
             n_failed=int(result.get("n_failed") or 0),
         )
-        log.warning("push_after_edm fail slug=%s err=%s", key[:40], err)
+        log.warning("push_after_edm fail key=%s err=%s", key[:60], err)
     except Exception as e:
         traceback.print_exc()
         _set(

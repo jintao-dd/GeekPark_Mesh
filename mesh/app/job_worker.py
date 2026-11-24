@@ -113,7 +113,8 @@ def _tick_once() -> int:
                 traceback.print_exc()
             handled += 1
         elif kind == "push_after_edm":
-            defaults = push_after_edm_job._defaults(key)
+            slug_part = key.split("@", 1)[0] if key else ""
+            defaults = push_after_edm_job._defaults(slug_part)
             if not job_runtime.mark_executor(kind, key, defaults, holder):
                 continue
             st = job_store.get(kind, key, defaults)
