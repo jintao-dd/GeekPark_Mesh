@@ -63,7 +63,7 @@ def _con():
 
 
 def test_clamp_issue_page():
-    assert main_mod._clamp_issue_page(0, 0) == (1, 20)
+    assert main_mod._clamp_issue_page(0, 0) == (1, 10)
     assert main_mod._clamp_issue_page(-3, 500) == (1, 100)
     assert main_mod._clamp_issue_page("2", "15") == (2, 15)
 

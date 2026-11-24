@@ -27,7 +27,16 @@ def _holder() -> str:
 
 
 def _tick_once() -> int:
-    from . import db, embed_job, edm_job, job_runtime, job_store, pipeline, preview_job
+    from . import (
+        db,
+        embed_job,
+        edm_job,
+        job_runtime,
+        job_store,
+        pipeline,
+        preview_job,
+        push_after_edm_job,
+    )
 
     handled = 0
     holder = _holder()
@@ -100,6 +109,19 @@ def _tick_once() -> int:
             print(f"[mesh-worker] embed {key} token={token}", flush=True)
             try:
                 embed_job._run(key, token)
+            except Exception:
+                traceback.print_exc()
+            handled += 1
+        elif kind == "push_after_edm":
+            defaults = push_after_edm_job._defaults(key)
+            if not job_runtime.mark_executor(kind, key, defaults, holder):
+                continue
+            st = job_store.get(kind, key, defaults)
+            token = int(st.get("token") or 0)
+            by = st.get("by") or "worker"
+            print(f"[mesh-worker] push_after_edm {key} token={token}", flush=True)
+            try:
+                push_after_edm_job._run(key, by, token)
             except Exception:
                 traceback.print_exc()
             handled += 1

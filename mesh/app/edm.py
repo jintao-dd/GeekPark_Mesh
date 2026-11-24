@@ -952,4 +952,20 @@ def send_for_issue(
     from . import db as _db
     with _db.write_lock():
         _db.commit_retry(con)
+    # 正式 EDM 成功 → 异步全员小纸条（失败不影响本函数返回）
+    if ok and not test:
+        try:
+            from . import push_after_edm_job
+
+            slug = (issue.get("slug") or "").strip()
+            if slug:
+                push_after_edm_job.enqueue_after_edm(slug, by="edm")
+        except Exception as e:
+            import logging
+
+            logging.getLogger("mesh.edm").warning(
+                "enqueue push_after_edm failed slug=%s: %s",
+                (issue.get("slug") or "")[:40],
+                e,
+            )
     return ok, err or "", subject

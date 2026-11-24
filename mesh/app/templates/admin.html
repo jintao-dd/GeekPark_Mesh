@@ -58,7 +58,7 @@
 {% set _pages = pages|default(1) %}
 {% set _page = page|default(1) %}
 {% set _total = total|default(issues|length) %}
-{% set _ps = page_size|default(20) %}
+{% set _ps = page_size|default(10) %}
 <p class="muted" style="margin:10px 0 6px">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
 {% if _pages > 1 %}
 <div style="display:flex;gap:8px;align-items:center;margin:0 0 18px;flex-wrap:wrap">

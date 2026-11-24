@@ -926,7 +926,7 @@ async def api_debug_role(request: Request):
     return resp
 
 @app.get("/archive", response_class=HTMLResponse)
-def archive(request: Request, page: int = 1, page_size: int = 20):
+def archive(request: Request, page: int = 1, page_size: int = 10):
     auth.require(request, "viewer")
     con = db.connect()
     listing = _list_issues_paged(
@@ -1991,7 +1991,7 @@ def suggest_next_issue(con) -> dict:
     }
 
 
-def _clamp_issue_page(page: int, page_size: int, *, default_size: int = 20) -> tuple[int, int]:
+def _clamp_issue_page(page: int, page_size: int, *, default_size: int = 10) -> tuple[int, int]:
     try:
         ps = int(page_size)
     except (TypeError, ValueError):
@@ -2007,14 +2007,14 @@ def _clamp_issue_page(page: int, page_size: int, *, default_size: int = 20) -> t
     return p, min(ps, 100)
 
 
-def _archive_dropdown_list(con, current_slug: str = "", *, limit: int = 12) -> list[dict]:
+def _archive_dropdown_list(con, current_slug: str = "", *, limit: int = 7) -> list[dict]:
     """读者页「往期」下拉：最近 N 期；当前期若不在 TopN 则插入列表首位。"""
     from .issue_period import sql_order_published_desc
 
     try:
-        n = int(limit or 12)
+        n = int(limit or 7)
     except (TypeError, ValueError):
-        n = 12
+        n = 7
     n = max(1, min(n, 50))
     cols = "slug, period_label, date_end, published_at, updated_at, status"
     order = sql_order_published_desc()
@@ -2045,7 +2045,7 @@ def _list_issues_paged(
     con,
     *,
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = 10,
     published_only: bool = False,
     with_admin_meta: bool = False,
 ) -> dict:
@@ -2122,7 +2122,7 @@ def admin_eval_dashboard(request: Request, current: str = "", baseline: str = ""
     )
 
 @app.get("/admin/issues", response_class=HTMLResponse)
-def admin_issue_list(request: Request, err: str = "", page: int = 1, page_size: int = 20):
+def admin_issue_list(request: Request, err: str = "", page: int = 1, page_size: int = 10):
     auth.require(request, "editor")
     con = db.connect()
     listing = _list_issues_paged(
@@ -2171,7 +2171,7 @@ def issue_new(request: Request, slug: str = Form(...), date_start: str = Form(""
     if exists:
         suggest = suggest_next_issue(con)
         listing = _list_issues_paged(
-            con, page=1, page_size=20, published_only=False, with_admin_meta=True
+            con, page=1, page_size=10, published_only=False, with_admin_meta=True
         )
         con.close()
         return templates.TemplateResponse(
@@ -5717,7 +5717,7 @@ def issue_page(request: Request, slug: str, preview: int = 0, edit: int = 0, syn
             if isinstance(r, dict)
         ]
     con = db.connect()
-    arch = _archive_dropdown_list(con, (r["slug"] if r else "") or "", limit=12)
+    arch = _archive_dropdown_list(con, (r["slug"] if r else "") or "", limit=7)
     con.close()
     return templates.TemplateResponse(
         "issue.html",

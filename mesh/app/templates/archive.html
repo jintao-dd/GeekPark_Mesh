@@ -4,7 +4,7 @@
 {% set _pages = pages|default(1) %}
 {% set _page = page|default(1) %}
 {% set _total = total|default(issues|length) %}
-{% set _ps = page_size|default(20) %}
+{% set _ps = page_size|default(10) %}
 <p class="muted" style="margin:0 0 12px">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
 <table><tr><th>期</th><th>发布时间</th></tr>
 {% for i in issues %}<tr><td><a href="/{{ i.slug }}"><b>{{ i.display_date }}</b></a></td><td>{{ i.published_at or '—' }}</td></tr>{% else %}
