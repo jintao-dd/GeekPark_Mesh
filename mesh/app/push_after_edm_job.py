@@ -180,6 +180,10 @@ def _run(job_key_s: str, by: str, token: int) -> None:
             company_ack=True,
             force_repush=False,
         )
+        try:
+            db.commit_retry(con)
+        except Exception:
+            pass
         if result.get("ok"):
             _set(
                 key,

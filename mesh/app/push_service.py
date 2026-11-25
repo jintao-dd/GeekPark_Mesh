@@ -1239,6 +1239,15 @@ def send_formal_push(
             skipped += 1
         else:
             failed += 1
+        # 每人落盘一次：否则仅 cache-miss 走 harness 时才会顺带 commit，
+        # 同题缓存命中段的 preset_push_log 会在连接归还时 rollback，
+        # 造成 n_sent≫日志行数（EDM 后全员推已踩过）。
+        try:
+            from . import db as _db
+
+            _db.commit_retry(con)
+        except Exception:
+            pass
 
     if sent_ok:
         _mark_audience_sent(aud_key)
