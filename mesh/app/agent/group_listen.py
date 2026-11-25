@@ -1143,6 +1143,13 @@ def handle_group_listen(
             chat_id=str(enriched.get("chat_id") or ""),
             media_json=enriched.get("media_json"),
         )
+    if inserted:
+        try:
+            from .. import group_link
+
+            group_link.schedule(rid, str(enriched.get("chat_name") or ""))
+        except Exception as e:
+            log.warning("group_link schedule failed: %s", e)
 
     log.info(
         "group msg recorded id=%s inserted=%s chat=%s(%s) speaker=%s(%s) members=%s msg_type=%s",

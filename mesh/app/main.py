@@ -4800,6 +4800,72 @@ def api_admin_group_messages(
     return {"messages": rows, "n": len(rows)}
 
 
+@app.get("/api/admin/group-link")
+def api_admin_group_link(request: Request, limit: int = 30):
+    """群→CRM 联动候选（只读，不发飞书）。"""
+    auth.require(request, "owner")
+    from . import group_link
+
+    con = db.connect()
+    try:
+        rows = group_link.list_recent(con, limit=limit)
+    finally:
+        con.close()
+    return {"judgments": rows, "n": len(rows)}
+
+
+@app.get("/admin/group-link", response_class=HTMLResponse)
+def admin_group_link(request: Request, limit: int = 40):
+    """群→CRM 联动候选（只读）。不发飞书，不触发 Preview/Ask/Embed/Publish。"""
+    auth.require(request, "owner")
+    import html as html_mod
+
+    from . import group_link
+
+    con = db.connect()
+    try:
+        rows = group_link.list_recent(con, limit=max(1, min(int(limit or 40), 100)))
+    finally:
+        con.close()
+    blocks = []
+    for r in rows:
+        cands = r.get("candidates") or []
+        cand_html = "".join(
+            "<li><b>{}</b> {}<br><span style='color:#555'>{}</span><br><span style='color:#777'>{}</span></li>".format(
+                html_mod.escape(str(c.get("crm_name") or "")),
+                html_mod.escape(str(c.get("crm_kind") or "")),
+                html_mod.escape(str(c.get("why") or "")),
+                html_mod.escape(str(c.get("fact") or "")),
+            )
+            for c in cands
+        ) or "<li>无候选</li>"
+        blocks.append(
+            """<article style="border-top:1px solid #ddd;padding:12px 0">
+            <div><b>{status}</b> · {kind} · {who} · {when}</div>
+            <div style="margin:6px 0">{quote}</div>
+            <div style="color:#666">{reason} {note}</div>
+            <ul>{cands}</ul>
+            </article>""".format(
+                status=html_mod.escape(str(r.get("status") or "")),
+                kind=html_mod.escape(str(r.get("kind") or "")),
+                who=html_mod.escape(str(r.get("speaker_name") or "")),
+                when=html_mod.escape(str(r.get("created_at") or "")),
+                quote=html_mod.escape(str(r.get("quote") or r.get("surface") or "")),
+                reason=html_mod.escape(str(r.get("reason") or "")),
+                note=html_mod.escape(str(r.get("context_note") or "")),
+                cands=cand_html,
+            )
+        )
+    body = "".join(blocks) or "<p>还没有判定。在「Mesh 硅谷版小报开发同步」发一条找人或点名的消息后再刷新。</p>"
+    page = f"""<!doctype html><meta charset="utf-8"><title>群联动候选</title>
+    <body style="font-family:sans-serif;max-width:760px;margin:24px auto;padding:0 16px">
+    <h1>群联动候选</h1>
+    <p>只记录，不发飞书。白名单群：Mesh 硅谷版小报开发同步。</p>
+    {body}
+    </body>"""
+    return HTMLResponse(page)
+
+
 @app.post("/api/admin/group-messages/backfill")
 async def api_admin_group_messages_backfill(request: Request):
     """回填机器人可见群的历史消息（幂等）。body 可选 chat_ids / max_pages。"""
