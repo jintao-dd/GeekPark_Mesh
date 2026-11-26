@@ -327,6 +327,23 @@ def test_two_surfaces():
     assert out["n"] == 2
 
 
+def test_named_match_ignores_case():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name, one_liner) VALUES (?,?)",
+        ("Minimax", "做基模"),
+    )
+    row = _msg(con, "MiniMax 近期是不是有模型？")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {"kind": "named", "quote": "MiniMax", "surface": "MiniMax"},
+    )
+    assert out["status"] == "matched"
+    name = con.execute("SELECT crm_name FROM group_link_candidates").fetchone()["crm_name"]
+    assert name == "Minimax"
+
+
 def test_deliver_replies_once(monkeypatch):
     con = _con()
     con.execute(

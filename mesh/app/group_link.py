@@ -247,6 +247,11 @@ def _like(term: str) -> str:
     return f"%{term.strip()}%"
 
 
+def _ci(column: str) -> str:
+    """大小写不敏感的包含匹配。Postgres 的 LIKE 区分大小写。"""
+    return f"LOWER(COALESCE({column},'')) LIKE LOWER(?)"
+
+
 def _person_fact(row: dict) -> str:
     bits = [row.get("sector") or "", row.get("location") or "", row.get("headline") or ""]
     touched = (row.get("last_touched") or "").strip()
@@ -284,8 +289,8 @@ def _company_row(con, company_names: str) -> dict:
         return {}
     rows = _safe_rows(
         con,
-        """SELECT name, one_liner, sector, stage FROM crm_companies
-           WHERE name=? OR COALESCE(aliases,'') LIKE ? LIMIT 1""",
+        f"""SELECT name, one_liner, sector, stage FROM crm_companies
+           WHERE LOWER(name)=LOWER(?) OR {_ci('aliases')} LIMIT 1""",
         (name, _like(name)),
     )
     return rows[0] if rows else {}
@@ -329,7 +334,7 @@ def _person_brief(con, person: dict) -> str:
     talks = _safe_rows(
         con,
         """SELECT title, date_start FROM crm_interactions
-           WHERE COALESCE(people_names,'') LIKE ?
+           WHERE """ + _ci("people_names") + """
            ORDER BY date_start DESC LIMIT 3""",
         (_like(display),),
     ) if display else []
@@ -347,7 +352,7 @@ def _person_brief(con, person: dict) -> str:
     takes = _safe_rows(
         con,
         """SELECT name, verdict FROM crm_takes
-           WHERE COALESCE(person_names,'') LIKE ? LIMIT 2""",
+           WHERE """ + _ci("person_names") + """ LIMIT 2""",
         (_like(display),),
     ) if display else []
     notes = []
@@ -379,7 +384,7 @@ def _company_brief(con, company: dict) -> str:
     people = _safe_rows(
         con,
         """SELECT display_name, headline FROM crm_people
-           WHERE COALESCE(company_names,'') LIKE ? LIMIT 5""",
+           WHERE """ + _ci("company_names") + """ LIMIT 5""",
         (_like(name),),
     ) if name else []
     names = [str(p.get("display_name") or "").strip() for p in people if str(p.get("display_name") or "").strip()]
@@ -422,7 +427,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
         """SELECT display_name, aliases, headline, sector, location, company_names,
                   last_touched, interaction_count
            FROM crm_people
-           WHERE display_name LIKE ? OR COALESCE(aliases,'') LIKE ?""",
+           WHERE """ + _ci("display_name") + " OR " + _ci("aliases"),
         (_like(s), _like(s)),
     ).fetchall()
     solid = []
@@ -445,7 +450,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
     companies = con.execute(
         """SELECT name, aliases, one_liner, sector, stage
            FROM crm_companies
-           WHERE name LIKE ? OR COALESCE(aliases,'') LIKE ?""",
+           WHERE """ + _ci("name") + " OR " + _ci("aliases"),
         (_like(s), _like(s)),
     ).fetchall()
     cos = []
@@ -474,9 +479,19 @@ def _match_seek(con, conditions: list[str]) -> list[dict]:
     params: list[Any] = []
     for term in useful:
         wheres.append(
-            "(COALESCE(sector,'') LIKE ? OR COALESCE(location,'') LIKE ? "
-            "OR COALESCE(headline,'') LIKE ? OR COALESCE(company_names,'') LIKE ? "
-            "OR COALESCE(aliases,'') LIKE ? OR COALESCE(display_name,'') LIKE ?)"
+            "("
+            + " OR ".join(
+                _ci(col)
+                for col in (
+                    "sector",
+                    "location",
+                    "headline",
+                    "company_names",
+                    "aliases",
+                    "display_name",
+                )
+            )
+            + ")"
         )
         params.extend([_like(term)] * 6)
     sql = (
