@@ -139,6 +139,20 @@ def ensure_crm_schema(con) -> None:
         "CREATE INDEX IF NOT EXISTS idx_crm_companies_name ON crm_companies(name)",
         "CREATE INDEX IF NOT EXISTS idx_crm_ix_date ON crm_interactions(date_start)",
         "CREATE INDEX IF NOT EXISTS idx_crm_takes_reviewed ON crm_takes(last_reviewed)",
+        f"""CREATE TABLE IF NOT EXISTS crm_field_changes(
+          id {pk},
+          entity_kind TEXT NOT NULL,
+          notion_id TEXT NOT NULL,
+          record_name TEXT,
+          field TEXT NOT NULL,
+          old_value TEXT,
+          new_value TEXT,
+          change_type TEXT NOT NULL,
+          source_edited_at TEXT,
+          created_at TEXT
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_crm_field_changes_time ON crm_field_changes(created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_crm_field_changes_notion ON crm_field_changes(notion_id, created_at)",
     ]
     for ddl in ddls:
         try:
@@ -649,7 +663,114 @@ def _props_snapshot(props: dict) -> dict:
     return out
 
 
+_CHANGE_SKIP = frozenset({"notion_id", "synced_at", "props_json", "last_edited_time"})
+_KIND_OF_TABLE = {
+    "crm_people": "people",
+    "crm_companies": "companies",
+    "crm_interactions": "interactions",
+    "crm_takes": "takes",
+}
+
+
+def _change_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _record_label(table: str, cols: dict[str, Any], prev: dict | None) -> str:
+    for key in ("display_name", "name", "title"):
+        cur = _change_text((cols or {}).get(key))
+        if cur:
+            return cur[:200]
+        if prev:
+            old = _change_text(prev.get(key))
+            if old:
+                return old[:200]
+    return ""
+
+
+def _write_field_change(
+    con,
+    *,
+    table: str,
+    notion_id: str,
+    record_name: str,
+    field: str,
+    old_value: str,
+    new_value: str,
+    change_type: str,
+    source_edited_at: str,
+) -> None:
+    con.execute(
+        """INSERT INTO crm_field_changes(
+             entity_kind, notion_id, record_name, field, old_value, new_value,
+             change_type, source_edited_at, created_at
+           ) VALUES (?,?,?,?,?,?,?,?,?)""",
+        (
+            _KIND_OF_TABLE.get(table, table),
+            notion_id,
+            record_name[:200],
+            field,
+            old_value[:2000],
+            new_value[:2000],
+            change_type,
+            (source_edited_at or "")[:40],
+            _now(),
+        ),
+    )
+
+
+def _log_field_changes(con, table: str, notion_id: str, cols: dict[str, Any]) -> None:
+    """对比已有行，记下字段旧值和新值。首次见到的非空字段记为 create。"""
+    if table not in _KIND_OF_TABLE:
+        return
+    ensure_crm_schema(con)
+    prev_row = con.execute(
+        f"SELECT * FROM {table} WHERE notion_id=?",
+        (notion_id,),
+    ).fetchone()
+    prev = dict(prev_row) if prev_row else None
+    label = _record_label(table, cols, prev)
+    edited = _change_text(cols.get("last_edited_time"))
+    fields = [k for k in cols.keys() if k not in _CHANGE_SKIP]
+    if prev is None:
+        for field in fields:
+            new = _change_text(cols.get(field))
+            if not new:
+                continue
+            _write_field_change(
+                con,
+                table=table,
+                notion_id=notion_id,
+                record_name=label,
+                field=field,
+                old_value="",
+                new_value=new,
+                change_type="create",
+                source_edited_at=edited,
+            )
+        return
+    for field in fields:
+        old = _change_text(prev.get(field))
+        new = _change_text(cols.get(field))
+        if old == new:
+            continue
+        _write_field_change(
+            con,
+            table=table,
+            notion_id=notion_id,
+            record_name=label,
+            field=field,
+            old_value=old,
+            new_value=new,
+            change_type="update",
+            source_edited_at=edited,
+        )
+
+
 def _upsert(con, table: str, notion_id: str, cols: dict[str, Any]) -> None:
+    _log_field_changes(con, table, notion_id, cols)
     cols = {**cols, "notion_id": notion_id, "synced_at": _now()}
     keys = list(cols.keys())
     placeholders = ",".join("?" for _ in keys)
@@ -828,9 +949,24 @@ def resolve_relation_names(con) -> dict[str, int]:
     }
     updated = {"people": 0, "interactions": 0, "takes": 0}
 
-    for r in con.execute("SELECT notion_id, company_ids_json FROM crm_people"):
+    for r in con.execute(
+        "SELECT notion_id, display_name, company_ids_json, company_names FROM crm_people"
+    ):
         ids = json.loads(r["company_ids_json"] or "[]")
         names = ", ".join(companies.get(i, "") for i in ids if companies.get(i))
+        old_names = _change_text(r["company_names"])
+        if old_names != names:
+            _write_field_change(
+                con,
+                table="crm_people",
+                notion_id=r["notion_id"],
+                record_name=_change_text(r["display_name"])[:200],
+                field="company_names",
+                old_value=old_names,
+                new_value=names,
+                change_type="update" if old_names else "create",
+                source_edited_at="",
+            )
         con.execute("UPDATE crm_people SET company_names=? WHERE notion_id=?", (names, r["notion_id"]))
         updated["people"] += 1
 

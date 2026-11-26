@@ -64,6 +64,43 @@ def test_ensure_schema_and_upsert(crm_db):
         ("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",),
     ).fetchone()
     assert row["display_name"] == "测试人"
+    created = con.execute(
+        "SELECT field, old_value, new_value, change_type FROM crm_field_changes WHERE field='headline'"
+    ).fetchone()
+    assert created["change_type"] == "create"
+    assert created["old_value"] in ("", None)
+    assert created["new_value"] == "CEO"
+
+    notion_crm._upsert(
+        con,
+        "crm_people",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        {
+            "display_name": "测试人",
+            "aliases": "",
+            "headline": "CTO",
+            "company_ids_json": "[]",
+            "company_names": "",
+            "sector": "AI",
+            "location": "SF",
+            "email": "",
+            "wechat": "",
+            "linkedin": "",
+            "interaction_ids_json": "[]",
+            "take_ids_json": "[]",
+            "interaction_count": "1",
+            "last_touched": "2026-09-01",
+            "props_json": "{}",
+            "last_edited_time": "2026-11-20T00:00:00.000Z",
+        },
+    )
+    db.commit_retry(con)
+    changed = con.execute(
+        """SELECT old_value, new_value, change_type FROM crm_field_changes
+           WHERE field='headline' AND change_type='update'"""
+    ).fetchone()
+    assert changed["old_value"] == "CEO"
+    assert changed["new_value"] == "CTO"
 
 
 def test_resolve_relation_names(crm_db):
@@ -113,6 +150,12 @@ def test_resolve_relation_names(crm_db):
     notion_crm.resolve_relation_names(con)
     row = con.execute("SELECT company_names FROM crm_people WHERE notion_id=?", (pid,)).fetchone()
     assert row["company_names"] == "Acme"
+    link = con.execute(
+        """SELECT old_value, new_value, field FROM crm_field_changes
+           WHERE notion_id=? AND field='company_names'""",
+        (pid,),
+    ).fetchone()
+    assert link["new_value"] == "Acme"
 
 
 def test_page_to_person_fields():
