@@ -476,7 +476,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
 
 def _match_seek(con, conditions: list[str]) -> list[dict]:
     useful = _useful_conditions(conditions)
-    groups = _lexical_groups(useful)
+    groups = _lexical_groups(con, useful)
     if not groups:
         return []
     wheres = []
@@ -631,9 +631,11 @@ _DIRECTION_SYSTEM = """只看当前消息，不要从上下文借方向。
 conditions 只填方向在当前消息里的原词，不要整句，不要「也行」「相关的」这种接话。
 没有新方向时 has_direction 为 false，conditions 为空。"""
 
-_VARIANT_SYSTEM = """把已经确定的寻找方向写成英文 CRM 档案里会用的短词。
-输入是 JSON 字符串数组。只输出 {"variants":{"原词":["english"]}}。
-每个原词只做它自己的英文说法，不要换成另一个行业，每个最多 4 个词。"""
+_VARIANT_SYSTEM = """下面这些英文词来自 CRM 档案。为每个中文方向只选同一个方向的词。
+输入 JSON：{"directions":[],"crm_english":[]}。只输出 {"variants":{"原词":["从 crm_english 里选的词"]}}。
+不能选列表以外的词，不能换成另一个行业。每个方向最多 4 个。"""
+
+_LATIN = re.compile(r"[A-Z]{2}|[A-Za-z][A-Za-z0-9+\-]{2,}")
 
 
 def _shorten_phrase(term: str) -> list[str]:
@@ -671,15 +673,47 @@ def _direction_conditions(text: str) -> list[str]:
     return _grounded_conditions(_parse_conditions(data.get("conditions")), text)
 
 
-def _expand_languages(conds: list[str]) -> dict:
-    """同一方向的英文短词。键必须是传入的原词。"""
+def _corpus_labels(con) -> list[str]:
+    """档案里真实出现过的英文词。赛道在前，中文方向只能对上这些词。"""
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def take(sql: str) -> None:
+        try:
+            rows = con.execute(sql).fetchall()
+        except Exception:
+            return
+        for row in rows:
+            for value in list(row):
+                for tok in _LATIN.findall(str(value or "")):
+                    key = tok.lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    ordered.append(key)
+
+    for sql in (
+        "SELECT sector FROM crm_people",
+        "SELECT sector FROM crm_companies",
+    ):
+        take(sql)
+    for sql in (
+        "SELECT headline, company_names, aliases, display_name, location FROM crm_people",
+        "SELECT name, aliases, one_liner FROM crm_companies",
+    ):
+        take(sql)
+    return ordered
+
+
+def _expand_languages(conds: list[str], labels: list[str] | None = None) -> dict:
+    """同一方向的英文短词。只能从档案里已经出现的词里选。"""
     from . import llm
 
     if not conds:
         return {}
     data = llm.call(
         _VARIANT_SYSTEM,
-        json.dumps(conds, ensure_ascii=False),
+        json.dumps({"directions": conds, "crm_english": labels or []}, ensure_ascii=False),
         max_tokens=400,
         json_mode=True,
         task="default",
@@ -690,8 +724,8 @@ def _expand_languages(conds: list[str]) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _lexical_groups(conds: list[str]) -> list[list[str]]:
-    """每个方向一组。组内是中文短词和英文短词，彼此或匹配。"""
+def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
+    """每个方向一组。组内是中文短词，以及档案里确实有的英文短词。"""
     groups = [_shorten_phrase(c) for c in conds]
     groups = [g for g in groups if g]
     seeds: list[str] = []
@@ -700,7 +734,14 @@ def _lexical_groups(conds: list[str]) -> list[list[str]]:
             if token not in seeds:
                 seeds.append(token)
     try:
-        extra = _expand_languages(seeds) or {}
+        labels = _corpus_labels(con)
+    except Exception:
+        log.warning("group_link corpus labels failed", exc_info=True)
+        labels = []
+    known = set(labels)
+    shown = labels[:400]
+    try:
+        extra = _expand_languages(seeds, shown) or {}
     except Exception:
         log.warning("group_link language expand failed", exc_info=True)
         extra = {}
@@ -716,7 +757,12 @@ def _lexical_groups(conds: list[str]) -> list[list[str]]:
                 continue
             for val in vals:
                 token = str(val or "").strip()
-                if token and 2 <= len(token) <= 40 and token not in group:
+                if (
+                    token
+                    and 2 <= len(token) <= 40
+                    and token.lower() in known
+                    and token not in group
+                ):
                     group.append(token)
     return groups
 

@@ -10,7 +10,7 @@ from app import group_link
 
 @pytest.fixture(autouse=True)
 def _no_live_llm(monkeypatch):
-    monkeypatch.setattr(group_link, "_expand_languages", lambda conds: {})
+    monkeypatch.setattr(group_link, "_expand_languages", lambda conds, labels=None: {})
     monkeypatch.setattr(group_link, "_direction_conditions", lambda text: [])
 
 
@@ -398,7 +398,7 @@ def test_chinese_direction_matches_english_sector(monkeypatch):
     monkeypatch.setattr(
         group_link,
         "_expand_languages",
-        lambda conds: {"软件": ["software"]} if "软件" in conds else {},
+        lambda conds, labels=None: {"软件": ["software", "notaword"]} if "软件" in conds else {},
     )
     con = _con()
     con.execute(
@@ -429,7 +429,7 @@ def test_new_direction_is_not_tied_to_previous_person(monkeypatch):
     monkeypatch.setattr(
         group_link,
         "_expand_languages",
-        lambda conds: {"AI": ["AI"]} if "AI" in conds else {},
+        lambda conds, labels=None: {"AI": ["AI"]} if "AI" in conds else {},
     )
     con = _con()
     con.execute(
