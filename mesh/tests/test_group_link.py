@@ -201,13 +201,13 @@ def test_echo_named_and_seek_zero():
         {
             "kind": "seek",
             "status": "none",
-            "reason": "CRM 没有符合条件且有内容的人",
+            "reason": "CRM 没有符合条件的人",
             "quote": "有没有海外做硬件的人",
             "conditions_json": '["海外", "硬件"]',
         },
         [],
     )
-    assert "按「海外」「硬件」" in empty
+    assert "现在没有同时符合的人" in empty
     assert empty.endswith("测试记录")
     assert "14 天" not in empty
 
@@ -342,6 +342,46 @@ def test_named_match_ignores_case():
     assert out["status"] == "matched"
     name = con.execute("SELECT crm_name FROM group_link_candidates").fetchone()["crm_name"]
     assert name == "Minimax"
+
+
+def test_named_keeps_archive_without_details():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name, one_liner, sector, stage) VALUES (?,?,?,?)",
+        ("Minimax", "", "", ""),
+    )
+    con.execute(
+        "INSERT INTO crm_companies(name, one_liner) VALUES (?,?)",
+        ("某基金 (Early MiniMax & Kimi)", "投早期"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name) VALUES (?)",
+        ("空档案的人",),
+    )
+    company = _msg(con, "MiniMax 近期是不是有模型？", mid=1)
+    out = group_link.process_message(
+        con,
+        company,
+        classify=lambda *a: {"kind": "named", "quote": "MiniMax", "surface": "MiniMax"},
+    )
+    assert out["status"] == "matched"
+    fact = con.execute(
+        "SELECT crm_name, fact FROM group_link_candidates WHERE log_id=1"
+    ).fetchone()
+    assert fact["crm_name"] == "Minimax"
+    assert "还没有赛道、阶段或介绍" in fact["fact"]
+
+    person = _msg(con, "空档案的人是谁", mid=2)
+    named = group_link.process_message(
+        con,
+        person,
+        classify=lambda *a: {"kind": "named", "quote": "空档案的人", "surface": "空档案的人"},
+    )
+    assert named["status"] == "matched"
+    person_fact = con.execute(
+        "SELECT fact FROM group_link_candidates WHERE log_id=2"
+    ).fetchone()["fact"]
+    assert "还没有沟通记录" in person_fact
 
 
 def test_deliver_replies_once(monkeypatch):

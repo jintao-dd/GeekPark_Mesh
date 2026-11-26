@@ -381,6 +381,8 @@ def _company_brief(con, company: dict) -> str:
         bits.append(one)
     if bits:
         sentence += "，".join(bits) + "。"
+    else:
+        sentence += "档案里还没有赛道、阶段或介绍。"
     people = _safe_rows(
         con,
         """SELECT display_name, headline FROM crm_people
@@ -405,15 +407,23 @@ def _is_colleague(con, chat_id: str, name: str) -> bool:
     return bool(rows)
 
 
-def _has_substance_person(row: dict) -> bool:
-    if str(row.get("headline") or "").strip():
-        return True
-    if str(row.get("last_touched") or "").strip():
-        return True
-    try:
-        return int(row.get("interaction_count") or 0) > 0
-    except (TypeError, ValueError):
-        return bool(str(row.get("interaction_count") or "").strip() not in ("", "0"))
+def _name_exact(row: dict, surface: str, field: str) -> bool:
+    target = (surface or "").strip().lower()
+    if not target:
+        return False
+    if field == "aliases":
+        return any(
+            piece.strip().lower() == target
+            for piece in re.split(r"[,，/、|]", str(row.get("aliases") or ""))
+            if piece.strip()
+        )
+    return str(row.get(field) or "").strip().lower() == target
+
+
+def _prefer_exact(rows: list[dict], surface: str, fields: tuple[str, ...]) -> list[dict]:
+    """全名或整个别名对上时，不用名字里只是带了这几个字的其他档案。"""
+    exact = [row for row in rows if any(_name_exact(row, surface, field) for field in fields)]
+    return exact or rows
 
 
 def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dict], str]:
@@ -430,11 +440,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
            WHERE """ + _ci("display_name") + " OR " + _ci("aliases"),
         (_like(s), _like(s)),
     ).fetchall()
-    solid = []
-    for r in people:
-        d = dict(r)
-        if _has_substance_person(d):
-            solid.append(d)
+    solid = _prefer_exact([dict(r) for r in people], s, ("display_name", "aliases"))
     if len(solid) == 1:
         p = solid[0]
         if _is_colleague(con, chat_id, str(p.get("display_name") or "")):
@@ -453,11 +459,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
            WHERE """ + _ci("name") + " OR " + _ci("aliases"),
         (_like(s), _like(s)),
     ).fetchall()
-    cos = []
-    for r in companies:
-        d = dict(r)
-        if str(d.get("one_liner") or d.get("sector") or d.get("stage") or "").strip():
-            cos.append(d)
+    cos = _prefer_exact([dict(r) for r in companies], s, ("name", "aliases"))
     if len(cos) == 1:
         c = cos[0]
         return "matched", [{
@@ -468,7 +470,7 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
         }], ""
     if len(cos) > 1:
         return "held", [], "公司重名，不自动推"
-    return "held", [], "CRM 没有唯一且有内容的对应"
+    return "held", [], "CRM 没有唯一对应"
 
 
 def _match_seek(con, conditions: list[str]) -> list[dict]:
@@ -504,8 +506,6 @@ def _match_seek(con, conditions: list[str]) -> list[dict]:
     hits = []
     for r in con.execute(sql, tuple(params)).fetchall():
         d = dict(r)
-        if not _has_substance_person(d):
-            continue
         hits.append({
             "crm_kind": "person",
             "crm_name": d.get("display_name") or "",
@@ -727,7 +727,7 @@ def process_message(
         _save_judgment(
             con, row, kind="seek", quote=quote, surface="", conditions=conditions,
             note=note, status="matched" if hits else "none",
-            reason="" if hits else "CRM 没有符合条件且有内容的人",
+            reason="" if hits else "CRM 没有符合条件的人",
         )
         _save_demand(con, row, conditions, quote)
         if hits:
@@ -758,7 +758,7 @@ def process_message(
     if not hits:
         _save_judgment(
             con, row, kind="named", quote=quote, surface=surfaces[0], conditions=[],
-            note=note, status="held", reason=held_reason or "CRM 没有唯一且有内容的对应",
+            note=note, status="held", reason=held_reason or "CRM 没有唯一对应",
         )
         con.commit()
         return {"status": "held", "kind": "named", "n": 0, "reason": held_reason}
@@ -847,7 +847,8 @@ _HELD_LINE = {
     "指称不在当前消息里": "这个称呼不在你刚发的这句里，所以没有拿前面的话去匹配。",
     "同名多条，不自动推": "有多条都像，不自动选。",
     "公司重名，不自动推": "有多家公司都像，不自动选。",
-    "CRM 没有唯一且有内容的对应": "CRM 里没有唯一、而且有头衔或沟通记录的对应。外号不会被猜成某个真人。",
+    "CRM 没有唯一对应": "CRM 里没有对得上的唯一记录。外号不会被猜成某个真人。",
+    "CRM 没有唯一且有内容的对应": "CRM 里没有对得上的唯一记录。外号不会被猜成某个真人。",
     "指称太短": "这个称呼太短，没有自动对上。",
     "这是群里的同事": "这是群里的同事，不把同事档案当外部联系人发出来。",
 }
@@ -881,7 +882,7 @@ def should_echo(judgment: dict) -> bool:
         return True
     if kind == "seek" and status == "matched":
         return True
-    if kind == "seek" and reason == "CRM 没有符合条件且有内容的人":
+    if kind == "seek" and reason in ("CRM 没有符合条件的人", "CRM 没有符合条件且有内容的人"):
         return True
     if status == "held" and reason in ("原句不在当前消息里", "指称不在当前消息里"):
         return True
@@ -983,7 +984,7 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
         if quote:
             lines.append(f"你说：「{quote}」")
         if joined:
-            lines.append(f"按「{joined}」一起看，现在没有同时符合、而且档案里有内容的人。")
+            lines.append(f"按「{joined}」一起看，现在没有同时符合的人。")
         lines.append(_FOOT)
     else:
         return ""
