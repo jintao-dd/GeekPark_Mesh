@@ -190,25 +190,141 @@ def test_echo_named_and_seek_zero():
             "surface": "Ted Xiao",
             "quote": "有没有人认识 Ted Xiao？",
         },
-        [{"crm_name": "Ted Xiao", "fact": "United States · Founding Member"}],
+        [{"crm_name": "Ted Xiao", "fact": "Ted Xiao，也叫 tedxiao。Prometheus 的 Founding Member。还没有沟通记录。"}],
     )
     assert named.startswith("群联动 · 点名")
-    assert "United States" in named
-    assert "没有私聊同事" in named
+    assert "还没有沟通记录" in named
+    assert named.endswith("测试记录")
+    assert "没有私聊" not in named
+    assert "14 天" not in named
     empty = group_link.render_echo(
         {
             "kind": "seek",
             "status": "none",
             "reason": "CRM 没有符合条件且有内容的人",
-            "quote": "有人能对接上吗",
-            "conditions_json": '["机器人"]',
+            "quote": "有没有海外做硬件的人",
+            "conditions_json": '["海外", "硬件"]',
         },
         [],
-        text="有人能对接上吗",
     )
-    assert "按「机器人」" in empty
-    assert "需求先留 14 天" in empty
-    assert "来自前面的对话" in empty
+    assert "按「海外」「硬件」" in empty
+    assert empty.endswith("测试记录")
+    assert "14 天" not in empty
+
+
+def test_seek_drops_conditions_not_in_message():
+    con = _con()
+    row = _msg(con, "有人能对接上吗")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {
+            "kind": "seek",
+            "quote": "有人能对接上吗",
+            "conditions": ["机器人"],
+        },
+    )
+    assert out["status"] == "none"
+    assert out["reason"] == "没有可检索的方向" if "reason" in out else True
+    saved = con.execute("SELECT reason FROM group_link_judgments").fetchone()
+    assert saved["reason"] == "没有可检索的方向"
+
+
+def test_continue_intro_stays_on_last_person():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, aliases, headline, company_names) VALUES (?,?,?,?)",
+        ("Ted Xiao", "tedxiao", "Founding Member of Technical Staff", "Prometheus"),
+    )
+    first = _msg(con, "有没有人认识 Ted Xiao？", mid=1)
+    group_link.process_message(
+        con,
+        first,
+        classify=lambda *a: {"kind": "named", "quote": "Ted Xiao", "surface": "Ted Xiao"},
+    )
+    second = _msg(con, "有人能对接上吗", mid=2)
+    out = group_link.process_message(
+        con,
+        second,
+        classify=lambda *a: {
+            "kind": "continue",
+            "quote": "有人能对接上吗",
+            "continue_as": "intro",
+            "conditions": ["机器人"],
+        },
+    )
+    assert out["kind"] == "continue"
+    assert out["reason"] == "intro"
+    saved = con.execute(
+        "SELECT surface, reason FROM group_link_judgments WHERE log_id=2"
+    ).fetchone()
+    assert saved["surface"] == "Ted Xiao"
+    text = group_link.render_echo(
+        {"kind": "continue", "status": "matched", "reason": "intro", "surface": "Ted Xiao"},
+        [{"crm_name": "Ted Xiao"}],
+    )
+    assert "不是再找一批人" in text
+    assert text.endswith("测试记录")
+
+
+def test_named_brief_and_repeat():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name, sector, stage, one_liner) VALUES (?,?,?,?)",
+        ("Prometheus", "机器人", "种子", "做机器人基础模型"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, aliases, headline, company_names, location) VALUES (?,?,?,?,?)",
+        ("Ted Xiao", "tedxiao", "Founding Member", "Prometheus", "United States"),
+    )
+    first = _msg(con, "有没有人认识 Ted Xiao？", mid=1)
+    out = group_link.process_message(
+        con,
+        first,
+        classify=lambda *a: {"kind": "named", "quote": "Ted Xiao", "surface": "Ted Xiao"},
+    )
+    assert out["status"] == "matched"
+    fact = con.execute("SELECT fact FROM group_link_candidates WHERE log_id=1").fetchone()["fact"]
+    assert "也叫 tedxiao" in fact
+    assert "做机器人基础模型" in fact
+    assert "还没有沟通记录" in fact
+    assert "United States" in fact
+    second = _msg(con, "再问一次 Ted Xiao", mid=2)
+    again = group_link.process_message(
+        con,
+        second,
+        classify=lambda *a: {"kind": "named", "quote": "Ted Xiao", "surface": "Ted Xiao"},
+    )
+    assert again["reason"] == "repeat"
+    text = group_link.render_echo(
+        {"kind": "named", "status": "matched", "reason": "repeat", "surface": "Ted Xiao"},
+        [{"crm_name": "Ted Xiao", "why": "repeat"}],
+    )
+    assert "还是 Ted Xiao" in text
+
+
+def test_two_surfaces():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline, company_names) VALUES (?,?,?)",
+        ("Ted Xiao", "工程师", "Prometheus"),
+    )
+    con.execute(
+        "INSERT INTO crm_companies(name, sector, one_liner) VALUES (?,?,?)",
+        ("Hark", "硬件", "做硬件"),
+    )
+    row = _msg(con, "Ted Xiao 和 Hark 都怎么样")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {
+            "kind": "named",
+            "quote": "Ted Xiao 和 Hark",
+            "surfaces": ["Ted Xiao", "Hark"],
+        },
+    )
+    assert out["status"] == "matched"
+    assert out["n"] == 2
 
 
 def test_deliver_replies_once(monkeypatch):

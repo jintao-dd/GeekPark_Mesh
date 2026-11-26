@@ -199,14 +199,16 @@ def load_context(con, row: dict) -> list[dict]:
             (chat_id, thread_id, thread_id, thread_id, log_id),
         ).fetchall():
             _add(r)
+        out.sort(key=lambda d: int(d["id"]))
+        return out[-6:]
     for r in con.execute(
         "SELECT id, speaker_name, text FROM feishu_group_msg_log "
-        "WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT 6",
+        "WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT 3",
         (chat_id, log_id),
     ).fetchall():
         _add(r)
     out.sort(key=lambda d: int(d["id"]))
-    return out[-8:]
+    return out[-3:]
 
 
 def _context_block(rows: list[dict]) -> str:
@@ -219,17 +221,18 @@ def _context_block(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-_SYSTEM = """你是极客公园 Mesh 的群消息分类器。只判断「当前消息」，上下文只用来理解它。
+_SYSTEM = """你是极客公园 Mesh 的群消息分类器。只判断「当前消息」，上下文只用来理解指代。
 输出一个 JSON 对象，不要其它文字：
-{"kind":"seek|named|none","quote":"","surface":"","conditions":[],"context_note":""}
+{"kind":"seek|named|continue|none","quote":"","surface":"","surfaces":[],"conditions":[],"continue_as":"","context_note":""}
 
-kind=seek：当前消息是在找某一类人对接或要推荐（可结合上下文补全条件）。
-kind=named：当前消息点到了一个具体的人或公司，包括外号。surface 填这个原词。
-kind=none：普通聊天，或只说「有没有人」但没有任何方向。
+kind=named：当前消息里点到了具体的人或公司，包括外号。surface 填其中一个原词。点到多个时，surfaces 里逐个填写当前消息中的原词。
+kind=seek：当前消息自己写出了要找的方向（行业、地区、身份）。conditions 每一项都必须是当前消息里的原词。不能从更早的闲聊、内部团队猜测里借方向。
+kind=continue：当前消息自己没有新的人名、公司名或新方向，只是在接上一条已经对上的人或公司。例如还在问同一个人、问有没有同事能对接他、问「这样的人」。continue_as 取 same、intro、similar 之一。
+same：还是上一个对象。intro：在问同事能不能对接上一个对象，不是再搜一批新人。similar：要找和上一个对象同类的人。
+kind=none：普通聊天、内部团队猜测、或只说「有没有人」但没有任何方向。
 
 quote 必须是当前消息里的连续原文。
-conditions 只在 seek 时填写，每项是一个可检索条件（方向、地区、身份），例如「Agentic AI」「海外」「硬件」。
-不要猜测行业或融资轮次。不要把外号解释成某个真人。"""
+不要猜测行业或融资轮次。不要把外号解释成某个真人。不要把「我们的某个团队」当成 CRM 里的行业。"""
 
 
 def classify_with_llm(text: str, context: str) -> dict:
@@ -253,6 +256,150 @@ def _person_fact(row: dict) -> str:
     return fact[:240]
 
 
+def _safe_rows(con, sql: str, params: tuple) -> list[dict]:
+    try:
+        return [dict(r) for r in con.execute(sql, params).fetchall()]
+    except Exception:
+        return []
+
+
+def _first_name(raw: str) -> str:
+    text = (raw or "").replace("，", ",").replace("、", ",")
+    return text.split(",")[0].strip()
+
+
+def _alias_note(display_name: str, aliases: str) -> str:
+    base = (display_name or "").strip().lower()
+    parts = []
+    for piece in re.split(r"[,，/、|]", aliases or ""):
+        name = piece.strip()
+        if name and name.lower() != base and name not in parts:
+            parts.append(name)
+    return "、".join(parts[:3])
+
+
+def _company_row(con, company_names: str) -> dict:
+    name = _first_name(company_names)
+    if not name:
+        return {}
+    rows = _safe_rows(
+        con,
+        """SELECT name, one_liner, sector, stage FROM crm_companies
+           WHERE name=? OR COALESCE(aliases,'') LIKE ? LIMIT 1""",
+        (name, _like(name)),
+    )
+    return rows[0] if rows else {}
+
+
+def _person_brief(con, person: dict) -> str:
+    """点名回复用的档案简介。不含邮箱、微信、LinkedIn。"""
+    display = str(person.get("display_name") or "").strip()
+    alias = _alias_note(display, str(person.get("aliases") or ""))
+    headline = str(person.get("headline") or "").strip()
+    company = _first_name(str(person.get("company_names") or ""))
+    sector = str(person.get("sector") or "").strip()
+    location = str(person.get("location") or "").strip()
+    who = display or "这个人"
+    if alias:
+        who += f"，也叫 {alias}"
+    role = headline
+    if company and company.lower() not in role.lower():
+        role = f"{company} 的 {role}" if role else f"在 {company}"
+    bits = [role] if role else []
+    if location:
+        bits.append(f"人在 {location}")
+    sentence = who + "。"
+    if bits:
+        sentence += "，".join(bits) + "。"
+    comp = _company_row(con, company)
+    extra = []
+    comp_sector = str(comp.get("sector") or "").strip()
+    if comp_sector and comp_sector != sector:
+        extra.append(f"赛道 {comp_sector}")
+    elif sector:
+        extra.append(f"赛道 {sector}")
+    stage = str(comp.get("stage") or "").strip()
+    if stage:
+        extra.append(f"阶段 {stage}")
+    one = str(comp.get("one_liner") or "").strip()
+    if one:
+        extra.append(one)
+    if extra:
+        sentence += "公司：" + "，".join(extra) + "。"
+    talks = _safe_rows(
+        con,
+        """SELECT title, date_start FROM crm_interactions
+           WHERE COALESCE(people_names,'') LIKE ?
+           ORDER BY date_start DESC LIMIT 3""",
+        (_like(display),),
+    ) if display else []
+    if talks:
+        shown = []
+        for t in talks:
+            title = str(t.get("title") or "").strip()
+            if not title:
+                continue
+            day = str(t.get("date_start") or "")[:10]
+            shown.append(f"{day} {title}".strip())
+        sentence += "最近沟通：" + "；".join(shown) + "。" if shown else "还没有沟通记录。"
+    else:
+        sentence += "还没有沟通记录。"
+    takes = _safe_rows(
+        con,
+        """SELECT name, verdict FROM crm_takes
+           WHERE COALESCE(person_names,'') LIKE ? LIMIT 2""",
+        (_like(display),),
+    ) if display else []
+    notes = []
+    for t in takes:
+        verdict = str(t.get("verdict") or "").strip()
+        label = str(t.get("name") or "").strip()
+        if verdict or label:
+            notes.append(verdict or label)
+    if notes:
+        sentence += "判断：" + "；".join(notes) + "。"
+    return sentence[:800]
+
+
+def _company_brief(con, company: dict) -> str:
+    name = str(company.get("name") or "").strip()
+    sentence = (name or "这家公司") + "。"
+    bits = []
+    sector = str(company.get("sector") or "").strip()
+    stage = str(company.get("stage") or "").strip()
+    one = str(company.get("one_liner") or "").strip()
+    if sector:
+        bits.append(f"赛道 {sector}")
+    if stage:
+        bits.append(f"阶段 {stage}")
+    if one:
+        bits.append(one)
+    if bits:
+        sentence += "，".join(bits) + "。"
+    people = _safe_rows(
+        con,
+        """SELECT display_name, headline FROM crm_people
+           WHERE COALESCE(company_names,'') LIKE ? LIMIT 5""",
+        (_like(name),),
+    ) if name else []
+    names = [str(p.get("display_name") or "").strip() for p in people if str(p.get("display_name") or "").strip()]
+    if names:
+        sentence += "档案里的相关的人：" + "、".join(names) + "。"
+    return sentence[:800]
+
+
+def _is_colleague(con, chat_id: str, name: str) -> bool:
+    if not chat_id or not name:
+        return False
+    rows = _safe_rows(
+        con,
+        """SELECT 1 AS ok FROM feishu_chat_roster
+           WHERE chat_id=? AND display_name=? LIMIT 1""",
+        (chat_id, name),
+    )
+    return bool(rows)
+
+
 def _has_substance_person(row: dict) -> bool:
     if str(row.get("headline") or "").strip():
         return True
@@ -264,11 +411,13 @@ def _has_substance_person(row: dict) -> bool:
         return bool(str(row.get("interaction_count") or "").strip() not in ("", "0"))
 
 
-def _match_named(con, surface: str) -> tuple[str, list[dict], str]:
+def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dict], str]:
     """返回 status, hits, reason。hits 元素含 crm_kind/name/fact。"""
     s = (surface or "").strip()
     if len(s) < 2:
         return "held", [], "指称太短"
+    if _is_colleague(con, chat_id, s):
+        return "held", [], "这是群里的同事"
     people = con.execute(
         """SELECT display_name, aliases, headline, sector, location, company_names,
                   last_touched, interaction_count
@@ -283,10 +432,12 @@ def _match_named(con, surface: str) -> tuple[str, list[dict], str]:
             solid.append(d)
     if len(solid) == 1:
         p = solid[0]
+        if _is_colleague(con, chat_id, str(p.get("display_name") or "")):
+            return "held", [], "这是群里的同事"
         return "matched", [{
             "crm_kind": "person",
             "crm_name": p.get("display_name") or "",
-            "fact": _person_fact(p),
+            "fact": _person_brief(con, p),
             "why": f"点名「{s}」对上 CRM 人物",
         }], ""
     if len(solid) > 1:
@@ -304,13 +455,10 @@ def _match_named(con, surface: str) -> tuple[str, list[dict], str]:
             cos.append(d)
     if len(cos) == 1:
         c = cos[0]
-        fact = " · ".join(
-            x for x in (c.get("sector") or "", c.get("stage") or "", c.get("one_liner") or "") if str(x).strip()
-        )
         return "matched", [{
             "crm_kind": "company",
             "crm_name": c.get("name") or "",
-            "fact": fact[:240],
+            "fact": _company_brief(con, c),
             "why": f"点名「{s}」对上 CRM 公司",
         }], ""
     if len(cos) > 1:
@@ -422,6 +570,62 @@ def _save_demand(con, row: dict, conditions: list[str], quote: str) -> None:
     )
 
 
+def _last_topic(con, row: dict) -> dict | None:
+    chat_id = str(row.get("chat_id") or "")
+    log_id = int(row.get("id") or 0)
+    if not chat_id:
+        return None
+    found = con.execute(
+        """SELECT * FROM group_link_judgments
+           WHERE chat_id=? AND log_id<? AND status='matched'
+             AND kind IN ('named','seek','continue')
+           ORDER BY log_id DESC LIMIT 1""",
+        (chat_id, log_id),
+    ).fetchone()
+    return dict(found) if found else None
+
+
+def _topic_name(con, topic: dict) -> str:
+    surface = str(topic.get("surface") or "").strip()
+    if surface:
+        return surface
+    hit = con.execute(
+        "SELECT crm_name FROM group_link_candidates WHERE log_id=? ORDER BY id LIMIT 1",
+        (int(topic["log_id"]),),
+    ).fetchone()
+    if not hit:
+        return ""
+    return str(dict(hit).get("crm_name") or "").strip()
+
+
+def _parse_surfaces(judged: dict, text: str) -> list[str]:
+    raw = judged.get("surfaces")
+    if not isinstance(raw, list) or not raw:
+        one = str(judged.get("surface") or "").strip()
+        raw = [one] if one else []
+    out: list[str] = []
+    for item in raw:
+        name = str(item or "").strip()
+        if name and _in_text(name, text) and name not in out:
+            out.append(name)
+    return out
+
+
+def _grounded_conditions(conds: list[str], text: str) -> list[str]:
+    return [c for c in _useful_conditions(conds) if _in_text(c, text)]
+
+
+def _similar_terms(person: dict) -> list[str]:
+    terms = []
+    sector = str(person.get("sector") or "").strip()
+    company = _first_name(str(person.get("company_names") or ""))
+    if sector:
+        terms.append(sector)
+    if company and company not in terms:
+        terms.append(company)
+    return terms
+
+
 def process_message(
     con,
     row: dict,
@@ -448,9 +652,13 @@ def process_message(
         return {"status": "skipped", "reason": "dup"}
 
     ctx_rows = load_context(con, row)
+    topic = _last_topic(con, row)
+    ctx = _context_block(ctx_rows)
+    if topic:
+        ctx = f"上一条对上的对象：{_topic_name(con, topic) or '（未记下名字）'}。\n{ctx}"
     clf = classify or classify_with_llm
     try:
-        judged = clf(text, _context_block(ctx_rows)) or {}
+        judged = clf(text, ctx) or {}
     except Exception as e:
         log.warning("group_link classify failed log=%s: %s", row.get("id"), e)
         _save_judgment(
@@ -461,12 +669,15 @@ def process_message(
         return {"status": "held", "reason": "classify_error"}
 
     kind = str(judged.get("kind") or "none").strip().lower()
-    if kind not in ("seek", "named", "none"):
+    if kind not in ("seek", "named", "continue", "none"):
         kind = "none"
     quote = str(judged.get("quote") or "").strip()
     surface = str(judged.get("surface") or "").strip()
-    conditions = _parse_conditions(judged.get("conditions"))
+    conditions = _grounded_conditions(_parse_conditions(judged.get("conditions")), text)
     note = str(judged.get("context_note") or "").strip()
+    continue_as = str(judged.get("continue_as") or "").strip().lower()
+    if continue_as not in ("same", "intro", "similar"):
+        continue_as = "same"
 
     if kind == "none":
         _save_judgment(
@@ -484,43 +695,136 @@ def process_message(
         con.commit()
         return {"status": "held", "reason": "quote"}
 
+    if kind == "continue":
+        return _finish_continue(
+            con, row, quote=quote, note=note, continue_as=continue_as, topic=topic,
+        )
+
     if kind == "seek":
-        useful = _useful_conditions(conditions)
-        if not useful:
+        if not conditions:
             _save_judgment(
-                con, row, kind="seek", quote=quote, surface="", conditions=conditions,
+                con, row, kind="seek", quote=quote, surface="", conditions=[],
                 note=note, status="none", reason="没有可检索的方向",
             )
             con.commit()
             return {"status": "none", "kind": "seek"}
-        hits = _match_seek(con, useful)
+        hits = _match_seek(con, conditions)
         _save_judgment(
-            con, row, kind="seek", quote=quote, surface="", conditions=useful,
+            con, row, kind="seek", quote=quote, surface="", conditions=conditions,
             note=note, status="matched" if hits else "none",
             reason="" if hits else "CRM 没有符合条件且有内容的人",
         )
-        _save_demand(con, row, useful, quote)
+        _save_demand(con, row, conditions, quote)
         if hits:
             _save_candidates(con, row, "seek", hits)
         con.commit()
         return {"status": "matched" if hits else "none", "kind": "seek", "n": len(hits)}
 
-    if not _in_text(surface, text):
+    surfaces = _parse_surfaces(judged, text)
+    if not surfaces:
         _save_judgment(
             con, row, kind="named", quote=quote, surface=surface, conditions=[],
             note=note, status="held", reason="指称不在当前消息里",
         )
         con.commit()
         return {"status": "held", "reason": "surface"}
-    status, hits, reason = _match_named(con, surface)
+    hits: list[dict] = []
+    held_reason = ""
+    for name in surfaces:
+        status, found, reason = _match_named(con, name, chat_id=str(row.get("chat_id") or ""))
+        if status == "matched":
+            for hit in found:
+                if _same_as_last(con, topic, hit.get("crm_name") or ""):
+                    hit["why"] = "repeat"
+                    hit["fact"] = ""
+            hits.extend(found)
+        elif not held_reason:
+            held_reason = reason
+    if not hits:
+        _save_judgment(
+            con, row, kind="named", quote=quote, surface=surfaces[0], conditions=[],
+            note=note, status="held", reason=held_reason or "CRM 没有唯一且有内容的对应",
+        )
+        con.commit()
+        return {"status": "held", "kind": "named", "n": 0, "reason": held_reason}
+    reason = "repeat" if hits and all(h.get("why") == "repeat" for h in hits) else held_reason
     _save_judgment(
-        con, row, kind="named", quote=quote, surface=surface, conditions=[],
-        note=note, status=status, reason=reason,
+        con, row, kind="named", quote=quote, surface="、".join(surfaces), conditions=[],
+        note=note, status="matched", reason=reason,
     )
-    if status == "matched":
-        _save_candidates(con, row, "named", hits)
+    _save_candidates(con, row, "named", hits)
     con.commit()
-    return {"status": status, "kind": "named", "n": len(hits), "reason": reason}
+    return {"status": "matched", "kind": "named", "n": len(hits), "reason": reason}
+
+
+def _same_as_last(con, topic: dict | None, name: str) -> bool:
+    if not topic or not name:
+        return False
+    if str(topic.get("surface") or "").strip() == name:
+        return True
+    return _topic_name(con, topic) == name
+
+
+def _finish_continue(
+    con,
+    row: dict,
+    *,
+    quote: str,
+    note: str,
+    continue_as: str,
+    topic: dict | None,
+) -> dict:
+    if not topic:
+        _save_judgment(
+            con, row, kind="continue", quote=quote, surface="", conditions=[],
+            note=note, status="none", reason="没有上一条可接的对象",
+        )
+        con.commit()
+        return {"status": "none", "kind": "continue"}
+    if str(topic.get("kind") or "") == "seek":
+        conds = _load_conditions(topic.get("conditions_json"))
+        _save_judgment(
+            con, row, kind="continue", quote=quote, surface="", conditions=conds,
+            note=note, status="matched", reason="same",
+        )
+        con.commit()
+        return {"status": "matched", "kind": "continue", "reason": "same"}
+    name = _topic_name(con, topic)
+    if continue_as == "similar":
+        people = _safe_rows(
+            con,
+            """SELECT display_name, aliases, headline, sector, location, company_names,
+                      last_touched, interaction_count
+               FROM crm_people WHERE display_name=? LIMIT 1""",
+            (name,),
+        )
+        person = people[0] if people else {}
+        terms = _similar_terms(person)
+        hits = [h for h in _match_seek(con, terms) if h.get("crm_name") != name] if terms else []
+        hits = hits[:SHORTLIST_MAX]
+        reason = "" if hits else ("档案里没有能找同类的方向" if not terms else "没有同类")
+        _save_judgment(
+            con, row, kind="continue", quote=quote, surface=name, conditions=terms,
+            note=note, status="matched" if hits else "none", reason=reason or "similar",
+        )
+        if hits:
+            _save_candidates(con, row, "continue", hits)
+        con.commit()
+        return {"status": "matched" if hits else "none", "kind": "continue", "n": len(hits), "reason": reason or "similar"}
+    reason = "intro" if continue_as == "intro" else "repeat"
+    _save_judgment(
+        con, row, kind="continue", quote=quote, surface=name, conditions=[],
+        note=note, status="matched", reason=reason,
+    )
+    if name:
+        _save_candidates(con, row, "continue", [{
+            "crm_kind": "person" if str(topic.get("kind") or "") != "company" else "company",
+            "crm_name": name,
+            "fact": "",
+            "why": reason,
+        }])
+    con.commit()
+    return {"status": "matched", "kind": "continue", "n": 1 if name else 0, "reason": reason}
 
 
 _HELD_LINE = {
@@ -530,7 +834,11 @@ _HELD_LINE = {
     "公司重名，不自动推": "有多家公司都像，不自动选。",
     "CRM 没有唯一且有内容的对应": "CRM 里没有唯一、而且有头衔或沟通记录的对应。外号不会被猜成某个真人。",
     "指称太短": "这个称呼太短，没有自动对上。",
+    "这是群里的同事": "这是群里的同事，不把同事档案当外部联系人发出来。",
 }
+
+
+_FOOT = "测试记录"
 
 
 def _load_conditions(raw: Any) -> list[str]:
@@ -551,6 +859,10 @@ def should_echo(judgment: dict) -> bool:
     status = str(judgment.get("status") or "")
     reason = str(judgment.get("reason") or "")
     if kind == "named" and status in ("matched", "held"):
+        return True
+    if kind == "continue" and status == "matched":
+        return True
+    if kind == "continue" and reason in ("没有同类", "档案里没有能找同类的方向"):
         return True
     if kind == "seek" and status == "matched":
         return True
@@ -584,43 +896,72 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
     quote = str(judgment.get("quote") or "").strip()
     surface = str(judgment.get("surface") or "").strip()
     conds = _load_conditions(judgment.get("conditions_json"))
-    borrowed = [c for c in conds if c not in (text or "")]
+    who = surface or (candidates[0].get("crm_name") if candidates else "") or "这个称呼"
     lines: list[str] = []
-    if kind == "named" and status == "matched":
-        who = surface or (candidates[0].get("crm_name") if candidates else "") or "这个称呼"
-        lines.append("群联动 · 点名")
-        lines.append(f"「{who}」对上了 CRM 里的一条。")
-        lines.append("")
+    if kind == "continue" and reason == "intro":
+        lines += [
+            "群联动 · 点名",
+            f"这是在问有没有同事能对接 {who}，不是再找一批人。",
+            f"还是 {who}。",
+            _FOOT,
+        ]
+    elif kind == "continue" and reason == "same" and conds:
+        lines += [
+            "群联动 · 找人",
+            "还是在找「" + "」「".join(conds) + "」。",
+            _FOOT,
+        ]
+    elif kind == "continue" and reason in ("repeat", "same"):
+        lines += ["群联动 · 点名", f"还是 {who}。", _FOOT]
+    elif kind == "continue" and status == "matched":
+        lines += [
+            "群联动 · 找人",
+            f"按 {who} 的档案找同类，找到 {len(candidates)} 个人。",
+            "",
+        ]
         lines.extend(_candidate_lines(candidates))
-        lines.append("")
-        lines.append("测试记录。没有私聊同事，也没有联系上面的人。")
+        lines += ["", _FOOT]
+    elif kind == "continue":
+        if reason == "档案里没有能找同类的方向":
+            body = f"{who} 的档案里没有能用来找同类的方向。"
+        else:
+            body = f"按 {who} 的档案找同类，现在没有其他人。"
+        lines += ["群联动 · 找人", body, _FOOT]
+    elif kind == "named" and status == "matched" and reason == "repeat":
+        lines += ["群联动 · 点名", f"还是 {who}。", _FOOT]
+    elif kind == "named" and status == "matched":
+        lines += ["群联动 · 点名", f"「{who}」对上了 CRM 里的一条。", ""]
+        for c in candidates:
+            fact = str(c.get("fact") or "").strip()
+            lines.append(fact or str(c.get("crm_name") or ""))
+            lines.append("")
+        if reason and reason not in ("repeat",):
+            lines.append(_HELD_LINE.get(reason, reason))
+            lines.append("")
+        lines.append(_FOOT)
     elif kind == "named" or reason in ("指称不在当前消息里",):
-        who = surface or "这个称呼"
-        lines.append("群联动 · 点名 · 先不列人")
-        lines.append(f"「{who}」没有自动对上。")
-        lines.append(_HELD_LINE.get(reason, reason or "没有自动对上。"))
-        lines.append("")
-        lines.append("测试记录。")
+        lines += [
+            "群联动 · 点名 · 先不列人",
+            f"「{who}」没有自动对上。",
+            _HELD_LINE.get(reason, reason or "没有自动对上。"),
+            _FOOT,
+        ]
     elif status == "held" and reason == "原句不在当前消息里":
-        lines.append("群联动 · 先不列人")
-        lines.append("引用不在你刚发的这句里，所以没有拿前面的话去匹配。")
-        lines.append("")
-        lines.append("测试记录。")
+        lines += [
+            "群联动 · 先不列人",
+            "引用不在你刚发的这句里，所以没有拿前面的话去匹配。",
+            _FOOT,
+        ]
     elif kind == "seek" and status == "matched":
         joined = "」「".join(conds) if conds else ""
         lines.append("群联动 · 找人")
         if quote:
             lines.append(f"你说：「{quote}」")
         if joined:
-            lines.append(
-                f"按「{joined}」找到 {len(candidates)} 个人。需求再留 14 天，之后新出现的符合的人会再补，同一个人不重复。"
-            )
-        if borrowed:
-            lines.append("方向「" + "」「".join(borrowed) + "」来自前面的对话。")
+            lines.append(f"按「{joined}」找到 {len(candidates)} 个人。")
         lines.append("")
         lines.extend(_candidate_lines(candidates))
-        lines.append("")
-        lines.append("测试记录。没有私聊同事，也没有联系上面的人。")
+        lines += ["", _FOOT]
     elif kind == "seek":
         joined = "」「".join(conds) if conds else ""
         lines.append("群联动 · 找人")
@@ -628,11 +969,7 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
             lines.append(f"你说：「{quote}」")
         if joined:
             lines.append(f"按「{joined}」一起看，现在没有同时符合、而且档案里有内容的人。")
-        lines.append("需求先留 14 天。")
-        if borrowed:
-            lines.append("方向「" + "」「".join(borrowed) + "」来自前面的对话。")
-        lines.append("")
-        lines.append("测试记录。没有私聊同事。")
+        lines.append(_FOOT)
     else:
         return ""
     return "\n".join(line for line in lines if line is not None).strip()
