@@ -39,10 +39,38 @@ def chat_allowed(chat_name: str) -> bool:
     return (chat_name or "").strip() in allowlist()
 
 
-def ensure_tables(con) -> None:
+def _pk(con) -> str:
+    if getattr(con, "dialect", "sqlite") == "postgresql":
+        return "SERIAL PRIMARY KEY"
+    return "INTEGER PRIMARY KEY"
+
+
+def _repair_serial(con, table: str) -> None:
+    """已建成的 INTEGER 主键在 Postgres 上不会自动编号，补上序列。"""
+    row = con.execute(
+        """SELECT column_default FROM information_schema.columns
+           WHERE table_schema='public' AND table_name=? AND column_name='id'""",
+        (table,),
+    ).fetchone()
+    if not row:
+        return
+    default = row["column_default"] if hasattr(row, "keys") else row[0]
+    if default:
+        return
+    seq = f"{table}_id_seq"
+    con.execute(f"CREATE SEQUENCE IF NOT EXISTS {seq}")
     con.execute(
-        """CREATE TABLE IF NOT EXISTS group_link_judgments(
-          id INTEGER PRIMARY KEY,
+        f"SELECT setval('{seq}', COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
+    )
+    con.execute(f"ALTER TABLE {table} ALTER COLUMN id SET DEFAULT nextval('{seq}')")
+    con.execute(f"ALTER SEQUENCE {seq} OWNED BY {table}.id")
+
+
+def ensure_tables(con) -> None:
+    pk = _pk(con)
+    con.execute(
+        f"""CREATE TABLE IF NOT EXISTS group_link_judgments(
+          id {pk},
           log_id INTEGER UNIQUE,
           chat_id TEXT, chat_name TEXT,
           speaker_open_id TEXT, speaker_name TEXT,
@@ -52,8 +80,8 @@ def ensure_tables(con) -> None:
         )"""
     )
     con.execute(
-        """CREATE TABLE IF NOT EXISTS group_link_candidates(
-          id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS group_link_candidates(
+          id {pk},
           log_id INTEGER, kind TEXT, crm_kind TEXT,
           crm_name TEXT, why TEXT, fact TEXT,
           recipient_open_id TEXT, recipient_name TEXT,
@@ -61,14 +89,17 @@ def ensure_tables(con) -> None:
         )"""
     )
     con.execute(
-        """CREATE TABLE IF NOT EXISTS group_link_demands(
-          id INTEGER PRIMARY KEY,
+        f"""CREATE TABLE IF NOT EXISTS group_link_demands(
+          id {pk},
           log_id INTEGER UNIQUE, chat_id TEXT,
           speaker_open_id TEXT, speaker_name TEXT,
           conditions_json TEXT, quote TEXT,
           expires_at TEXT, created_at TEXT
         )"""
     )
+    if getattr(con, "dialect", "sqlite") == "postgresql":
+        for table in ("group_link_judgments", "group_link_candidates", "group_link_demands"):
+            _repair_serial(con, table)
 
 
 def _now() -> datetime:
