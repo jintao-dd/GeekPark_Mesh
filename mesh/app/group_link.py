@@ -226,7 +226,8 @@ _SYSTEM = """你是极客公园 Mesh 的群消息分类器。只判断「当前�
 {"kind":"seek|named|continue|none","quote":"","surface":"","surfaces":[],"conditions":[],"continue_as":"","context_note":""}
 
 kind=named：当前消息里点到了具体的人或公司，包括外号。surface 填其中一个原词。点到多个时，surfaces 里逐个填写当前消息中的原词。
-kind=seek：当前消息自己写出了要找的方向（行业、地区、身份）。conditions 每一项都必须是当前消息里的原词。不能从更早的闲聊、内部团队猜测里借方向。
+kind=seek：当前消息自己写出了要找的方向（行业、领域、地区、身份）。conditions 每一项都必须是当前消息里的方向原词，只留方向，不要整句。不能从更早的闲聊、内部团队猜测里借方向。
+当前消息里只要写出了方向，即使带着「也行」「也可以」「多接触一下」，也是 seek，不是 continue。
 kind=continue：当前消息自己没有新的人名、公司名或新方向，只是在接上一条已经对上的人或公司。例如还在问同一个人、问有没有同事能对接他、问「这样的人」。continue_as 取 same、intro、similar 之一。
 same：还是上一个对象。intro：在问同事能不能对接上一个对象，不是再搜一批新人。similar：要找和上一个对象同类的人。
 kind=none：普通聊天、内部团队猜测、或只说「有没有人」但没有任何方向。
@@ -475,27 +476,18 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
 
 def _match_seek(con, conditions: list[str]) -> list[dict]:
     useful = _useful_conditions(conditions)
-    if not useful:
+    groups = _lexical_groups(useful)
+    if not groups:
         return []
     wheres = []
     params: list[Any] = []
-    for term in useful:
-        wheres.append(
-            "("
-            + " OR ".join(
-                _ci(col)
-                for col in (
-                    "sector",
-                    "location",
-                    "headline",
-                    "company_names",
-                    "aliases",
-                    "display_name",
-                )
-            )
-            + ")"
-        )
-        params.extend([_like(term)] * 6)
+    cols = ("sector", "location", "headline", "company_names", "aliases", "display_name")
+    for group in groups:
+        ors = []
+        for term in group:
+            ors.append("(" + " OR ".join(_ci(col) for col in cols) + ")")
+            params.extend([_like(term)] * len(cols))
+        wheres.append("(" + " OR ".join(ors) + ")")
     sql = (
         "SELECT display_name, headline, sector, location, company_names, "
         "last_touched, interaction_count FROM crm_people WHERE "
@@ -630,6 +622,105 @@ def _grounded_conditions(conds: list[str], text: str) -> list[str]:
     return [c for c in _useful_conditions(conds) if _in_text(c, text)]
 
 
+_TRAIL = ("相关的人", "相关的", "相关", "领域的", "领域", "方向的", "方向", "方面", "行业")
+
+_DIRECTION_SYSTEM = """只看当前消息，不要从上下文借方向。
+当前消息有没有自己写出新的寻找方向（行业、领域、地区或身份）？
+「也行」「也可以」「多接触一下」只要带着方向，就算有。
+只输出 JSON：{"has_direction":false,"conditions":[]}
+conditions 只填方向在当前消息里的原词，不要整句，不要「也行」「相关的」这种接话。
+没有新方向时 has_direction 为 false，conditions 为空。"""
+
+_VARIANT_SYSTEM = """把已经确定的寻找方向写成英文 CRM 档案里会用的短词。
+输入是 JSON 字符串数组。只输出 {"variants":{"原词":["english"]}}。
+每个原词只做它自己的英文说法，不要换成另一个行业，每个最多 4 个词。"""
+
+
+def _shorten_phrase(term: str) -> list[str]:
+    """去掉「相关的」「领域」这类接话，留下方向本身。"""
+    cur = (term or "").strip()
+    if len(cur) < 2:
+        return []
+    out = [cur]
+    changed = True
+    while changed:
+        changed = False
+        for suf in _TRAIL:
+            if cur.endswith(suf) and len(cur) - len(suf) >= 2:
+                cur = cur[: -len(suf)].strip()
+                if cur and cur not in out:
+                    out.append(cur)
+                changed = True
+                break
+    return out
+
+
+def _direction_conditions(text: str) -> list[str]:
+    """continue 之后再看一眼：当前句自己写出了方向，就改按这个方向找。"""
+    from . import llm
+
+    data = llm.call(
+        _DIRECTION_SYSTEM,
+        f"【当前消息】\n{text}",
+        max_tokens=300,
+        json_mode=True,
+        task="default",
+    )
+    if not isinstance(data, dict) or not data.get("has_direction"):
+        return []
+    return _grounded_conditions(_parse_conditions(data.get("conditions")), text)
+
+
+def _expand_languages(conds: list[str]) -> dict:
+    """同一方向的英文短词。键必须是传入的原词。"""
+    from . import llm
+
+    if not conds:
+        return {}
+    data = llm.call(
+        _VARIANT_SYSTEM,
+        json.dumps(conds, ensure_ascii=False),
+        max_tokens=400,
+        json_mode=True,
+        task="default",
+    )
+    if not isinstance(data, dict):
+        return {}
+    raw = data.get("variants")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _lexical_groups(conds: list[str]) -> list[list[str]]:
+    """每个方向一组。组内是中文短词和英文短词，彼此或匹配。"""
+    groups = [_shorten_phrase(c) for c in conds]
+    groups = [g for g in groups if g]
+    seeds: list[str] = []
+    for group in groups:
+        for token in group:
+            if token not in seeds:
+                seeds.append(token)
+    try:
+        extra = _expand_languages(seeds) or {}
+    except Exception:
+        log.warning("group_link language expand failed", exc_info=True)
+        extra = {}
+    if not isinstance(extra, dict):
+        extra = {}
+    for group in groups:
+        for key, vals in extra.items():
+            if str(key) not in group:
+                continue
+            if isinstance(vals, str):
+                vals = [vals]
+            if not isinstance(vals, list):
+                continue
+            for val in vals:
+                token = str(val or "").strip()
+                if token and 2 <= len(token) <= 40 and token not in group:
+                    group.append(token)
+    return groups
+
+
 def _similar_terms(person: dict) -> list[str]:
     terms = []
     sector = str(person.get("sector") or "").strip()
@@ -709,6 +800,16 @@ def process_message(
         )
         con.commit()
         return {"status": "held", "reason": "quote"}
+
+    if kind == "continue":
+        try:
+            extra = _direction_conditions(text)
+        except Exception:
+            log.warning("group_link direction check failed log=%s", row.get("id"), exc_info=True)
+            extra = []
+        if extra:
+            kind = "seek"
+            conditions = extra
 
     if kind == "continue":
         return _finish_continue(
