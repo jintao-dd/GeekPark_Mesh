@@ -1,4 +1,4 @@
-"""群→CRM 联动候选：不发飞书。"""
+"""群→CRM 联动：判定单测不发飞书。"""
 from __future__ import annotations
 
 import sqlite3
@@ -166,3 +166,81 @@ def test_other_chat_skipped():
         con, row, classify=lambda *a: {"kind": "named", "quote": "老黄", "surface": "老黄"}
     )
     assert out["reason"] == "chat"
+
+
+def test_echo_text_skips_chat_and_vague():
+    assert group_link.render_echo({"kind": "none", "status": "none"}, []) == ""
+    vague = group_link.render_echo(
+        {
+            "kind": "seek",
+            "status": "none",
+            "reason": "没有可检索的方向",
+            "quote": "这样的人还有吗？",
+        },
+        [],
+    )
+    assert vague == ""
+
+
+def test_echo_named_and_seek_zero():
+    named = group_link.render_echo(
+        {
+            "kind": "named",
+            "status": "matched",
+            "surface": "Ted Xiao",
+            "quote": "有没有人认识 Ted Xiao？",
+        },
+        [{"crm_name": "Ted Xiao", "fact": "United States · Founding Member"}],
+    )
+    assert named.startswith("群联动 · 点名")
+    assert "United States" in named
+    assert "没有私聊同事" in named
+    empty = group_link.render_echo(
+        {
+            "kind": "seek",
+            "status": "none",
+            "reason": "CRM 没有符合条件且有内容的人",
+            "quote": "有人能对接上吗",
+            "conditions_json": '["机器人"]',
+        },
+        [],
+        text="有人能对接上吗",
+    )
+    assert "按「机器人」" in empty
+    assert "需求先留 14 天" in empty
+    assert "来自前面的对话" in empty
+
+
+def test_deliver_replies_once(monkeypatch):
+    con = _con()
+    con.execute(
+        """INSERT INTO feishu_group_msg_log(
+             id, chat_id, chat_name, speaker_open_id, speaker_name, speaker_type,
+             text, message_id
+           ) VALUES (1,'oc',?,'ou','杜','user',?,'om_ted')""",
+        (group_link.DEFAULT_CHAT, "有没有人认识 Ted Xiao？"),
+    )
+    row = dict(con.execute("SELECT * FROM feishu_group_msg_log WHERE id=1").fetchone())
+    group_link._save_judgment(
+        con, row, kind="named", quote="有没有人认识 Ted Xiao？", surface="Ted Xiao",
+        conditions=[], note="", status="matched", reason="",
+    )
+    group_link._save_candidates(
+        con, row, "named",
+        [{"crm_kind": "person", "crm_name": "Ted Xiao", "fact": "Prometheus", "why": "点名"}],
+    )
+    con.commit()
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: False)
+    assert group_link.deliver_echo(con, 1)["reason"] == "echo_off"
+    sent = []
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: True)
+    monkeypatch.setattr(
+        group_link, "_send_reply",
+        lambda message_id, text, log_id: sent.append((message_id, text, log_id)),
+    )
+    first = group_link.deliver_echo(con, 1)
+    second = group_link.deliver_echo(con, 1)
+    assert first["status"] == "sent"
+    assert sent[0][0] == "om_ted"
+    assert "Ted Xiao" in sent[0][1]
+    assert second["reason"] == "already"

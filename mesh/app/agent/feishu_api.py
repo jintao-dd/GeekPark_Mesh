@@ -125,6 +125,35 @@ def _auth_headers() -> dict[str, str]:
     }
 
 
+def reply_message(
+    *,
+    message_id: str,
+    msg_type: str,
+    content: dict[str, Any] | str,
+    uuid: str = "",
+) -> dict[str, Any]:
+    """POST /open-apis/im/v1/messages/:message_id/reply，回复挂在原消息下。"""
+    mid = (message_id or "").strip()
+    if not mid:
+        raise ValueError("message_id required")
+    body_content = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    url = f"https://open.feishu.cn/open-apis/im/v1/messages/{mid}/reply"
+    payload: dict[str, Any] = {"msg_type": msg_type, "content": body_content}
+    if uuid:
+        payload["uuid"] = uuid[:50]
+    r = _feishu_session().post(url, headers=_auth_headers(), json=payload, timeout=20)
+    data = r.json() if r.content else {}
+    code = int(data.get("code") or 0)
+    if r.status_code >= 400 or code != 0:
+        log.warning("feishu reply_message failed status=%s body=%s", r.status_code, str(data)[:400])
+        raise FeishuApiError(
+            f"feishu reply_message failed: {data or r.text[:300]}",
+            code=code,
+            data=data,
+        )
+    return data.get("data") or {}
+
+
 def send_message(
     *,
     receive_id: str,

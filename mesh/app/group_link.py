@@ -1,4 +1,4 @@
-"""群消息 → CRM 联动候选。只记候选和找人需求，不发飞书。"""
+"""群消息 → CRM 联动。记录候选；测试群里对符合的判定回复原消息。"""
 from __future__ import annotations
 
 import json
@@ -17,6 +17,17 @@ DEMAND_DAYS = 14
 # 统称本身不能单独成为找人条件
 _GENERIC = frozenset({"人", "创业者", "创始人", "同事", "朋友", "大佬", "有没有人"})
 _WS = re.compile(r"\s+")
+
+
+def echo_enabled() -> bool:
+    """测试群回帖。默认关，MESH_GROUP_LINK_ECHO=1 才发。"""
+    return (os.environ.get("MESH_GROUP_LINK_ECHO") or "0").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+        "",
+    )
 
 
 def enabled() -> bool:
@@ -76,7 +87,8 @@ def ensure_tables(con) -> None:
           speaker_open_id TEXT, speaker_name TEXT,
           kind TEXT, quote TEXT, surface TEXT,
           conditions_json TEXT, context_note TEXT,
-          status TEXT, reason TEXT, created_at TEXT
+          status TEXT, reason TEXT, created_at TEXT,
+          echoed_at TEXT
         )"""
     )
     con.execute(
@@ -100,6 +112,23 @@ def ensure_tables(con) -> None:
     if getattr(con, "dialect", "sqlite") == "postgresql":
         for table in ("group_link_judgments", "group_link_candidates", "group_link_demands"):
             _repair_serial(con, table)
+    if not _has_column(con, "group_link_judgments", "echoed_at"):
+        con.execute("ALTER TABLE group_link_judgments ADD COLUMN echoed_at TEXT")
+
+
+def _has_column(con, table: str, col: str) -> bool:
+    if getattr(con, "dialect", "sqlite") == "postgresql":
+        row = con.execute(
+            """SELECT 1 AS ok FROM information_schema.columns
+               WHERE table_schema='public' AND table_name=? AND column_name=?""",
+            (table, col),
+        ).fetchone()
+        return bool(row)
+    try:
+        names = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+    except Exception:
+        return False
+    return col in names
 
 
 def _now() -> datetime:
@@ -494,6 +523,175 @@ def process_message(
     return {"status": status, "kind": "named", "n": len(hits), "reason": reason}
 
 
+_HELD_LINE = {
+    "原句不在当前消息里": "引用不在你刚发的这句里，所以没有拿前面的话去匹配。",
+    "指称不在当前消息里": "这个称呼不在你刚发的这句里，所以没有拿前面的话去匹配。",
+    "同名多条，不自动推": "有多条都像，不自动选。",
+    "公司重名，不自动推": "有多家公司都像，不自动选。",
+    "CRM 没有唯一且有内容的对应": "CRM 里没有唯一、而且有头衔或沟通记录的对应。外号不会被猜成某个真人。",
+    "指称太短": "这个称呼太短，没有自动对上。",
+}
+
+
+def _load_conditions(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x) for x in raw if str(x).strip()]
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(x) for x in data if str(x).strip()]
+
+
+def should_echo(judgment: dict) -> bool:
+    """点名（对上或挂起）和有方向的找人要回。普通聊天、没有方向的不回。"""
+    kind = str(judgment.get("kind") or "")
+    status = str(judgment.get("status") or "")
+    reason = str(judgment.get("reason") or "")
+    if kind == "named" and status in ("matched", "held"):
+        return True
+    if kind == "seek" and status == "matched":
+        return True
+    if kind == "seek" and reason == "CRM 没有符合条件且有内容的人":
+        return True
+    if status == "held" and reason in ("原句不在当前消息里", "指称不在当前消息里"):
+        return True
+    return False
+
+
+def _candidate_lines(candidates: list[dict]) -> list[str]:
+    lines = []
+    for i, c in enumerate(candidates, 1):
+        name = str(c.get("crm_name") or "").strip()
+        if not name:
+            continue
+        lines.append(f"{i}. {name}")
+        fact = str(c.get("fact") or "").strip()
+        if fact:
+            lines.append(f"   {fact}")
+    return lines
+
+
+def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> str:
+    """给测试群的回复正文。不符合推送条件时返回空字符串。"""
+    if not should_echo(judgment):
+        return ""
+    kind = str(judgment.get("kind") or "")
+    status = str(judgment.get("status") or "")
+    reason = str(judgment.get("reason") or "")
+    quote = str(judgment.get("quote") or "").strip()
+    surface = str(judgment.get("surface") or "").strip()
+    conds = _load_conditions(judgment.get("conditions_json"))
+    borrowed = [c for c in conds if c not in (text or "")]
+    lines: list[str] = []
+    if kind == "named" and status == "matched":
+        who = surface or (candidates[0].get("crm_name") if candidates else "") or "这个称呼"
+        lines.append("群联动 · 点名")
+        lines.append(f"「{who}」对上了 CRM 里的一条。")
+        lines.append("")
+        lines.extend(_candidate_lines(candidates))
+        lines.append("")
+        lines.append("测试记录。没有私聊同事，也没有联系上面的人。")
+    elif kind == "named" or reason in ("指称不在当前消息里",):
+        who = surface or "这个称呼"
+        lines.append("群联动 · 点名 · 先不列人")
+        lines.append(f"「{who}」没有自动对上。")
+        lines.append(_HELD_LINE.get(reason, reason or "没有自动对上。"))
+        lines.append("")
+        lines.append("测试记录。")
+    elif status == "held" and reason == "原句不在当前消息里":
+        lines.append("群联动 · 先不列人")
+        lines.append("引用不在你刚发的这句里，所以没有拿前面的话去匹配。")
+        lines.append("")
+        lines.append("测试记录。")
+    elif kind == "seek" and status == "matched":
+        joined = "」「".join(conds) if conds else ""
+        lines.append("群联动 · 找人")
+        if quote:
+            lines.append(f"你说：「{quote}」")
+        if joined:
+            lines.append(
+                f"按「{joined}」找到 {len(candidates)} 个人。需求再留 14 天，之后新出现的符合的人会再补，同一个人不重复。"
+            )
+        if borrowed:
+            lines.append("方向「" + "」「".join(borrowed) + "」来自前面的对话。")
+        lines.append("")
+        lines.extend(_candidate_lines(candidates))
+        lines.append("")
+        lines.append("测试记录。没有私聊同事，也没有联系上面的人。")
+    elif kind == "seek":
+        joined = "」「".join(conds) if conds else ""
+        lines.append("群联动 · 找人")
+        if quote:
+            lines.append(f"你说：「{quote}」")
+        if joined:
+            lines.append(f"按「{joined}」一起看，现在没有同时符合、而且档案里有内容的人。")
+        lines.append("需求先留 14 天。")
+        if borrowed:
+            lines.append("方向「" + "」「".join(borrowed) + "」来自前面的对话。")
+        lines.append("")
+        lines.append("测试记录。没有私聊同事。")
+    else:
+        return ""
+    return "\n".join(line for line in lines if line is not None).strip()
+
+
+def _send_reply(message_id: str, text: str, *, log_id: int) -> None:
+    from .agent import feishu_api
+
+    feishu_api.reply_message(
+        message_id=message_id,
+        msg_type="text",
+        content={"text": text[:3500]},
+        uuid=f"glink-{int(log_id)}",
+    )
+
+
+def deliver_echo(con, log_id: int) -> dict:
+    """把已保存的判定回复到原群消息下。同一条只发一次。"""
+    if not echo_enabled():
+        return {"status": "skipped", "reason": "echo_off"}
+    ensure_tables(con)
+    row = con.execute(
+        "SELECT * FROM feishu_group_msg_log WHERE id=?",
+        (int(log_id),),
+    ).fetchone()
+    judgment = con.execute(
+        "SELECT * FROM group_link_judgments WHERE log_id=?",
+        (int(log_id),),
+    ).fetchone()
+    if not row or not judgment:
+        return {"status": "skipped", "reason": "missing"}
+    judged = dict(judgment)
+    if str(judged.get("echoed_at") or "").strip():
+        return {"status": "skipped", "reason": "already"}
+    msg = dict(row)
+    if not chat_allowed(str(msg.get("chat_name") or "")):
+        return {"status": "skipped", "reason": "chat"}
+    cands = [
+        dict(r)
+        for r in con.execute(
+            "SELECT crm_kind, crm_name, why, fact FROM group_link_candidates WHERE log_id=? ORDER BY id",
+            (int(log_id),),
+        ).fetchall()
+    ]
+    text = render_echo(judged, cands, text=str(msg.get("text") or ""))
+    if not text:
+        return {"status": "skipped", "reason": "not_echo"}
+    message_id = str(msg.get("message_id") or "").strip()
+    if not message_id:
+        return {"status": "skipped", "reason": "no_message_id"}
+    _send_reply(message_id, text, log_id=int(log_id))
+    con.execute(
+        "UPDATE group_link_judgments SET echoed_at=? WHERE log_id=?",
+        (_stamp(), int(log_id)),
+    )
+    con.commit()
+    return {"status": "sent", "chars": len(text)}
+
+
 def process_log_id(log_id: int) -> dict:
     from . import db
 
@@ -506,7 +704,15 @@ def process_log_id(log_id: int) -> dict:
         ).fetchone()
         if not row:
             return {"status": "skipped", "reason": "missing"}
-        return process_message(con, dict(row))
+        result = process_message(con, dict(row))
+        if result.get("reason") != "dup":
+            try:
+                echo = deliver_echo(con, int(log_id))
+                if echo.get("status") == "sent":
+                    result = {**result, "echo": "sent"}
+            except Exception as e:
+                log.warning("group_link echo failed log=%s: %s", log_id, e)
+        return result
     finally:
         con.close()
 
