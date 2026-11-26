@@ -192,7 +192,9 @@ def test_echo_named_and_seek_zero():
         },
         [{"crm_name": "Ted Xiao", "fact": "Ted Xiao，也叫 tedxiao。Prometheus 的 Founding Member。还没有沟通记录。"}],
     )
-    assert named.startswith("群联动 · 点名")
+    assert named.startswith("Ted Xiao")
+    assert "群联动" not in named
+    assert "对上了 CRM" not in named
     assert "还没有沟通记录" in named
     assert named.endswith("测试记录")
     assert "没有私聊" not in named
@@ -415,5 +417,6 @@ def test_deliver_replies_once(monkeypatch):
     second = group_link.deliver_echo(con, 1)
     assert first["status"] == "sent"
     assert sent[0][0] == "om_ted"
-    assert "Ted Xiao" in sent[0][1]
+    assert "Prometheus" in sent[0][1]
+    assert "对上了 CRM" not in sent[0][1]
     assert second["reason"] == "already"

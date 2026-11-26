@@ -946,7 +946,6 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
     elif kind == "named" and status == "matched" and reason == "repeat":
         lines += ["群联动 · 点名", f"还是 {who}。", _FOOT]
     elif kind == "named" and status == "matched":
-        lines += ["群联动 · 点名", f"「{who}」对上了 CRM 里的一条。", ""]
         for c in candidates:
             fact = str(c.get("fact") or "").strip()
             lines.append(fact or str(c.get("crm_name") or ""))
