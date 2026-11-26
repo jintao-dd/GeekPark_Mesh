@@ -470,6 +470,72 @@ def test_new_direction_is_not_tied_to_previous_person(monkeypatch):
     assert names == ["Ada"]
 
 
+def test_short_english_does_not_match_inside_a_word(monkeypatch):
+    monkeypatch.setattr(
+        group_link,
+        "_expand_languages",
+        lambda conds, labels=None: {"AI": ["AI"]} if "AI" in conds else {},
+    )
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline, sector) VALUES (?,?,?)",
+        ("Ada", "works on models", "AI"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline, last_touched) VALUES (?,?,?)",
+        ("Bea", "available for a campaign", "2026-11-20"),
+    )
+    row = _msg(con, "AI领域的也行")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {
+            "kind": "seek",
+            "quote": "AI领域的也行",
+            "conditions": ["AI领域"],
+        },
+    )
+    assert out["status"] == "matched"
+    names = [r["crm_name"] for r in con.execute("SELECT crm_name FROM group_link_candidates")]
+    assert names == ["Ada"]
+
+
+def test_language_list_is_not_truncated(monkeypatch):
+    seen = {}
+
+    def expand(conds, labels=None):
+        seen["labels"] = list(labels or [])
+        return {"海外": ["Silicon Valley"]} if "海外" in conds else {}
+
+    monkeypatch.setattr(group_link, "_expand_languages", expand)
+    con = _con()
+    for i in range(401):
+        con.execute(
+            "INSERT INTO crm_people(display_name, sector) VALUES (?,?)",
+            (f"P{i}", f"Sector{i:04d}"),
+        )
+    con.execute(
+        "INSERT INTO crm_people(display_name, location) VALUES (?,?)",
+        ("Cara", "Silicon Valley"),
+    )
+    row = _msg(con, "想找海外的人")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {
+            "kind": "seek",
+            "quote": "想找海外的人",
+            "conditions": ["海外"],
+        },
+    )
+    assert "Sector0400" in seen["labels"]
+    assert "Silicon Valley" in seen["labels"]
+    assert len(seen["labels"]) > 400
+    assert out["status"] == "matched"
+    name = con.execute("SELECT crm_name FROM group_link_candidates").fetchone()["crm_name"]
+    assert name == "Cara"
+
+
 def test_deliver_replies_once(monkeypatch):
     con = _con()
     con.execute(

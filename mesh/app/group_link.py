@@ -474,6 +474,29 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
     return "held", [], "CRM 没有唯一对应"
 
 
+_SEEK_COLS = ("sector", "location", "headline", "company_names", "aliases", "display_name")
+_SHORT_LATIN = re.compile(r"^[A-Za-z][A-Za-z0-9+\-]{0,2}$")
+
+
+def _term_in_text(text: str, term: str) -> bool:
+    hay = text or ""
+    needle = (term or "").strip()
+    if len(needle) < 2:
+        return False
+    if _SHORT_LATIN.fullmatch(needle):
+        return re.search(
+            rf"(?<![A-Za-z0-9]){re.escape(needle)}(?![A-Za-z0-9])",
+            hay,
+            flags=re.IGNORECASE,
+        ) is not None
+    return needle.casefold() in hay.casefold()
+
+
+def _row_matches_groups(row: dict, groups: list[list[str]]) -> bool:
+    blob = "\n".join(str(row.get(col) or "") for col in _SEEK_COLS)
+    return all(any(_term_in_text(blob, term) for term in group) for group in groups)
+
+
 def _match_seek(con, conditions: list[str]) -> list[dict]:
     useful = _useful_conditions(conditions)
     groups = _lexical_groups(con, useful)
@@ -481,23 +504,29 @@ def _match_seek(con, conditions: list[str]) -> list[dict]:
         return []
     wheres = []
     params: list[Any] = []
-    cols = ("sector", "location", "headline", "company_names", "aliases", "display_name")
     for group in groups:
         ors = []
         for term in group:
-            ors.append("(" + " OR ".join(_ci(col) for col in cols) + ")")
-            params.extend([_like(term)] * len(cols))
+            ors.append("(" + " OR ".join(_ci(col) for col in _SEEK_COLS) + ")")
+            params.extend([_like(term)] * len(_SEEK_COLS))
         wheres.append("(" + " OR ".join(ors) + ")")
     sql = (
         "SELECT display_name, headline, sector, location, company_names, "
         "last_touched, interaction_count FROM crm_people WHERE "
         + " AND ".join(wheres)
-        + " ORDER BY CASE WHEN last_touched IS NOT NULL AND TRIM(last_touched)!='' THEN 0 ELSE 1 END,"
-        " last_touched DESC LIMIT 30"
     )
+    rows = [dict(r) for r in con.execute(sql, tuple(params)).fetchall()]
+    rows = [row for row in rows if _row_matches_groups(row, groups)]
+    filled = []
+    empty = []
+    for row in rows:
+        if str(row.get("last_touched") or "").strip():
+            filled.append(row)
+        else:
+            empty.append(row)
+    filled.sort(key=lambda row: str(row.get("last_touched") or ""), reverse=True)
     hits = []
-    for r in con.execute(sql, tuple(params)).fetchall():
-        d = dict(r)
+    for d in filled + empty:
         hits.append({
             "crm_kind": "person",
             "crm_name": d.get("display_name") or "",
@@ -631,9 +660,10 @@ _DIRECTION_SYSTEM = """只看当前消息，不要从上下文借方向。
 conditions 只填方向在当前消息里的原词，不要整句，不要「也行」「相关的」这种接话。
 没有新方向时 has_direction 为 false，conditions 为空。"""
 
-_VARIANT_SYSTEM = """下面这些英文词来自 CRM 档案。为每个中文方向只选同一个方向的词。
+_VARIANT_SYSTEM = """下面这些英文来自 CRM 档案，赛道和地区是全量，不是抽样。
+为每个中文方向选出所有同一个方向的词或整段原文，不要漏掉同一种写法。
 输入 JSON：{"directions":[],"crm_english":[]}。只输出 {"variants":{"原词":["从 crm_english 里选的词"]}}。
-不能选列表以外的词，不能换成另一个行业。每个方向最多 4 个。"""
+不能选列表以外的词，不能换成另一个行业。"""
 
 _LATIN = re.compile(r"[A-Z]{2}|[A-Za-z][A-Za-z0-9+\-]{2,}")
 
@@ -673,12 +703,32 @@ def _direction_conditions(text: str) -> list[str]:
     return _grounded_conditions(_parse_conditions(data.get("conditions")), text)
 
 
+def _add_label(ordered: list[str], seen: set[str], value: str) -> None:
+    text = " ".join(str(value or "").split())
+    if not (2 <= len(text) <= 80):
+        return
+    key = text.lower()
+    if key in seen:
+        return
+    seen.add(key)
+    ordered.append(text)
+
+
 def _corpus_labels(con) -> list[str]:
-    """档案里真实出现过的英文词。赛道在前，中文方向只能对上这些词。"""
+    """档案里的赛道、地区原文，以及头衔里的英文词。全部送给模型，不截断。"""
     ordered: list[str] = []
     seen: set[str] = set()
 
-    def take(sql: str) -> None:
+    def take_phrases(sql: str) -> None:
+        try:
+            rows = con.execute(sql).fetchall()
+        except Exception:
+            return
+        for row in rows:
+            for value in list(row):
+                _add_label(ordered, seen, str(value or ""))
+
+    def take_tokens(sql: str) -> None:
         try:
             rows = con.execute(sql).fetchall()
         except Exception:
@@ -686,22 +736,19 @@ def _corpus_labels(con) -> list[str]:
         for row in rows:
             for value in list(row):
                 for tok in _LATIN.findall(str(value or "")):
-                    key = tok.lower()
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    ordered.append(key)
+                    _add_label(ordered, seen, tok)
 
     for sql in (
         "SELECT sector FROM crm_people",
         "SELECT sector FROM crm_companies",
+        "SELECT location FROM crm_people",
     ):
-        take(sql)
+        take_phrases(sql)
     for sql in (
-        "SELECT headline, company_names, aliases, display_name, location FROM crm_people",
+        "SELECT headline, company_names, aliases, display_name FROM crm_people",
         "SELECT name, aliases, one_liner FROM crm_companies",
     ):
-        take(sql)
+        take_tokens(sql)
     return ordered
 
 
@@ -714,7 +761,7 @@ def _expand_languages(conds: list[str], labels: list[str] | None = None) -> dict
     data = llm.call(
         _VARIANT_SYSTEM,
         json.dumps({"directions": conds, "crm_english": labels or []}, ensure_ascii=False),
-        max_tokens=400,
+        max_tokens=8000,
         json_mode=True,
         task="default",
     )
@@ -738,10 +785,9 @@ def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
     except Exception:
         log.warning("group_link corpus labels failed", exc_info=True)
         labels = []
-    known = set(labels)
-    shown = labels[:400]
+    known = {item.lower() for item in labels}
     try:
-        extra = _expand_languages(seeds, shown) or {}
+        extra = _expand_languages(seeds, labels) or {}
     except Exception:
         log.warning("group_link language expand failed", exc_info=True)
         extra = {}
