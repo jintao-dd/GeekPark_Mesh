@@ -12,6 +12,7 @@ from app import group_link
 def _no_live_llm(monkeypatch):
     monkeypatch.setattr(group_link, "_expand_languages", lambda conds, labels=None: {})
     monkeypatch.setattr(group_link, "_direction_conditions", lambda text: [])
+    monkeypatch.setattr(group_link, "_keep_same_direction", lambda conds, extra: extra)
 
 
 def _con():
@@ -534,6 +535,224 @@ def test_language_list_is_not_truncated(monkeypatch):
     assert out["status"] == "matched"
     name = con.execute("SELECT crm_name FROM group_link_candidates").fetchone()["crm_name"]
     assert name == "Cara"
+
+
+def test_similar_uses_company_written_in_headline():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name, sector) VALUES (?,?)",
+        ("Meta", "AI"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline) VALUES (?,?)",
+        ("Zhiqiang Xie", "Research Scientist at Meta"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, company_names) VALUES (?,?)",
+        ("Ada", "Meta"),
+    )
+    first = _msg(con, "Zhiqiang Xie", mid=1)
+    group_link.process_message(
+        con,
+        first,
+        classify=lambda *a: {"kind": "named", "quote": "Zhiqiang Xie", "surface": "Zhiqiang Xie"},
+    )
+    follow = _msg(con, "这样的人还有吗", mid=2)
+    out = group_link.process_message(
+        con,
+        follow,
+        classify=lambda *a: {
+            "kind": "continue",
+            "quote": "这样的人还有吗",
+            "continue_as": "similar",
+        },
+    )
+    assert out["status"] == "matched"
+    names = [r["crm_name"] for r in con.execute(
+        "SELECT crm_name FROM group_link_candidates WHERE log_id=2"
+    )]
+    assert "Ada" in names
+    assert "Zhiqiang Xie" not in names
+
+
+def test_named_includes_people_mentioned_in_headline():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name) VALUES (?)",
+        ("Minimax",),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline, company_names) VALUES (?,?,?)",
+        ("Chen Ling", "Tech at MiniMax", "Other"),
+    )
+    row = _msg(con, "MiniMax 近期是不是有模型")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {"kind": "named", "quote": "MiniMax", "surface": "MiniMax"},
+    )
+    assert out["status"] == "matched"
+    fact = con.execute("SELECT fact FROM group_link_candidates").fetchone()["fact"]
+    assert "Chen Ling" in fact
+
+
+def test_mentions_listed_when_no_company_row():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline) VALUES (?,?)",
+        ("Chen Ling", "Tech at MiniMax"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline) VALUES (?,?)",
+        ("Flora Fan", "Partnerships at MiniMax"),
+    )
+    row = _msg(con, "MiniMax 近期是不是有模型")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {"kind": "named", "quote": "MiniMax", "surface": "MiniMax"},
+    )
+    assert out["status"] == "matched"
+    assert out["n"] == 2
+
+
+def test_wrong_english_label_is_dropped(monkeypatch):
+    def keep(conds, extra):
+        return {key: [item for item in vals if str(item).lower() != "meta"] for key, vals in extra.items()}
+
+    monkeypatch.setattr(group_link, "_keep_same_direction", keep)
+    monkeypatch.setattr(
+        group_link,
+        "_expand_languages",
+        lambda conds, labels=None: {"软件": ["software", "Meta"]} if "软件" in conds else {},
+    )
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, sector) VALUES (?,?)",
+        ("Ada", "Software"),
+    )
+    con.execute(
+        "INSERT INTO crm_people(display_name, sector) VALUES (?,?)",
+        ("Bea", "Meta"),
+    )
+    row = _msg(con, "可以多接触一下软件相关的")
+    out = group_link.process_message(
+        con,
+        row,
+        classify=lambda *a: {
+            "kind": "seek",
+            "quote": "可以多接触一下软件相关的",
+            "conditions": ["软件相关的"],
+        },
+    )
+    names = [r["crm_name"] for r in con.execute("SELECT crm_name FROM group_link_candidates")]
+    assert out["status"] == "matched"
+    assert names == ["Ada"]
+
+
+def test_seek_includes_company():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_companies(name, sector, one_liner) VALUES (?,?,?)",
+        ("Acme", "Software", "做开发工具"),
+    )
+    row = _msg(con, "可以多接触一下软件相关的")
+
+    def expand(conds, labels=None):
+        return {"软件": ["Software"]} if "软件" in conds else {}
+
+    group_link._expand_languages = expand
+    try:
+        out = group_link.process_message(
+            con,
+            row,
+            classify=lambda *a: {
+                "kind": "seek",
+                "quote": "可以多接触一下软件相关的",
+                "conditions": ["软件相关的"],
+            },
+        )
+    finally:
+        group_link._expand_languages = lambda conds, labels=None: {}
+    assert out["status"] == "matched"
+    hit = con.execute("SELECT crm_kind, crm_name FROM group_link_candidates").fetchone()
+    assert hit["crm_kind"] == "company"
+    assert hit["crm_name"] == "Acme"
+
+
+def test_similar_seek_lists_the_next_people():
+    con = _con()
+    for i, day in enumerate(range(1, 7), start=1):
+        con.execute(
+            "INSERT INTO crm_people(display_name, sector, last_touched) VALUES (?,?,?)",
+            (f"P{i}", "Software", f"2026-11-{day:02d}"),
+        )
+    con.execute(
+        "INSERT INTO crm_people(display_name, sector) VALUES (?,?)",
+        ("Quiet", "Other"),
+    )
+
+    def expand(conds, labels=None):
+        return {"软件": ["Software"]} if "软件" in conds else {}
+
+    group_link._expand_languages = expand
+    try:
+        first = _msg(con, "可以多接触一下软件相关的", mid=1)
+        group_link.process_message(
+            con,
+            first,
+            classify=lambda *a: {
+                "kind": "seek",
+                "quote": "可以多接触一下软件相关的",
+                "conditions": ["软件相关的"],
+            },
+        )
+        follow = _msg(con, "这样的人还有吗", mid=2)
+        out = group_link.process_message(
+            con,
+            follow,
+            classify=lambda *a: {
+                "kind": "continue",
+                "quote": "这样的人还有吗",
+                "continue_as": "similar",
+            },
+        )
+    finally:
+        group_link._expand_languages = lambda conds, labels=None: {}
+    assert out["reason"] == "more"
+    names = [r["crm_name"] for r in con.execute(
+        "SELECT crm_name FROM group_link_candidates WHERE log_id=2"
+    )]
+    assert names == ["P1"]
+
+
+def test_old_topic_is_not_reused_after_other_messages():
+    con = _con()
+    con.execute(
+        "INSERT INTO crm_people(display_name, headline) VALUES (?,?)",
+        ("Zhiqiang Xie", "Research Scientist at Meta"),
+    )
+    first = _msg(con, "Zhiqiang Xie", mid=1)
+    group_link.process_message(
+        con,
+        first,
+        classify=lambda *a: {"kind": "named", "quote": "Zhiqiang Xie", "surface": "Zhiqiang Xie"},
+    )
+    for mid, text in ((2, "哈哈"), (3, "今天忙"), (4, "先这样")):
+        _msg(con, text, mid=mid)
+    follow = _msg(con, "这样的人还有吗", mid=5)
+    out = group_link.process_message(
+        con,
+        follow,
+        classify=lambda *a: {
+            "kind": "continue",
+            "quote": "这样的人还有吗",
+            "continue_as": "similar",
+        },
+    )
+    assert out["status"] == "none"
+    saved = con.execute("SELECT reason FROM group_link_judgments WHERE log_id=5").fetchone()
+    assert saved["reason"] == "没有上一条可接的对象"
 
 
 def test_deliver_replies_once(monkeypatch):

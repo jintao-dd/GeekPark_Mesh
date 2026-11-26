@@ -386,11 +386,18 @@ def _company_brief(con, company: dict) -> str:
         sentence += "档案里还没有赛道、阶段或介绍。"
     people = _safe_rows(
         con,
-        """SELECT display_name, headline FROM crm_people
-           WHERE """ + _ci("company_names") + """ LIMIT 5""",
-        (_like(name),),
+        """SELECT display_name, headline, company_names FROM crm_people
+           WHERE """ + _ci("company_names") + " OR " + _ci("headline") + """ LIMIT 20""",
+        (_like(name), _like(name)),
     ) if name else []
-    names = [str(p.get("display_name") or "").strip() for p in people if str(p.get("display_name") or "").strip()]
+    names = []
+    for person in people:
+        blob = f"{person.get('headline') or ''}\n{person.get('company_names') or ''}"
+        shown = str(person.get("display_name") or "").strip()
+        if shown and shown not in names and _term_in_text(blob, name):
+            names.append(shown)
+        if len(names) >= 5:
+            break
     if names:
         sentence += "档案里的相关的人：" + "、".join(names) + "。"
     return sentence[:800]
@@ -471,7 +478,41 @@ def _match_named(con, surface: str, *, chat_id: str = "") -> tuple[str, list[dic
         }], ""
     if len(cos) > 1:
         return "held", [], "公司重名，不自动推"
+    mentioned = _mention_people(con, s, chat_id=chat_id)
+    if mentioned:
+        return "matched", mentioned, ""
     return "held", [], "CRM 没有唯一对应"
+
+
+def _mention_people(con, surface: str, *, chat_id: str = "") -> list[dict]:
+    """名字没对上时，把头衔或公司字段里写到这个名字的人列出来。"""
+    rows = con.execute(
+        """SELECT display_name, aliases, headline, sector, location, company_names,
+                  last_touched, interaction_count
+           FROM crm_people
+           WHERE """ + _ci("headline") + " OR " + _ci("company_names") + """
+           ORDER BY CASE WHEN last_touched IS NOT NULL AND TRIM(last_touched)!='' THEN 0 ELSE 1 END,
+                    last_touched DESC LIMIT 40""",
+        (_like(surface), _like(surface)),
+    ).fetchall()
+    hits = []
+    for row in rows:
+        person = dict(row)
+        blob = f"{person.get('headline') or ''}\n{person.get('company_names') or ''}"
+        if not _term_in_text(blob, surface):
+            continue
+        display = str(person.get("display_name") or "").strip()
+        if not display or _is_colleague(con, chat_id, display):
+            continue
+        hits.append({
+            "crm_kind": "person",
+            "crm_name": display,
+            "fact": _person_brief(con, person),
+            "why": f"点名「{surface}」出现在档案里",
+        })
+        if len(hits) >= SHORTLIST_MAX:
+            break
+    return hits
 
 
 _SEEK_COLS = ("sector", "location", "headline", "company_names", "aliases", "display_name")
@@ -492,12 +533,53 @@ def _term_in_text(text: str, term: str) -> bool:
     return needle.casefold() in hay.casefold()
 
 
-def _row_matches_groups(row: dict, groups: list[list[str]]) -> bool:
-    blob = "\n".join(str(row.get(col) or "") for col in _SEEK_COLS)
+def _blob_matches(blob: str, groups: list[list[str]]) -> bool:
     return all(any(_term_in_text(blob, term) for term in group) for group in groups)
 
 
-def _match_seek(con, conditions: list[str]) -> list[dict]:
+def _row_matches_groups(row: dict, groups: list[list[str]]) -> bool:
+    blob = "\n".join(str(row.get(col) or "") for col in _SEEK_COLS)
+    return _blob_matches(blob, groups)
+
+
+def _company_fact(row: dict) -> str:
+    bits = [row.get("sector") or "", row.get("stage") or "", row.get("one_liner") or ""]
+    return " · ".join(str(x).strip() for x in bits if str(x).strip())[:240]
+
+
+def _match_companies(con, groups: list[list[str]], useful: list[str], skip: set[str]) -> list[dict]:
+    cols = ("name", "aliases", "one_liner", "sector", "stage")
+    wheres = []
+    params: list[Any] = []
+    for group in groups:
+        ors = []
+        for term in group:
+            ors.append("(" + " OR ".join(_ci(col) for col in cols[:4]) + ")")
+            params.extend([_like(term)] * 4)
+        wheres.append("(" + " OR ".join(ors) + ")")
+    sql = "SELECT name, aliases, one_liner, sector, stage FROM crm_companies WHERE " + " AND ".join(wheres)
+    hits = []
+    try:
+        rows = [dict(r) for r in con.execute(sql, tuple(params)).fetchall()]
+    except Exception:
+        return []
+    for row in rows:
+        blob = "\n".join(str(row.get(col) or "") for col in cols)
+        if not _blob_matches(blob, groups):
+            continue
+        name = str(row.get("name") or "").strip()
+        if not name or name.casefold() in skip:
+            continue
+        hits.append({
+            "crm_kind": "company",
+            "crm_name": name,
+            "fact": _company_fact(row),
+            "why": "条件：" + "、".join(useful),
+        })
+    return hits
+
+
+def _match_seek(con, conditions: list[str], *, exclude: set[str] | None = None) -> list[dict]:
     useful = _useful_conditions(conditions)
     groups = _lexical_groups(con, useful)
     if not groups:
@@ -517,25 +599,32 @@ def _match_seek(con, conditions: list[str]) -> list[dict]:
     )
     rows = [dict(r) for r in con.execute(sql, tuple(params)).fetchall()]
     rows = [row for row in rows if _row_matches_groups(row, groups)]
+    skip = {name.casefold() for name in (exclude or set()) if str(name).strip()}
     filled = []
     empty = []
     for row in rows:
+        if str(row.get("display_name") or "").casefold() in skip:
+            continue
         if str(row.get("last_touched") or "").strip():
             filled.append(row)
         else:
             empty.append(row)
     filled.sort(key=lambda row: str(row.get("last_touched") or ""), reverse=True)
-    hits = []
-    for d in filled + empty:
-        hits.append({
+    people = []
+    for person in filled + empty:
+        people.append({
             "crm_kind": "person",
-            "crm_name": d.get("display_name") or "",
-            "fact": _person_fact(d),
+            "crm_name": person.get("display_name") or "",
+            "fact": _person_fact(person),
             "why": "条件：" + "、".join(useful),
         })
-        if len(hits) >= SHORTLIST_MAX:
-            break
-    return hits
+    companies = _match_companies(con, groups, useful, skip)
+    if companies and len(people) >= SHORTLIST_MAX:
+        people = people[: SHORTLIST_MAX - 1]
+    else:
+        people = people[:SHORTLIST_MAX]
+    room = SHORTLIST_MAX - len(people)
+    return people + companies[:room]
 
 
 def _save_judgment(con, row: dict, *, kind: str, quote: str, surface: str,
@@ -606,17 +695,17 @@ def _save_demand(con, row: dict, conditions: list[str], quote: str) -> None:
     )
 
 
-def _last_topic(con, row: dict) -> dict | None:
+def _last_topic(con, row: dict, *, min_log_id: int = 0) -> dict | None:
     chat_id = str(row.get("chat_id") or "")
     log_id = int(row.get("id") or 0)
     if not chat_id:
         return None
     found = con.execute(
         """SELECT * FROM group_link_judgments
-           WHERE chat_id=? AND log_id<? AND status='matched'
+           WHERE chat_id=? AND log_id<? AND log_id>=? AND status='matched'
              AND kind IN ('named','seek','continue')
            ORDER BY log_id DESC LIMIT 1""",
-        (chat_id, log_id),
+        (chat_id, log_id, int(min_log_id)),
     ).fetchone()
     return dict(found) if found else None
 
@@ -714,9 +803,10 @@ def _add_label(ordered: list[str], seen: set[str], value: str) -> None:
     ordered.append(text)
 
 
-def _corpus_labels(con) -> list[str]:
-    """档案里的赛道、地区原文，以及头衔里的英文词。全部送给模型，不截断。"""
-    ordered: list[str] = []
+def _corpus_vocab(con) -> tuple[list[str], list[str]]:
+    """赛道和地区原文在前，头衔里的英文词在后。"""
+    phrases: list[str] = []
+    words: list[str] = []
     seen: set[str] = set()
 
     def take_phrases(sql: str) -> None:
@@ -726,7 +816,7 @@ def _corpus_labels(con) -> list[str]:
             return
         for row in rows:
             for value in list(row):
-                _add_label(ordered, seen, str(value or ""))
+                _add_label(phrases, seen, str(value or ""))
 
     def take_tokens(sql: str) -> None:
         try:
@@ -736,7 +826,7 @@ def _corpus_labels(con) -> list[str]:
         for row in rows:
             for value in list(row):
                 for tok in _LATIN.findall(str(value or "")):
-                    _add_label(ordered, seen, tok)
+                    _add_label(words, seen, tok)
 
     for sql in (
         "SELECT sector FROM crm_people",
@@ -749,7 +839,12 @@ def _corpus_labels(con) -> list[str]:
         "SELECT name, aliases, one_liner FROM crm_companies",
     ):
         take_tokens(sql)
-    return ordered
+    return phrases, words
+
+
+def _corpus_labels(con) -> list[str]:
+    phrases, words = _corpus_vocab(con)
+    return phrases + words
 
 
 def _expand_languages(conds: list[str], labels: list[str] | None = None) -> dict:
@@ -771,6 +866,45 @@ def _expand_languages(conds: list[str], labels: list[str] | None = None) -> dict
     return raw if isinstance(raw, dict) else {}
 
 
+_CONFIRM_SYSTEM = """判断这些英文是不是和中文方向同一件事。
+输入 {"directions":[],"proposed":{"方向":["英文"]}}。
+只输出 {"variants":{"方向":["仍是同一件事的英文"]}}。
+不是同一件事的删掉。不确定也删掉。不能新增列表里没有的词。"""
+
+
+def _keep_same_direction(conds: list[str], extra: dict) -> dict:
+    """丢掉和中文方向不是同一件事的英文。模型失败时保留原选择。"""
+    from . import llm
+
+    if not extra:
+        return {}
+    data = llm.call(
+        _CONFIRM_SYSTEM,
+        json.dumps({"directions": conds, "proposed": extra}, ensure_ascii=False),
+        max_tokens=4000,
+        json_mode=True,
+        task="default",
+    )
+    raw = data.get("variants") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return extra
+    kept: dict = {}
+    for key, vals in extra.items():
+        src = vals if isinstance(vals, list) else [vals]
+        allowed = {str(item).strip().lower() for item in (raw.get(key) or [])}
+        kept[key] = [item for item in src if str(item).strip().lower() in allowed]
+    return kept
+
+
+def _has_variant(extra: dict) -> bool:
+    for vals in extra.values():
+        if isinstance(vals, str) and vals.strip():
+            return True
+        if isinstance(vals, list) and any(str(item).strip() for item in vals):
+            return True
+    return False
+
+
 def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
     """每个方向一组。组内是中文短词，以及档案里确实有的英文短词。"""
     groups = [_shorten_phrase(c) for c in conds]
@@ -781,16 +915,31 @@ def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
             if token not in seeds:
                 seeds.append(token)
     try:
-        labels = _corpus_labels(con)
+        phrases, words = _corpus_vocab(con)
     except Exception:
         log.warning("group_link corpus labels failed", exc_info=True)
-        labels = []
+        phrases, words = [], []
+    labels = phrases + words
     known = {item.lower() for item in labels}
     try:
         extra = _expand_languages(seeds, labels) or {}
     except Exception:
         log.warning("group_link language expand failed", exc_info=True)
         extra = {}
+    if not isinstance(extra, dict):
+        extra = {}
+    if phrases and not _has_variant(extra):
+        try:
+            extra = _expand_languages(seeds, phrases) or {}
+        except Exception:
+            log.warning("group_link language retry failed", exc_info=True)
+            extra = {}
+        if not isinstance(extra, dict):
+            extra = {}
+    try:
+        extra = _keep_same_direction(seeds, extra) or {}
+    except Exception:
+        log.warning("group_link direction confirm failed", exc_info=True)
     if not isinstance(extra, dict):
         extra = {}
     for group in groups:
@@ -805,7 +954,7 @@ def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
                 token = str(val or "").strip()
                 if (
                     token
-                    and 2 <= len(token) <= 40
+                    and 2 <= len(token) <= 80
                     and token.lower() in known
                     and token not in group
                 ):
@@ -813,7 +962,34 @@ def _lexical_groups(con, conds: list[str]) -> list[list[str]]:
     return groups
 
 
-def _similar_terms(person: dict) -> list[str]:
+def _org_names(con) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str) -> None:
+        for piece in re.split(r"[,，/、|]", value or ""):
+            name = piece.strip()
+            key = name.casefold()
+            if len(name) < 2 or key in seen:
+                continue
+            seen.add(key)
+            names.append(name)
+
+    for sql in (
+        "SELECT name, aliases FROM crm_companies",
+        "SELECT company_names FROM crm_people",
+    ):
+        try:
+            rows = con.execute(sql).fetchall()
+        except Exception:
+            continue
+        for row in rows:
+            for value in list(row):
+                add(str(value or ""))
+    return names
+
+
+def _similar_terms(con, person: dict) -> list[str]:
     terms = []
     sector = str(person.get("sector") or "").strip()
     company = _first_name(str(person.get("company_names") or ""))
@@ -821,6 +997,16 @@ def _similar_terms(person: dict) -> list[str]:
         terms.append(sector)
     if company and company not in terms:
         terms.append(company)
+    if terms:
+        return terms
+    headline = str(person.get("headline") or "").strip()
+    if not headline:
+        return []
+    for name in _org_names(con):
+        if _term_in_text(headline, name) and name not in terms:
+            terms.append(name)
+        if len(terms) >= 4:
+            break
     return terms
 
 
@@ -850,7 +1036,8 @@ def process_message(
         return {"status": "skipped", "reason": "dup"}
 
     ctx_rows = load_context(con, row)
-    topic = _last_topic(con, row)
+    floor = min((int(item["id"]) for item in ctx_rows), default=int(row["id"]))
+    topic = _last_topic(con, row, min_log_id=floor)
     ctx = _context_block(ctx_rows)
     if topic:
         ctx = f"上一条对上的对象：{_topic_name(con, topic) or '（未记下名字）'}。\n{ctx}"
@@ -991,6 +1178,30 @@ def _finish_continue(
         return {"status": "none", "kind": "continue"}
     if str(topic.get("kind") or "") == "seek":
         conds = _load_conditions(topic.get("conditions_json"))
+        if continue_as == "similar":
+            shown = {
+                str(dict(item).get("crm_name") or "")
+                for item in con.execute(
+                    "SELECT crm_name FROM group_link_candidates WHERE log_id=?",
+                    (int(topic["log_id"]),),
+                ).fetchall()
+            }
+            hits = _match_seek(con, conds, exclude=shown) if conds else []
+            reason = "more" if hits else "没有更多"
+            _save_judgment(
+                con, row, kind="continue", quote=quote, surface="、".join(conds),
+                conditions=conds, note=note, status="matched" if hits else "none",
+                reason=reason,
+            )
+            if hits:
+                _save_candidates(con, row, "continue", hits)
+            con.commit()
+            return {
+                "status": "matched" if hits else "none",
+                "kind": "continue",
+                "n": len(hits),
+                "reason": reason,
+            }
         _save_judgment(
             con, row, kind="continue", quote=quote, surface="", conditions=conds,
             note=note, status="matched", reason="same",
@@ -1007,8 +1218,8 @@ def _finish_continue(
             (name,),
         )
         person = people[0] if people else {}
-        terms = _similar_terms(person)
-        hits = [h for h in _match_seek(con, terms) if h.get("crm_name") != name] if terms else []
+        terms = _similar_terms(con, person)
+        hits = _match_seek(con, terms, exclude={name}) if terms else []
         hits = hits[:SHORTLIST_MAX]
         reason = "" if hits else ("档案里没有能找同类的方向" if not terms else "没有同类")
         _save_judgment(
@@ -1071,7 +1282,7 @@ def should_echo(judgment: dict) -> bool:
         return True
     if kind == "continue" and status == "matched":
         return True
-    if kind == "continue" and reason in ("没有同类", "档案里没有能找同类的方向"):
+    if kind == "continue" and reason in ("没有同类", "档案里没有能找同类的方向", "没有更多"):
         return True
     if kind == "seek" and status == "matched":
         return True
@@ -1122,10 +1333,22 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
         ]
     elif kind == "continue" and reason in ("repeat", "same"):
         lines += ["群联动 · 点名", f"还是 {who}。", _FOOT]
+    elif kind == "continue" and reason == "more":
+        joined = "」「".join(conds) if conds else who
+        lines += [
+            "群联动 · 找人",
+            f"按「{joined}」再找，还有 {len(candidates)} 条。",
+            "",
+        ]
+        lines.extend(_candidate_lines(candidates))
+        lines += ["", _FOOT]
+    elif kind == "continue" and reason == "没有更多":
+        joined = "」「".join(conds) if conds else who
+        lines += ["群联动 · 找人", f"按「{joined}」再找，没有更多了。", _FOOT]
     elif kind == "continue" and status == "matched":
         lines += [
             "群联动 · 找人",
-            f"按 {who} 的档案找同类，找到 {len(candidates)} 个人。",
+            f"按 {who} 的档案找同类，找到 {len(candidates)} 条。",
             "",
         ]
         lines.extend(_candidate_lines(candidates))
@@ -1166,7 +1389,7 @@ def render_echo(judgment: dict, candidates: list[dict], *, text: str = "") -> st
         if quote:
             lines.append(f"你说：「{quote}」")
         if joined:
-            lines.append(f"按「{joined}」找到 {len(candidates)} 个人。")
+            lines.append(f"按「{joined}」找到 {len(candidates)} 条。")
         lines.append("")
         lines.extend(_candidate_lines(candidates))
         lines += ["", _FOOT]
