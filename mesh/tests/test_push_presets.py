@@ -552,6 +552,9 @@ def test_brief_intro_helper(monkeypatch):
     assert "GeekPark Mesh" in wrapped
     assert f"[GeekPark Mesh]({push_service.PUSH_HOME_URL})" in wrapped
     assert "字迹潦草" in wrapped
+    assert "信息库每周更新" in wrapped
+    i_update = wrapped.index("信息库每周更新")
+    assert wrapped.index("字迹潦草") < i_update < wrapped.index("GeekPark Mesh")
     assert wrapped.count("＊") >= 2
     assert "*( 嘘：" not in wrapped
     # 三条分隔线都在；文末 —— 被剥掉，不跟分隔线叠
@@ -567,6 +570,12 @@ def test_brief_intro_helper(monkeypatch):
     seps = [m.start() for m in re.finditer(re.escape(push_service.PUSH_SEP), wrapped)]
     assert len(seps) == 3
     assert seps[0] < i_body < seps[1] < i_cta < seps[2] < i_disclaimer
+    monkeypatch.setattr(
+        "app.agent.feishu_reply.corpus_as_of_label",
+        lambda: "11月25日",
+    )
+    dated = push_service.wrap_push_body("李四", "正文一段")
+    assert "信息库每周更新，最新更新至11月25日。" in dated
     # 列表前缀统一 ▶︎；分隔线不被改写
     bulleted = push_service.wrap_push_body(
         "王五", "- 第一条\n* 第二条\n  - 嵌套\n不是列表 - 中间减号"

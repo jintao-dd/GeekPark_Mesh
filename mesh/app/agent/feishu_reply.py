@@ -30,6 +30,54 @@ _PERMISSION_UX = "这部分信息不在你当前可查看的范围内。"
 _FOOTER_DISCLAIMER = "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。"
 
 
+def corpus_as_of_label() -> str:
+    """最新已上线期的截止日期，写成「11月25日」。没有期次时返回空。"""
+    try:
+        from .. import db
+        from ..issue_period import list_latest_published
+
+        con = db.connect()
+        try:
+            rows = list_latest_published(con, limit=1)
+        finally:
+            con.close()
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    raw = str(rows[0].get("date_end") or rows[0].get("published_at") or "")[:10]
+    parts = raw.split("-")
+    if len(parts) != 3 or not (parts[1].isdigit() and parts[2].isdigit()):
+        return ""
+    return f"{int(parts[1])}月{int(parts[2])}日"
+
+
+def footer_block() -> str:
+    as_of = corpus_as_of_label()
+    update = f"信息库每周更新，最新更新至{as_of}。" if as_of else "信息库每周更新。"
+    return f"{_FOOTER_DISCLAIMER}\n{update}"
+
+
+def _with_footer(body: str) -> str:
+    text = (body or "").strip()
+    while text.endswith(_FOOTER_DISCLAIMER) or text.endswith("信息库每周更新。") or "信息库每周更新，最新更新至" in text.split("\n")[-1]:
+        lines = text.split("\n")
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if not lines:
+            break
+        last = lines[-1].strip()
+        if last in (_FOOTER_DISCLAIMER, "——") or last.startswith("信息库每周更新"):
+            lines.pop()
+            text = "\n".join(lines).strip()
+            continue
+        break
+    foot = footer_block()
+    if not text:
+        return f"——\n{foot}"
+    return f"{text}\n\n——\n{foot}"
+
+
 def _issue_slug(answer: AgentAnswer, payload: dict[str, Any] | None = None) -> str:
     from ..issue_period import normalize_issue_slug
     p = payload or {}
@@ -315,26 +363,21 @@ def format_display_text(
     from ..issue_period import rewrite_slugs_to_display_periods
 
     body = (answer.text or "").strip()
-    if answer.refused and answer.intent == "refuse":
-        return body
+    if not (answer.refused and answer.intent == "refuse") and answer.intent not in (
+        "help",
+        "whoami",
+        "casual",
+        "clarify",
+        "list_issues",
+    ):
+        support, reason = _support_label(answer, payload)
+        kind = _failure_kind(answer, payload, support, reason)
+        body = _rewrite_body_for_failure(body, kind)
+        display_map = _load_display_map()
+        if display_map and kind not in ("no_hit", "system_error", "timeout", "permission"):
+            body = rewrite_slugs_to_display_periods(body, display_map)
 
-    if answer.intent in ("help", "whoami", "casual", "clarify", "list_issues"):
-        return body
-
-    support, reason = _support_label(answer, payload)
-    kind = _failure_kind(answer, payload, support, reason)
-    body = _rewrite_body_for_failure(body, kind)
-
-    display_map = _load_display_map()
-    if display_map and kind not in ("no_hit", "system_error", "timeout", "permission"):
-        body = rewrite_slugs_to_display_periods(body, display_map)
-
-    # no_hit / system_error / timeout：只留人话，不甩内部字段
-    if kind in ("no_hit", "system_error", "timeout", "permission"):
-        return body
-
-    # 底部固定免责：不再按 CRM/周报/期次拼动态「来源：」
-    return f"{body}\n\n——\n{_FOOTER_DISCLAIMER}".strip()
+    return _with_footer(body)
 
 
 def enrich_answer_for_display(

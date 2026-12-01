@@ -12,6 +12,19 @@ from app.agent.models import AgentAnswer, ClaimBinding
 from app.agent.feishu_bot import parse_im_message, handle_feishu_event
 
 
+def test_footer_includes_corpus_as_of(monkeypatch):
+    monkeypatch.setattr(
+        "app.agent.feishu_reply.corpus_as_of_label",
+        lambda: "11月25日",
+    )
+    ans = AgentAnswer(text="场地仍未定。", intent="ask_published", trace={})
+    text = format_display_text(
+        ans,
+        payload={"claim_support": {"support": "supported", "reason": "direct"}},
+    )
+    assert text.endswith("公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。\n信息库每周更新，最新更新至11月25日。")
+
+
 def test_display_includes_issue_and_evidence_for_supported():
     ans = AgentAnswer(
         text="XX 尚不能证明已经量产。",
@@ -112,7 +125,10 @@ def test_refuse_no_evidence_block():
         refused=True,
         trace={},
     )
-    assert format_display_text(ans) == ans.text
+    text = format_display_text(ans)
+    assert ans.text in text
+    assert "公司脱敏数据。Mesh 也可能会犯错。请核查重要信息。" in text
+    assert "信息库每周更新" in text
 
 
 def test_parse_im_message_dm():

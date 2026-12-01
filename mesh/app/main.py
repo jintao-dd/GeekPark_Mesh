@@ -1014,12 +1014,17 @@ def _run_ask(request: Request, payload: dict):
 
     try:
         if prepared.get("direct_answer") is not None:
-            ans = prepared["direct_answer"]
+            from .agent.feishu_reply import _with_footer
+
+            ans = _with_footer(prepared["direct_answer"])
         elif ask_analysis.analysis_enabled(payload):
             ans, steps, meta = ask_analysis.run_analysis_collect(
                 q, prepared, history,
                 persist={"session_id": sess["id"], "user_id": user.get("id")},
             )
+            from .agent.feishu_reply import _with_footer
+
+            ans = _with_footer(ans or "")
             prepared = dict(prepared)
             prepared["analysis_steps"] = [
                 {k: v for k, v in s.items() if k != "type"} for s in steps
@@ -1390,7 +1395,9 @@ def api_ask_stream(request: Request, payload: dict):
         analysis_done = False
         try:
             if prepared.get("direct_answer") is not None:
-                ans = prepared["direct_answer"]
+                from .agent.feishu_reply import _with_footer
+
+                ans = _with_footer(prepared["direct_answer"])
                 analysis_done = True
                 if ans:
                     parts.append(ans)
@@ -1401,6 +1408,9 @@ def api_ask_stream(request: Request, payload: dict):
                     q, prepared, history=history,
                     persist={"session_id": sess["id"], "user_id": user.get("id")},
                 )
+                from .agent.feishu_reply import _with_footer
+
+                ans = _with_footer(ans or "")
                 analysis_done = True
                 for ev in steps:
                     yield sse(ev)

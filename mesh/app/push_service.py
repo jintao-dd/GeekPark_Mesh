@@ -48,6 +48,15 @@ PUSH_DISCLAIMER = (
     # 飞书 lark_md 把 ASCII *...* 吃成斜体并隐掉星号；全角＊可原样显示
     "＊( 嘘：AI 小纸条字迹潦草、偶尔串行，若有对不上的，记得自己复核一下 )＊"
 )
+
+
+def push_footer_lines() -> list[str]:
+    """小纸条落款前两行：原免责 + 信息库更新日期。"""
+    from .agent.feishu_reply import corpus_as_of_label
+
+    as_of = corpus_as_of_label()
+    update = f"信息库每周更新，最新更新至{as_of}。" if as_of else "信息库每周更新。"
+    return [PUSH_DISCLAIMER, update]
 # 落款：Markdown 链在飞书 lark_md 里通常带下划线；首页固定生产域名
 PUSH_HOME_URL = "https://mesh.geekpark.ai"
 PUSH_SIGN = f"by [GeekPark Mesh]({PUSH_HOME_URL})"
@@ -202,7 +211,7 @@ def wrap_push_body(display: str, body: str, *, con=None) -> str:
         [
             PUSH_SEP,
             "",
-            PUSH_DISCLAIMER,
+            *push_footer_lines(),
             "",
             PUSH_SIGN,
         ]
@@ -242,6 +251,7 @@ def _strip_source_lines(text: str) -> str:
             or last.startswith("说明：")
             or last.startswith("涉及周报期次：")
             or last.startswith("公司脱敏数据")
+            or last.startswith("信息库每周更新")
             or last == "——"
         ):
             lines.pop()
