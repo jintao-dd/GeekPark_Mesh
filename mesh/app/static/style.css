@@ -252,8 +252,12 @@ body.editor .card .drag{display:flex}
 .card .del:hover{border-color:#D92D20;color:#D92D20;background:#FEF3F2}
 .card .drag{display:none;position:absolute;top:12px;right:46px;width:28px;height:28px;border-radius:var(--r-pill);border:1px solid var(--line);background:#fff;color:var(--ink3);cursor:grab;align-items:center;justify-content:center;font-size:14px;line-height:1;letter-spacing:-2px;padding:0;user-select:none;-webkit-user-select:none;touch-action:none}
 .card .drag:hover{border-color:var(--deep);color:var(--deep)}
-.card.dragging{opacity:.55;box-shadow:0 8px 24px rgba(30,58,138,.12)}
+.card .drag:active{cursor:grabbing}
+.card.dragging{opacity:.92;box-shadow:0 12px 28px rgba(30,58,138,.18)}
+.card.dragging-float{margin:0 !important}
+.card.drag-placeholder{border:1.5px dashed var(--deep);background:rgba(30,58,138,.04);border-radius:inherit;pointer-events:none}
 .card.drag-over{outline:2px dashed var(--deep);outline-offset:2px}
+body.card-dragging,body.card-dragging *{cursor:grabbing !important;user-select:none !important}
 
 body.editor [data-path]:not(.card):not(.ent){cursor:text;border-radius:4px}
 body.editor [data-path]:not(.card):not(.ent):hover{box-shadow:0 0 0 2px rgba(10,167,159,.28)}
