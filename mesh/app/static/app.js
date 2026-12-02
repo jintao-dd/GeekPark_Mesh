@@ -784,6 +784,10 @@
           if(placeholder && placeholder.parentNode){
             if(dragEl) placeholder.parentNode.insertBefore(dragEl, placeholder);
             placeholder.remove();
+          }else if(dragEl && dragEl.parentNode!==root){
+            const add=root.querySelector('.addcard');
+            if(add) root.insertBefore(dragEl, add);
+            else root.appendChild(dragEl);
           }
           placeholder=null;
           clearFloatStyles(dragEl);
@@ -834,25 +838,38 @@
           if(add) root.appendChild(add);
           say('已调整顺序');
         }
-        function placePlaceholder(clientY){
+        function placePlaceholder(hitX, hitY){
           if(!placeholder) return;
           const cards=cardList().filter(c=>c!==dragEl);
-          let target=null;
-          let before=true;
-          for(const c of cards){
-            const box=c.getBoundingClientRect();
-            const mid=box.top + box.height/2;
-            if(clientY < mid){ target=c; before=true; break; }
-            target=c; before=false;
-          }
-          if(!target){
+          if(!cards.length){
             const add=root.querySelector('.addcard');
             if(add) root.insertBefore(placeholder, add);
             else root.appendChild(placeholder);
             return;
           }
-          if(before) root.insertBefore(placeholder, target);
-          else root.insertBefore(placeholder, target.nextSibling);
+          // 双列 grid：找离浮层中心最近的卡，再按同排左右 / 上下决定前插或后插
+          let best=null;
+          let bestScore=Infinity;
+          for(const c of cards){
+            const box=c.getBoundingClientRect();
+            const cx=box.left + box.width/2;
+            const cy=box.top + box.height/2;
+            const score=(hitX-cx)*(hitX-cx)+(hitY-cy)*(hitY-cy);
+            if(score<bestScore){ bestScore=score; best=c; }
+          }
+          const box=best.getBoundingClientRect();
+          const cx=box.left + box.width/2;
+          const cy=box.top + box.height/2;
+          // 同排看左右，跨排看上下（相对最近卡中心）
+          const before = (hitY >= box.top && hitY <= box.bottom) ? (hitX < cx) : (hitY < cy);
+          if(before) root.insertBefore(placeholder, best);
+          else{
+            let ref=best.nextSibling;
+            while(ref && (ref===dragEl || ref===placeholder || ref.nodeType!==1 || ref.classList.contains('drag-placeholder'))){
+              ref=ref.nextSibling;
+            }
+            root.insertBefore(placeholder, ref);
+          }
           const add=root.querySelector('.addcard');
           if(add) root.appendChild(add);
         }
@@ -862,11 +879,17 @@
           const dy=clientY - grabOffsetY - originTop;
           dragEl.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1.02)';
         }
+        function hitPoint(){
+          if(!dragEl) return null;
+          const box=dragEl.getBoundingClientRect();
+          return {x: box.left + box.width/2, y: box.top + box.height/2};
+        }
         function onMove(e){
           if(!dragEl || activePointer!==e.pointerId) return;
           e.preventDefault();
           moveFloat(e.clientX, e.clientY);
-          placePlaceholder(e.clientY);
+          const hit=hitPoint();
+          if(hit) placePlaceholder(hit.x, hit.y);
         }
         function onEnd(e){
           if(activePointer!=null && e.pointerId!==activePointer) return;
@@ -902,6 +925,8 @@
               placeholder.style.height=box.height+'px';
               placeholder.style.margin=getComputedStyle(c).margin;
               c.parentNode.insertBefore(placeholder, c);
+              // 拖拽中移出 grid，避免占格干扰双列落点
+              document.body.appendChild(c);
               c.classList.add('dragging','dragging-float');
               c.style.position='fixed';
               c.style.left=box.left+'px';
@@ -918,6 +943,8 @@
               window.addEventListener('pointerup', onEnd, true);
               window.addEventListener('pointercancel', onEnd, true);
               moveFloat(e.clientX, e.clientY);
+              const hit=hitPoint();
+              if(hit) placePlaceholder(hit.x, hit.y);
             });
             c.insertBefore(h, c.firstChild);
           });
