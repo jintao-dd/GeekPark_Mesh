@@ -768,10 +768,9 @@
             const h=document.createElement('span');
             h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
             h.setAttribute('role','button'); h.tabIndex=0;
-            h.addEventListener('pointerdown', e=>{
-              e.preventDefault();
-              c.draggable=true;
-            });
+            // 注意：这里不能 preventDefault，否则 Chrome 不会发起 HTML5 drag
+            h.addEventListener('mousedown', ()=>{ c.draggable=true; });
+            h.addEventListener('touchstart', ()=>{ c.draggable=true; }, {passive:true});
             c.addEventListener('dragend', ()=>{ c.draggable=false; });
             c.insertBefore(h, c.firstChild);
           });
@@ -828,12 +827,12 @@
         }
         root.addEventListener('drop', async e=>{
           e.preventDefault();
-          if(!dragEl) return;
-          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
-          // 在 await / dragend 之前拍快照，避免异步后 dragEl 被清空
+          // drop 同步段先拍快照：部分浏览器会先 dragend 清空 dragEl
           const list=cardList();
           const order=orderFromDom();
           const started=startOrder;
+          if(!dragEl && order.join(',')===started) return;
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
           if(order.length!==list.length){ say('排序失败：路径异常'); location.reload(); return; }
           if(order.join(',')===started){ say('顺序未变'); return; }
           const r=await fetch('/api/reorder_cards',{
