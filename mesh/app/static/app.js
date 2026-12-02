@@ -811,14 +811,31 @@
           const add=root.querySelector('.addcard');
           if(add) root.appendChild(add);
         });
+        function rewriteCardIndex(c, fromPath, toPath){
+          if(!fromPath || !toPath || fromPath===toPath) return;
+          const rewrite=(attr)=>{
+            c.querySelectorAll('['+attr+']').forEach(el=>{
+              const p=el.getAttribute(attr)||'';
+              if(p===fromPath || p.startsWith(fromPath+'.')){
+                el.setAttribute(attr, toPath+p.slice(fromPath.length));
+              }
+            });
+          };
+          rewrite('data-path');
+          rewrite('data-tip-path');
+          rewrite('data-add-path');
+          if((c.dataset.path||'')===fromPath) c.dataset.path=toPath;
+        }
         root.addEventListener('drop', async e=>{
           e.preventDefault();
           if(!dragEl) return;
           root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+          // 在 await / dragend 之前拍快照，避免异步后 dragEl 被清空
           const list=cardList();
           const order=orderFromDom();
+          const started=startOrder;
           if(order.length!==list.length){ say('排序失败：路径异常'); location.reload(); return; }
-          if(order.join(',')===startOrder){ say('顺序未变'); return; }
+          if(order.join(',')===started){ say('顺序未变'); return; }
           const r=await fetch('/api/reorder_cards',{
             method:'POST',
             headers:{'Content-Type':'application/json','Accept':'application/json'},
@@ -826,28 +843,21 @@
           });
           const j=await r.json().catch(()=>({}));
           if(!r.ok){ say('排序保存失败：'+(j.detail||j.error||r.status)); location.reload(); return; }
-          const newOrder=Array.isArray(j.order)?j.order:order;
-          list.forEach(c=>{
+          // 服务端把可见卡压成新数组前缀 0..k-1；按 DOM 可视顺序两阶段改 path，避免交换时撞号
+          const vis=Array.isArray(j.visible_paths)
+            ? j.visible_paths.map(Number)
+            : list.map((_,i)=>i);
+          if(vis.length!==list.length){ location.reload(); return; }
+          const tmpPrefix=section+'.__drag'+Date.now()+'_';
+          list.forEach((c,i)=>{
             const oldPath=c.dataset.path;
-            const m=String(oldPath||'').match(new RegExp('^'+section+'\\.(\\d+)$'));
-            if(!m) return;
-            const oldIdx=parseInt(m[1],10);
-            const ni=newOrder.indexOf(oldIdx);
-            if(ni<0) return;
-            const newPath=section+'.'+ni;
-            if(oldPath===newPath) return;
-            const rewrite=(attr)=>{
-              c.querySelectorAll('['+attr+']').forEach(el=>{
-                const p=el.getAttribute(attr)||'';
-                if(p===oldPath || p.startsWith(oldPath+'.')){
-                  el.setAttribute(attr, newPath+p.slice(oldPath.length));
-                }
-              });
-            };
-            rewrite('data-path');
-            rewrite('data-tip-path');
-            rewrite('data-add-path');
-            c.dataset.path=newPath;
+            if(!oldPath) return;
+            rewriteCardIndex(c, oldPath, tmpPrefix+i);
+          });
+          list.forEach((c,i)=>{
+            const tmpPath=tmpPrefix+i;
+            const newPath=section+'.'+vis[i];
+            rewriteCardIndex(c, tmpPath, newPath);
           });
           const add=root.querySelector('.addcard');
           if(add) root.appendChild(add);
