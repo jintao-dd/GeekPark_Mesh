@@ -762,16 +762,12 @@
         }
         function ensureHandles(){
           cardList().forEach(c=>{
+            // 必须在 mousedown 之前就 draggable=true，否则同一次按下 Chrome 不会开拖
+            c.draggable=true;
             if(c.querySelector('.drag')) return;
-            c.draggable=false;
-            // 用 span：Chrome 上 <button> 子元素经常吞掉 HTML5 dragstart
             const h=document.createElement('span');
             h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
-            h.setAttribute('role','button'); h.tabIndex=0;
-            // 注意：这里不能 preventDefault，否则 Chrome 不会发起 HTML5 drag
-            h.addEventListener('mousedown', ()=>{ c.draggable=true; });
-            h.addEventListener('touchstart', ()=>{ c.draggable=true; }, {passive:true});
-            c.addEventListener('dragend', ()=>{ c.draggable=false; });
+            h.setAttribute('role','button');
             c.insertBefore(h, c.firstChild);
           });
         }
@@ -779,8 +775,10 @@
         ensureHandles();
         root.addEventListener('dragstart', e=>{
           const c=e.target.closest('.card[data-path]');
-          if(!c || !root.contains(c) || c.parentElement!==root) return;
+          if(!c || !root.contains(c) || c.parentElement!==root){ e.preventDefault(); return; }
+          // 只允许从 ⋮⋮ 手柄开拖；正文/编辑区一律取消
           if(!e.target.closest('.drag')){ e.preventDefault(); return; }
+          if(!document.body.classList.contains('editor')){ e.preventDefault(); return; }
           if(e.target.closest('[contenteditable="true"], input, textarea, a, .del')){
             e.preventDefault(); return;
           }
@@ -790,7 +788,7 @@
           try{ e.dataTransfer.setData('text/plain', c.dataset.path||''); e.dataTransfer.effectAllowed='move'; }catch(_){}
         });
         root.addEventListener('dragend', ()=>{
-          if(dragEl){ dragEl.classList.remove('dragging'); dragEl.draggable=false; }
+          if(dragEl) dragEl.classList.remove('dragging');
           dragEl=null;
           startOrder='';
           root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
@@ -992,7 +990,15 @@
       }
       const on=document.body.classList.toggle('editor');
       btn.classList.toggle('on',on);
-      if(on){markEditable();setPreviewNote(CFG.isPreview);say(CFG.canPublish?'编辑草稿中 · 改完点「重新上线」':'编辑草稿中 · 上线需所有者确认');}
+      if(on){
+        markEditable();
+        // 进编辑时补手柄 / 保证卡已 draggable
+        document.querySelectorAll('#rel .cards[data-addable="relations"], #who .cards[data-addable="contacts"]').forEach(el=>{
+          if(typeof el._ensureReorderHandles==='function') el._ensureReorderHandles();
+        });
+        setPreviewNote(CFG.isPreview);
+        say(CFG.canPublish?'编辑草稿中 · 用卡片右上角 ⋮⋮ 拖动排序':'编辑草稿中 · 用卡片右上角 ⋮⋮ 拖动排序');
+      }
       else exitEdit();
     });}
     if(qs.get('edit')==='1'&&btn&&!document.body.classList.contains('editor')) btn.click();
