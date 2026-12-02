@@ -253,11 +253,12 @@ body.editor .card .drag{display:flex}
 .card .drag{display:none;position:absolute;top:12px;right:46px;width:28px;height:28px;border-radius:var(--r-pill);border:1px solid var(--line);background:#fff;color:var(--ink3);cursor:grab;align-items:center;justify-content:center;font-size:14px;line-height:1;letter-spacing:-2px;padding:0;user-select:none;-webkit-user-select:none;touch-action:none}
 .card .drag:hover{border-color:var(--deep);color:var(--deep)}
 .card .drag:active{cursor:grabbing}
-.card.dragging{opacity:.92;box-shadow:0 12px 28px rgba(30,58,138,.18)}
-.card.dragging-float{margin:0 !important}
-.card.drag-placeholder{border:1.5px dashed var(--deep);background:rgba(30,58,138,.04);border-radius:inherit;pointer-events:none}
+.card.dragging{opacity:1;box-shadow:0 16px 36px rgba(15,23,42,.22)}
+.card.dragging-float{margin:0 !important;border-radius:inherit;background:#fff;touch-action:none}
+.card.drag-placeholder{border:1.5px dashed var(--deep);background:rgba(30,58,138,.05);border-radius:inherit;pointer-events:none;box-sizing:border-box;transition:margin .12s ease}
 .card.drag-over{outline:2px dashed var(--deep);outline-offset:2px}
-body.card-dragging,body.card-dragging *{cursor:grabbing !important;user-select:none !important}
+body.card-dragging{cursor:grabbing !important;user-select:none !important;touch-action:none}
+body.card-dragging *{cursor:grabbing !important;user-select:none !important}
 
 body.editor [data-path]:not(.card):not(.ent){cursor:text;border-radius:4px}
 body.editor [data-path]:not(.card):not(.ent):hover{box-shadow:0 0 0 2px rgba(10,167,159,.28)}

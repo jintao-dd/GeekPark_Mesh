@@ -747,7 +747,7 @@
         g.appendChild(a);
       });
       // 编辑态：关系卡 / 人公司卡拖拽排序（手柄 ⋮⋮）
-      // Pointer + 占位符：按住跟手拖，松手落位（不依赖 HTML5 draggable）
+      // Pointer 按住跟手：卡片浮起贴着光标，虚线槽位随落点移动，松手落位
       function wireCardReorder(section){
         const root=document.querySelector(
           section==='relations' ? '#rel .cards[data-addable="relations"]' : '#who .cards[data-addable="contacts"]'
@@ -760,6 +760,9 @@
         let activePointer=null;
         let grabOffsetY=0;
         let grabOffsetX=0;
+        let originLeft=0;
+        let originTop=0;
+        let captureEl=null;
         function cardList(){
           return [...root.querySelectorAll(':scope > .card[data-path^="'+section+'."]')]
             .filter(c=>c!==placeholder);
@@ -770,23 +773,25 @@
             return m ? parseInt(m[1],10) : -1;
           }).filter(i=>i>=0);
         }
+        function clearFloatStyles(el){
+          if(!el) return;
+          el.classList.remove('dragging','dragging-float');
+          ['position','left','top','width','height','zIndex','pointerEvents','transform','willChange','transition','opacity'].forEach(k=>{
+            el.style[k]='';
+          });
+        }
         function cleanupFloat(){
           if(placeholder && placeholder.parentNode){
             if(dragEl) placeholder.parentNode.insertBefore(dragEl, placeholder);
             placeholder.remove();
           }
           placeholder=null;
-          if(dragEl){
-            dragEl.classList.remove('dragging','dragging-float');
-            dragEl.style.position='';
-            dragEl.style.left='';
-            dragEl.style.top='';
-            dragEl.style.width='';
-            dragEl.style.zIndex='';
-            dragEl.style.pointerEvents='';
-            dragEl.style.transform='';
-          }
+          clearFloatStyles(dragEl);
           document.body.classList.remove('card-dragging');
+          if(captureEl){
+            try{ captureEl.releasePointerCapture(activePointer); }catch(_){}
+            captureEl=null;
+          }
         }
         function rewriteCardIndex(c, fromPath, toPath){
           if(!fromPath || !toPath || fromPath===toPath) return;
@@ -851,11 +856,16 @@
           const add=root.querySelector('.addcard');
           if(add) root.appendChild(add);
         }
+        function moveFloat(clientX, clientY){
+          if(!dragEl) return;
+          const dx=clientX - grabOffsetX - originLeft;
+          const dy=clientY - grabOffsetY - originTop;
+          dragEl.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1.02)';
+        }
         function onMove(e){
           if(!dragEl || activePointer!==e.pointerId) return;
           e.preventDefault();
-          dragEl.style.left=(e.clientX - grabOffsetX)+'px';
-          dragEl.style.top=(e.clientY - grabOffsetY)+'px';
+          moveFloat(e.clientX, e.clientY);
           placePlaceholder(e.clientY);
         }
         function onEnd(e){
@@ -881,9 +891,12 @@
               const box=c.getBoundingClientRect();
               dragEl=c;
               activePointer=e.pointerId;
+              captureEl=h;
               startOrder=orderFromDom().join(',');
               grabOffsetX=e.clientX - box.left;
               grabOffsetY=e.clientY - box.top;
+              originLeft=box.left;
+              originTop=box.top;
               placeholder=document.createElement('div');
               placeholder.className='card drag-placeholder';
               placeholder.style.height=box.height+'px';
@@ -894,12 +907,17 @@
               c.style.left=box.left+'px';
               c.style.top=box.top+'px';
               c.style.width=box.width+'px';
+              c.style.height=box.height+'px';
               c.style.zIndex='1000';
               c.style.pointerEvents='none';
+              c.style.willChange='transform';
+              c.style.transform='translate3d(0,0,0) scale(1.02)';
               document.body.classList.add('card-dragging');
+              try{ h.setPointerCapture(e.pointerId); }catch(_){}
               window.addEventListener('pointermove', onMove, true);
               window.addEventListener('pointerup', onEnd, true);
               window.addEventListener('pointercancel', onEnd, true);
+              moveFloat(e.clientX, e.clientY);
             });
             c.insertBefore(h, c.firstChild);
           });
