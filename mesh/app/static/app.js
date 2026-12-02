@@ -750,16 +750,28 @@
         if(!root || root.dataset.reorderWired==='1') return;
         root.dataset.reorderWired='1';
         let dragEl=null;
+        let startOrder='';
         function cardList(){
           return [...root.querySelectorAll(':scope > .card[data-path^="'+section+'."]')];
+        }
+        function orderFromDom(){
+          return cardList().map(c=>{
+            const m=String(c.dataset.path||'').match(new RegExp('^'+section+'\\.(\\d+)$'));
+            return m ? parseInt(m[1],10) : -1;
+          }).filter(i=>i>=0);
         }
         function ensureHandles(){
           cardList().forEach(c=>{
             if(c.querySelector('.drag')) return;
             c.draggable=false;
-            const h=document.createElement('button');
-            h.type='button'; h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
-            h.addEventListener('pointerdown', ()=>{ c.draggable=true; });
+            // 用 span：Chrome 上 <button> 子元素经常吞掉 HTML5 dragstart
+            const h=document.createElement('span');
+            h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
+            h.setAttribute('role','button'); h.tabIndex=0;
+            h.addEventListener('pointerdown', e=>{
+              e.preventDefault();
+              c.draggable=true;
+            });
             c.addEventListener('dragend', ()=>{ c.draggable=false; });
             c.insertBefore(h, c.firstChild);
           });
@@ -769,21 +781,25 @@
         root.addEventListener('dragstart', e=>{
           const c=e.target.closest('.card[data-path]');
           if(!c || !root.contains(c) || c.parentElement!==root) return;
+          if(!e.target.closest('.drag')){ e.preventDefault(); return; }
           if(e.target.closest('[contenteditable="true"], input, textarea, a, .del')){
             e.preventDefault(); return;
           }
           dragEl=c;
+          startOrder=orderFromDom().join(',');
           c.classList.add('dragging');
           try{ e.dataTransfer.setData('text/plain', c.dataset.path||''); e.dataTransfer.effectAllowed='move'; }catch(_){}
         });
         root.addEventListener('dragend', ()=>{
-          if(dragEl) dragEl.classList.remove('dragging');
+          if(dragEl){ dragEl.classList.remove('dragging'); dragEl.draggable=false; }
           dragEl=null;
+          startOrder='';
           root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
         });
         root.addEventListener('dragover', e=>{
           if(!dragEl) return;
           e.preventDefault();
+          try{ e.dataTransfer.dropEffect='move'; }catch(_){}
           // closest 只向上找；`:scope > .card` 在 closest 里永远匹配不到。
           const over=e.target.closest('.card[data-path]');
           if(!over || over===dragEl || over.parentElement!==root) return;
@@ -800,13 +816,9 @@
           if(!dragEl) return;
           root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
           const list=cardList();
-          const order=list.map(c=>{
-            const m=String(c.dataset.path||'').match(new RegExp('^'+section+'\\.(\\d+)$'));
-            return m ? parseInt(m[1],10) : -1;
-          }).filter(i=>i>=0);
+          const order=orderFromDom();
           if(order.length!==list.length){ say('排序失败：路径异常'); location.reload(); return; }
-          // 已是 0..n-1 且未变则跳过
-          if(order.every((v,i)=>v===i)){ say('顺序未变'); return; }
+          if(order.join(',')===startOrder){ say('顺序未变'); return; }
           const r=await fetch('/api/reorder_cards',{
             method:'POST',
             headers:{'Content-Type':'application/json','Accept':'application/json'},
@@ -814,9 +826,15 @@
           });
           const j=await r.json().catch(()=>({}));
           if(!r.ok){ say('排序保存失败：'+(j.detail||j.error||r.status)); location.reload(); return; }
-          list.forEach((c,i)=>{
+          const newOrder=Array.isArray(j.order)?j.order:order;
+          list.forEach(c=>{
             const oldPath=c.dataset.path;
-            const newPath=section+'.'+i;
+            const m=String(oldPath||'').match(new RegExp('^'+section+'\\.(\\d+)$'));
+            if(!m) return;
+            const oldIdx=parseInt(m[1],10);
+            const ni=newOrder.indexOf(oldIdx);
+            if(ni<0) return;
+            const newPath=section+'.'+ni;
             if(oldPath===newPath) return;
             const rewrite=(attr)=>{
               c.querySelectorAll('['+attr+']').forEach(el=>{

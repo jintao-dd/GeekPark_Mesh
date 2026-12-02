@@ -3193,6 +3193,8 @@ def api_reorder_cards(request: Request, payload: dict):
         idxs = [int(x) for x in order]
     except (TypeError, ValueError):
         raise HTTPException(400, "order 须为整数下标")
+    if len(idxs) != len(set(idxs)):
+        raise HTTPException(400, "order 下标不可重复")
     con = db.connect()
     r = con.execute("SELECT * FROM issues WHERE slug=?", (slug,)).fetchone()
     if not r:
@@ -3204,10 +3206,20 @@ def api_reorder_cards(request: Request, payload: dict):
     data = json.loads(r[col] or "{}")
     arr = [x for x in (data.get(section) or []) if isinstance(x, dict)]
     n = len(arr)
-    if sorted(idxs) != list(range(n)):
+    if any(i < 0 or i >= n for i in idxs):
         con.close()
-        raise HTTPException(400, f"order 须为 0..{n - 1} 的排列")
-    data[section] = [arr[i] for i in idxs]
+        raise HTTPException(400, f"order 下标越界（0..{n - 1}）")
+    if sorted(idxs) == list(range(n)):
+        # 完整排列
+        data[section] = [arr[i] for i in idxs]
+        out_order = idxs
+    else:
+        # 页面只展示非 skip 等可见卡：允许只提交可见下标排列，其余保持相对顺序接在后面
+        moved = set(idxs)
+        rest = [i for i in range(n) if i not in moved]
+        out_order = idxs + rest
+        data[section] = [arr[i] for i in out_order]
+        idxs = out_order
     if section == "relations":
         data["_relations_manual_order"] = True
         try:
