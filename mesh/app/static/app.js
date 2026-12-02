@@ -505,6 +505,10 @@
     }
     function exitEdit(){
       document.body.classList.remove('editor');
+      // 退编辑：关掉所有卡的 draggable，避免读者态误触拖拽
+      document.querySelectorAll('#rel .cards[data-addable], #who .cards[data-addable]').forEach(el=>{
+        if(typeof el._armDrag==='function') el._armDrag(false);
+      });
       const btn=document.getElementById('editToggle');
       btn&&btn.classList.remove('on');
       closePick();
@@ -743,6 +747,7 @@
         g.appendChild(a);
       });
       // 编辑态：关系卡 / 人公司卡拖拽排序（手柄 ⋮⋮）
+      // Pointer Events：不依赖 HTML5 draggable（Chrome 对 button/时机极挑）
       function wireCardReorder(section){
         const root=document.querySelector(
           section==='relations' ? '#rel .cards[data-addable="relations"]' : '#who .cards[data-addable="contacts"]'
@@ -751,6 +756,7 @@
         root.dataset.reorderWired='1';
         let dragEl=null;
         let startOrder='';
+        let activePointer=null;
         function cardList(){
           return [...root.querySelectorAll(':scope > .card[data-path^="'+section+'."]')];
         }
@@ -760,54 +766,10 @@
             return m ? parseInt(m[1],10) : -1;
           }).filter(i=>i>=0);
         }
-        function ensureHandles(){
-          cardList().forEach(c=>{
-            // 必须在 mousedown 之前就 draggable=true，否则同一次按下 Chrome 不会开拖
-            c.draggable=true;
-            if(c.querySelector('.drag')) return;
-            const h=document.createElement('span');
-            h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
-            h.setAttribute('role','button');
-            c.insertBefore(h, c.firstChild);
-          });
-        }
-        root._ensureReorderHandles=ensureHandles;
-        ensureHandles();
-        root.addEventListener('dragstart', e=>{
-          const c=e.target.closest('.card[data-path]');
-          if(!c || !root.contains(c) || c.parentElement!==root){ e.preventDefault(); return; }
-          // 只允许从 ⋮⋮ 手柄开拖；正文/编辑区一律取消
-          if(!e.target.closest('.drag')){ e.preventDefault(); return; }
-          if(!document.body.classList.contains('editor')){ e.preventDefault(); return; }
-          if(e.target.closest('[contenteditable="true"], input, textarea, a, .del')){
-            e.preventDefault(); return;
-          }
-          dragEl=c;
-          startOrder=orderFromDom().join(',');
-          c.classList.add('dragging');
-          try{ e.dataTransfer.setData('text/plain', c.dataset.path||''); e.dataTransfer.effectAllowed='move'; }catch(_){}
-        });
-        root.addEventListener('dragend', ()=>{
+        function clearDragVisual(){
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
           if(dragEl) dragEl.classList.remove('dragging');
-          dragEl=null;
-          startOrder='';
-          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
-        });
-        root.addEventListener('dragover', e=>{
-          if(!dragEl) return;
-          e.preventDefault();
-          try{ e.dataTransfer.dropEffect='move'; }catch(_){}
-          // closest 只向上找；`:scope > .card` 在 closest 里永远匹配不到。
-          const over=e.target.closest('.card[data-path]');
-          if(!over || over===dragEl || over.parentElement!==root) return;
-          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
-          over.classList.add('drag-over');
-          const box=over.getBoundingClientRect();
-          if(e.clientY < box.top + box.height/2) root.insertBefore(dragEl, over);
-          else root.insertBefore(dragEl, over.nextSibling);
-          const add=root.querySelector('.addcard');
-          if(add) root.appendChild(add);
-        });
+        }
         function rewriteCardIndex(c, fromPath, toPath){
           if(!fromPath || !toPath || fromPath===toPath) return;
           const rewrite=(attr)=>{
@@ -823,14 +785,14 @@
           rewrite('data-add-path');
           if((c.dataset.path||'')===fromPath) c.dataset.path=toPath;
         }
-        root.addEventListener('drop', async e=>{
-          e.preventDefault();
-          // drop 同步段先拍快照：部分浏览器会先 dragend 清空 dragEl
+        async function commitOrder(){
           const list=cardList();
           const order=orderFromDom();
           const started=startOrder;
-          if(!dragEl && order.join(',')===started) return;
-          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+          clearDragVisual();
+          dragEl=null;
+          activePointer=null;
+          startOrder='';
           if(order.length!==list.length){ say('排序失败：路径异常'); location.reload(); return; }
           if(order.join(',')===started){ say('顺序未变'); return; }
           const r=await fetch('/api/reorder_cards',{
@@ -840,26 +802,77 @@
           });
           const j=await r.json().catch(()=>({}));
           if(!r.ok){ say('排序保存失败：'+(j.detail||j.error||r.status)); location.reload(); return; }
-          // 服务端把可见卡压成新数组前缀 0..k-1；按 DOM 可视顺序两阶段改 path，避免交换时撞号
-          const vis=Array.isArray(j.visible_paths)
-            ? j.visible_paths.map(Number)
-            : list.map((_,i)=>i);
+          const vis=Array.isArray(j.visible_paths)?j.visible_paths.map(Number):list.map((_,i)=>i);
           if(vis.length!==list.length){ location.reload(); return; }
           const tmpPrefix=section+'.__drag'+Date.now()+'_';
-          list.forEach((c,i)=>{
-            const oldPath=c.dataset.path;
-            if(!oldPath) return;
-            rewriteCardIndex(c, oldPath, tmpPrefix+i);
-          });
-          list.forEach((c,i)=>{
-            const tmpPath=tmpPrefix+i;
-            const newPath=section+'.'+vis[i];
-            rewriteCardIndex(c, tmpPath, newPath);
-          });
+          list.forEach((c,i)=>{ const oldPath=c.dataset.path; if(oldPath) rewriteCardIndex(c, oldPath, tmpPrefix+i); });
+          list.forEach((c,i)=>{ rewriteCardIndex(c, tmpPrefix+i, section+'.'+vis[i]); });
           const add=root.querySelector('.addcard');
           if(add) root.appendChild(add);
           say('已调整顺序');
-        });
+        }
+        function moveUnderPointer(clientY){
+          if(!dragEl) return;
+          const cards=cardList().filter(c=>c!==dragEl);
+          let target=null;
+          let placeBefore=true;
+          for(const c of cards){
+            const box=c.getBoundingClientRect();
+            const mid=box.top + box.height/2;
+            if(clientY < mid){ target=c; placeBefore=true; break; }
+            target=c; placeBefore=false;
+          }
+          root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
+          if(!target){
+            const add=root.querySelector('.addcard');
+            if(add) root.insertBefore(dragEl, add);
+            else root.appendChild(dragEl);
+            return;
+          }
+          target.classList.add('drag-over');
+          if(placeBefore) root.insertBefore(dragEl, target);
+          else root.insertBefore(dragEl, target.nextSibling);
+          const add=root.querySelector('.addcard');
+          if(add) root.appendChild(add);
+        }
+        function ensureHandles(){
+          cardList().forEach(c=>{
+            c.draggable=false;
+            if(c.querySelector('.drag')) return;
+            const h=document.createElement('span');
+            h.className='drag'; h.title='拖动调整顺序'; h.textContent='⋮⋮';
+            h.setAttribute('role','button');
+            h.addEventListener('pointerdown', e=>{
+              if(!document.body.classList.contains('editor')) return;
+              if(e.button!=null && e.button!==0) return;
+              e.preventDefault();
+              e.stopPropagation();
+              dragEl=c;
+              activePointer=e.pointerId;
+              startOrder=orderFromDom().join(',');
+              c.classList.add('dragging');
+              try{ h.setPointerCapture(e.pointerId); }catch(_){}
+            });
+            h.addEventListener('pointermove', e=>{
+              if(!dragEl || activePointer!==e.pointerId) return;
+              e.preventDefault();
+              moveUnderPointer(e.clientY);
+            });
+            const end=e=>{
+              if(activePointer!=null && e.pointerId!==activePointer) return;
+              if(!dragEl) return;
+              try{ h.releasePointerCapture(e.pointerId); }catch(_){}
+              commitOrder();
+            };
+            h.addEventListener('pointerup', end);
+            h.addEventListener('pointercancel', end);
+            c.insertBefore(h, c.firstChild);
+          });
+        }
+        function armDrag(){ /* pointer 方案无需全局 draggable */ }
+        root._ensureReorderHandles=ensureHandles;
+        root._armDrag=armDrag;
+        ensureHandles();
       }
       wireCardReorder('relations');
       wireCardReorder('contacts');
@@ -992,9 +1005,10 @@
       btn.classList.toggle('on',on);
       if(on){
         markEditable();
-        // 进编辑时补手柄 / 保证卡已 draggable
+        // 进编辑时补手柄 + 打开 draggable
         document.querySelectorAll('#rel .cards[data-addable="relations"], #who .cards[data-addable="contacts"]').forEach(el=>{
           if(typeof el._ensureReorderHandles==='function') el._ensureReorderHandles();
+          if(typeof el._armDrag==='function') el._armDrag(true);
         });
         setPreviewNote(CFG.isPreview);
         say(CFG.canPublish?'编辑草稿中 · 用卡片右上角 ⋮⋮ 拖动排序':'编辑草稿中 · 用卡片右上角 ⋮⋮ 拖动排序');
