@@ -113,10 +113,13 @@ def _label_without_urls(label: str) -> str:
     return _strip_claims(t).strip(" ·")
 
 
-def collect_item_urls(item: dict, *, source_text: str = "") -> list[str]:
-    """条目自身 + 同源记录块里的完整 URL。"""
+def collect_grounded_urls(item: dict, *, source_text: str = "") -> list[str]:
+    """只收条目自身或「记录 N」块里的 URL。
+
+    禁止回退到整份 sources.text：否则会把材料里第一个问卷/外链
+    误挂到该来源下每一条（读者点开对不上）。
+    """
     blobs = [
-        str(item.get("source_label") or ""),
         str(item.get("text") or ""),
         str(item.get("raw_snippet") or ""),
     ]
@@ -126,12 +129,24 @@ def collect_item_urls(item: dict, *, source_text: str = "") -> list[str]:
         blobs.append(pu)
     if source_text:
         block = extract_source_record_block(source_text, ptr)
-        blobs.append(block or source_text)
+        if block:
+            blobs.append(block)
     return extract_complete_urls(*blobs)
 
 
+def collect_item_urls(item: dict, *, source_text: str = "") -> list[str]:
+    """条目可引用 URL：优先落地依据；无 source_text 时才保留 label 上已有链。"""
+    grounded = collect_grounded_urls(item, source_text=source_text)
+    if grounded:
+        return grounded
+    if source_text:
+        # 有整份材料上下文时：不信任 label 上可能误挂的链
+        return []
+    return extract_complete_urls(str(item.get("source_label") or ""))
+
+
 def harden_item_source_cite(item: dict, *, source_text: str = "") -> dict:
-    """就地修正单条 item：有链则接到 source_label；无链则去掉虚标。"""
+    """就地修正单条 item：有落地链则接到 source_label；无链则去掉虚标与误挂链。"""
     if not isinstance(item, dict):
         return item
     urls = collect_item_urls(item, source_text=source_text)
@@ -142,7 +157,7 @@ def harden_item_source_cite(item: dict, *, source_text: str = "") -> dict:
 
     if urls:
         primary = urls[0]
-        # source_label：保留文案，确保末尾带 primary
+        # source_label：保留文案，确保末尾带 primary（清掉其它误挂链）
         stem = _label_without_urls(sl) if sl else ""
         if stem:
             # 有链才保留/补上「（有原始记录）」
@@ -174,18 +189,22 @@ def harden_item_source_cite(item: dict, *, source_text: str = "") -> dict:
         item["signals"] = sig2
         return item
 
-    # 无完整 URL：去掉虚标
+    # 无落地 URL：去掉虚标，并剥掉 label 上无依据的链（修复整份材料误挂）
+    stem = _label_without_urls(sl) if sl else ""
     claimed = bool(
         _CLAIM_RE.search(sl)
         or _CLAIM_RE.search(text)
         or _CLAIM_RE.search(raw)
         or any(str(s) == "有原始记录" for s in signals)
+        or (source_text and extract_complete_urls(sl))
     )
-    if not claimed:
+    if stem and stem != sl:
+        item["source_label"] = _strip_claims(stem) if claimed else stem
+    elif sl and claimed:
+        item["source_label"] = _strip_claims(sl)
+    if not claimed and stem == sl:
         return item
 
-    if sl:
-        item["source_label"] = _strip_claims(sl)
     if text:
         item["text"] = _strip_claims(text)
     if raw:
@@ -220,15 +239,15 @@ def _fix_claim_string(s: str, *, url: str = "") -> str:
     if not t:
         return t
     if url and _url_looks_complete(url):
-        if url in t:
-            # 有链仍缺「有原始记录」时不强制改展示句
-            return t
         stem = _label_without_urls(t)
         if "沟通记录" in stem and "有原始记录" not in stem:
             stem = stem.rstrip(" ·") + "（有原始记录）"
+        # 只保留查到的落地链，清掉行里其它误挂 URL
         return f"{stem} {url}".strip() if stem else url
+    # 无落地链：剥掉行内已有 URL，避免草稿保留整份材料误挂的首链
     if extract_complete_urls(t):
-        return t
+        stem = _label_without_urls(t)
+        return _strip_claims(stem) if stem else ""
     if _CLAIM_RE.search(t) or _EMPTY_TALK_RE.search(t):
         return _strip_claims(t)
     return t
@@ -242,30 +261,29 @@ def harden_draft_source_cites(draft: dict, items: list[dict] | None = None) -> d
     if not isinstance(draft, dict):
         return draft
 
-    # stem(无 URL 文案) -> primary url
+    # stem(无 URL 文案) -> primary url；只用条目落地链，避免互相串挂
     stem_url: dict[str, str] = {}
     for it in items or []:
         if not isinstance(it, dict):
             continue
         sl = str(it.get("source_label") or "")
-        urls = extract_complete_urls(sl) or collect_item_urls(it)
+        urls = collect_grounded_urls(it) or extract_complete_urls(sl)
         if not urls:
             continue
-        stem = _label_without_urls(sl) or _label_without_urls(
-            str(it.get("text") or "")
-        )
-        if stem:
+        stem = _label_without_urls(sl)
+        if stem and len(stem) >= 6:
             stem_url[stem] = urls[0]
-            # 宽松：去掉「与…的对话」后半也可能对不上，保留全 stem 即可
 
     def _lookup_url(s: str) -> str:
         stem = _label_without_urls(s)
+        if not stem:
+            return ""
         if stem in stem_url:
             return stem_url[stem]
-        # 前缀 / 包含匹配（短 stem 不匹配防误伤）
-        if len(stem) >= 8:
+        # 仅允许「草稿来源文案是 item stem 的前缀」且足够长，禁止互相包含串挂
+        if len(stem) >= 12:
             for k, u in stem_url.items():
-                if len(k) >= 8 and (stem in k or k in stem):
+                if len(k) >= 12 and (stem.startswith(k) or k.startswith(stem)):
                     return u
         return ""
 

@@ -784,8 +784,9 @@
         root.addEventListener('dragover', e=>{
           if(!dragEl) return;
           e.preventDefault();
-          const over=e.target.closest(':scope > .card[data-path]');
-          if(!over || over===dragEl) return;
+          // closest 只向上找；`:scope > .card` 在 closest 里永远匹配不到。
+          const over=e.target.closest('.card[data-path]');
+          if(!over || over===dragEl || over.parentElement!==root) return;
           root.querySelectorAll('.card.drag-over').forEach(x=>x.classList.remove('drag-over'));
           over.classList.add('drag-over');
           const box=over.getBoundingClientRect();

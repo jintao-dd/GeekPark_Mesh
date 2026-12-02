@@ -60,6 +60,46 @@ def test_keep_existing_url_on_label():
     assert it["source_label"].endswith("https://geek.feishu.cn/wiki/ABC")
 
 
+def test_does_not_stamp_first_url_from_whole_source():
+    """周报/例会正文里的问卷、外链不能挂到每一条。"""
+    src = (
+        "Global Partnership 工作周报\n"
+        "报名问卷：https://wj.qq.com/s2/28655421/bc93/\n"
+        "二、商业营收\n"
+        "蚂蚁战投：有意向赞助 CES 边会\n"
+    )
+    it = {
+        "pointer": "二、商业营收进展",
+        "source_label": "Global Partnership 工作周报提及 https://wj.qq.com/s2/28655421/bc93/",
+        "text": "蚂蚁战投：有意向赞助 CES 边会",
+        "raw_snippet": "蚂蚁战投：有意向赞助 CES 边会",
+        "signals": ["有原始记录"],
+    }
+    harden_item_source_cite(it, source_text=src)
+    assert "wj.qq.com" not in it["source_label"]
+    assert "https://" not in it["source_label"]
+    assert "有原始记录" not in it["source_label"]
+    assert "无原始记录" in it["signals"]
+
+
+def test_record_block_url_still_attached():
+    src = (
+        "杂链 https://example.com/noise\n"
+        "##### 记录 3\n"
+        "- **原始记录（妙记/文档）**: https://geek.feishu.cn/wiki/OnlyThis\n"
+    )
+    it = {
+        "pointer": "记录3",
+        "source_label": "编辑部沟通记录 · 与某人的对话（有原始记录）",
+        "text": "一次沟通",
+        "raw_snippet": "一次沟通",
+        "signals": ["有原始记录"],
+    }
+    harden_item_source_cite(it, source_text=src)
+    assert "wiki/OnlyThis" in it["source_label"]
+    assert "example.com/noise" not in it["source_label"]
+
+
 def test_draft_tip_source_gets_url_or_strips_claim():
     items = [
         {
