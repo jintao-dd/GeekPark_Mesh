@@ -876,64 +876,80 @@ def _clip_lines(lines: list[str], limit: int = 3200) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+def _who_talked(hit: dict) -> str:
+    names = [str(p).strip() for p in (hit.get("our_side") or []) if str(p).strip()]
+    return "、".join(names)
+
+
+def _one_hit_line(hit: dict, kind: str) -> str:
+    bits = [kind, str(hit.get("crm_name") or "")]
+    who = _who_talked(hit)
+    if who:
+        bits.append(who + "谈过")
+    fact = str(hit.get("fact") or "").strip()
+    if fact:
+        bits.append(fact)
+    line = " · ".join(bit for bit in bits if bit)
+    if hit.get("overseas"):
+        line += "\n  海外：" + str(hit.get("overseas"))
+    return line
+
+
 def render_notify_text(
     compare: dict[str, Any],
     *,
     slug: str,
     period_label: str = "",
 ) -> str:
+    """飞书一条里按部门排：人、公司、行业各一行，不贴材料原文。"""
     teams = compare.get("teams") or {}
     if not teams:
         return ""
     counts = compare.get("counts") or {}
     title = period_label or slug
     lines = [
-        f"【Mesh 海外联动】{title}",
+        f"【海外联动】{title}",
         (
-            f"已提到 {counts.get('mentioned') or compare.get('hit_count') or 0}"
-            f" · 方向 {counts.get('directions') or 0}"
-            f" · 海外还没有 {counts.get('missing') or 0}"
-            f" · 建议同步 {counts.get('sync') or 0}"
-            f"（{compare.get('team_count') or 0} 个部门）"
+            f"{compare.get('team_count') or 0} 个部门"
+            f"对上 {counts.get('mentioned') or compare.get('hit_count') or 0} 个 CRM 档案，"
+            f"{counts.get('directions') or 0} 个行业。"
         ),
         "",
     ]
     for team, block in teams.items():
-        lines.append(f"· {team}")
-        for h in (block.get("mentioned") or block.get("hits") or [])[:6]:
-            kind = "人" if h.get("crm_kind") == "person" else "公司"
-            fact = str(h.get("fact") or "").strip()
-            bit = f"  [{kind}] {h.get('crm_name')}"
-            if fact:
-                bit += f"：{fact}"
-            ours = "、".join(h.get("our_side") or [])
-            if ours:
-                bit += f"；我方：{ours}"
-            lines.append(bit)
-            if h.get("overseas"):
-                lines.append(f"    海外判断：{h.get('overseas')}")
-            if h.get("quote"):
-                lines.append(f"    依据：{str(h.get('quote'))[:80]}")
-        for d in (block.get("directions") or [])[:4]:
+        lines.append(team)
+        people = [h for h in (block.get("mentioned") or []) if h.get("crm_kind") == "person"]
+        companies = [h for h in (block.get("mentioned") or []) if h.get("crm_kind") != "person"]
+        for h in people[:6]:
+            lines.append(_one_hit_line(h, "人"))
+        if len(people) > 6:
+            lines.append(f"人 · 还有 {len(people) - 6} 位")
+        for h in companies[:4]:
+            lines.append(_one_hit_line(h, "公司"))
+        if len(companies) > 4:
+            lines.append(f"公司 · 还有 {len(companies) - 4} 家")
+        for d in (block.get("directions") or [])[:3]:
             names = "、".join(
-                str(s.get("crm_name") or "") for s in (d.get("subjects") or [])[:3] if s.get("crm_name")
+                str(s.get("crm_name") or "")
+                for s in (d.get("subjects") or [])[:3]
+                if s.get("crm_name")
             )
-            lines.append(f"  方向「{d.get('sector')}」↔ {names or '海外库有同赛道档案'}")
-            if d.get("quote"):
-                lines.append(f"    依据：{str(d.get('quote'))[:80]}")
-        gaps = block.get("missing") or []
-        for gap in gaps[:3]:
-            lines.append(f"  库里还没有：{gap.get('name')}")
-        if len(gaps) > 3:
-            lines.append(f"  库里还没有：另有 {len(gaps) - 3} 条")
-        for syn in (block.get("sync") or [])[:4]:
-            lines.append(
-                f"  建议同步：{syn.get('crm_name')}（{syn.get('why')}）"
-                + (f"：{syn.get('fact')}" if syn.get("fact") else "")
-            )
+            line = "行业 · " + str(d.get("sector") or "")
+            if names:
+                line += " → " + names
+            lines.append(line)
+        gaps = [str(g.get("name") or "") for g in (block.get("missing") or []) if g.get("name")]
+        if gaps:
+            shown = "、".join(gaps[:3])
+            extra = f"，另有 {len(gaps) - 3} 个" if len(gaps) > 3 else ""
+            lines.append("还没有档案 · " + shown + extra)
+        for syn in (block.get("sync") or [])[:2]:
+            bit = "海外也在看 · " + str(syn.get("crm_name") or "")
+            if syn.get("fact"):
+                bit += " · " + str(syn.get("fact"))
+            lines.append(bit)
         lines.append("")
-    lines.append(f"预览：/{slug}?preview=1")
-    lines.append("（测试期先只推给你；部门负责人名单配置后按部门分发）")
+    lines.append(f"本期预览 /{slug}?preview=1")
     return _clip_lines(lines)
 
 

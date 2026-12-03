@@ -182,7 +182,7 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "海外判断" in text and "方向" in text and "库里还没有" in text and "建议同步" in text
+    assert "人 · 韩乾源" in text and "行业 · " in text and "还没有档案" in text and "海外也在看" in text
 
 
 def test_llm_watch_false_suppresses_direction():
@@ -417,7 +417,7 @@ def test_our_side_is_recorded_not_matched():
     assert edit["mentioned"][0]["our_side"] == ["连冉"]
     assert all(g["name"] != "连冉" for g in edit["missing"])
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "我方：连冉" in text
+    assert "连冉谈过" in text and "人 · 韩乾源" in text
 
 
 def test_published_and_event_archive_are_out_of_scope():
