@@ -103,7 +103,7 @@ class OpenAICompatProvider(Provider):
                 {"role": "user", "content": user},
             ],
         }
-        if _thinking_disabled(self.model):
+        if getattr(self, "force_disable_thinking", False) or _thinking_disabled(self.model):
             payload["thinking"] = {"type": "disabled"}
         try:
             from .. import llm_sampling

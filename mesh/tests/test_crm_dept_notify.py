@@ -162,16 +162,23 @@ def test_five_layers_direction_overseas_gap_and_sync():
            (2,1,'商业化','[]','商业化想了解具身智能方向的公司','weekly',0)
         """
     )
-    out = mod.compare_issue_items(con, 1, now=datetime.datetime(2026, 12, 3))
+
+    def _watch(text):
+        if "想了解" in (text or "") and "具身智能" in (text or ""):
+            return {"watch": True, "conditions": ["具身智能"], "llm": "ok"}
+        return {"watch": False, "conditions": [], "llm": "ok"}
+
+    out = mod.compare_issue_items(con, 1, classify_watch=_watch, now=datetime.datetime(2026, 12, 3))
     edit = out["teams"]["编辑部"]
     assert edit["mentioned"][0]["crm_name"] == "韩乾源"
     assert "值得继续跟" in (edit["mentioned"][0].get("overseas") or "")
     assert any(g["name"] == "未见公司" for g in edit["missing"])
-    assert any(s["crm_name"] == "韩乾源" for s in edit["sync"])
+    assert not any(s.get("crm_name") == "韩乾源" for s in edit["sync"])
     biz = out["teams"]["商业化"]
     assert biz["directions"]
     assert biz["directions"][0]["sector"] == "具身智能"
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
+    assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
     assert "海外判断" in text and "方向" in text and "海外库还没有" in text and "建议同步" in text
 
@@ -188,6 +195,100 @@ def test_llm_watch_false_suppresses_direction():
 
     out = mod.compare_issue_items(con, 1, classify_watch=_no)
     assert "商业化" not in out["teams"] or not out["teams"]["商业化"].get("directions")
+
+
+def test_real_items_schema_without_primary_name():
+    """线上 items 没有 primary_name。查这个列会让整段对照被吞掉。"""
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute(
+        """CREATE TABLE items(
+             id INTEGER PRIMARY KEY, issue_id INTEGER, owner_team TEXT,
+             entities TEXT, text TEXT, channel TEXT, source_label TEXT,
+             blocked INTEGER, merged_into INTEGER
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_people(
+             notion_id TEXT, display_name TEXT, aliases TEXT, headline TEXT,
+             sector TEXT, location TEXT, company_names TEXT, last_touched TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_companies(
+             notion_id TEXT, name TEXT, aliases TEXT, one_liner TEXT, sector TEXT, stage TEXT
+           )"""
+    )
+    con.execute(
+        "INSERT INTO crm_people(notion_id, display_name, sector) VALUES ('p1','韩乾源','AI')"
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
+    )
+    out = mod.compare_issue_items(con, 1)
+    assert out["hit_count"] == 1
+    assert out["teams"]["编辑部"]["mentioned"][0]["crm_name"] == "韩乾源"
+
+
+def test_false_friends_do_not_link():
+    con = _con()
+    con.execute(
+        """INSERT INTO crm_people(notion_id, display_name, sector)
+           VALUES ('p2','Ada','Agent')"""
+    )
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed)
+           VALUES ('t2','别人','别人','农场合作 farm','别的赛道','2026-12-02')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES
+           (1,1,'编辑部','["Ada","阿里巴巴","没写进正文"]','这篇在谈 adapter 和阿里巴巴','weekly',0),
+           (2,1,'商业化','[]','只是提到智能这两个字','weekly',0)
+        """
+    )
+    out = mod.compare_issue_items(con, 1, now=datetime.datetime(2026, 12, 3))
+    edit = out["teams"].get("编辑部") or {"mentioned": [], "missing": []}
+    names = [h["crm_name"] for h in edit["mentioned"]]
+    assert "Ada" not in names
+    assert "破壳创智" not in names
+    assert not any(g["name"] == "没写进正文" for g in edit["missing"])
+    biz = out["teams"].get("商业化") or {"directions": []}
+    sectors = [d["sector"] for d in biz["directions"]]
+    assert "具身智能" not in sectors
+    assert "智能" not in sectors
+
+
+def test_llm_off_does_not_promote_sector_words():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'商业化','[]','报道里写了具身智能','weekly',0)"""
+    )
+    out = mod.compare_issue_items(con, 1)
+    assert not out["teams"]
+
+
+def test_take_scenario_and_edit_time_are_not_sector_or_sync():
+    con = _con()
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, last_edited_time)
+           VALUES ('t9','路人','路人','旧判断','拜访','2026-01-01','2026-12-02T00:00:00Z')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'编辑部','["阿里","阿里巴巴"]','今天拜访了阿里巴巴','weekly',0)"""
+    )
+
+    def _watch(text):
+        return {"watch": True, "conditions": ["拜访"], "llm": "ok"}
+
+    out = mod.compare_issue_items(con, 1, classify_watch=_watch, now=datetime.datetime(2026, 12, 3))
+    edit = out["teams"]["编辑部"]
+    assert not edit["directions"]
+    assert not edit["sync"]
+    assert [g["name"] for g in edit["missing"]] == ["阿里巴巴"]
 
 
 def test_disabled_skips_notify(monkeypatch):

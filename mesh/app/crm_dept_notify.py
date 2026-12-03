@@ -27,6 +27,33 @@ _GENERIC = frozenset({
     "AI", "ai", "科技", "互联网", "其他", "Other", "N/A", "NA",
 })
 _SKIP_TEAMS = frozenset({"外部媒体", "内容中心·数据聚合", "其他"})
+_DIRECTION_MODEL = "anthropic/claude-opus-5.5"
+
+
+def _direction_call(system: str, user: str) -> dict:
+    """方向判断单独走指定模型和密钥，不占用全局语义模型。"""
+    key = (os.environ.get("MESH_CRM_DEPT_LLM_API_KEY") or "").strip()
+    model = (os.environ.get("MESH_CRM_DEPT_LLM_MODEL") or _DIRECTION_MODEL).strip()
+    base = (
+        os.environ.get("MESH_CRM_DEPT_LLM_BASE_URL")
+        or os.environ.get("MESH_LLM_BASE_URL")
+        or ""
+    ).strip()
+    if not key or not base or not model:
+        raise RuntimeError("crm dept direction llm is not configured")
+    from .llm import parse_json
+    from .providers.openai_compat_provider import OpenAICompatProvider
+
+    provider = OpenAICompatProvider()
+    provider.key = key
+    provider.model = model
+    provider.base = base
+    provider.force_disable_thinking = True
+    detail = provider.complete_detail(system, user, max_tokens=800, task="semantic")
+    data = parse_json(detail.get("content") or "")
+    return data if isinstance(data, dict) else {}
+
+
 _DIRECTION_SYSTEM = """你在判断一条部门材料，这个部门是不是在找、在了解、或建议关注某一类海外公司或人。
 只根据原文。
 报道、名单、活动里顺带出现行业词，但并不是这个部门在找这类对象，watch=false，conditions=[]。
@@ -74,6 +101,40 @@ def _name_pieces(raw: str) -> list[str]:
 
 def _like(term: str) -> str:
     return f"%{(term or '').strip()}%"
+
+
+def _has_ascii_word(name: str) -> bool:
+    return any(ch.isascii() and ch.isalnum() for ch in (name or ""))
+
+
+def _appears_in_text(text: str, name: str) -> bool:
+    """中文允许出现在句子里（具身智能方向）。英文必须是整词，避免 Ada 撞上 adapter。"""
+    raw = text or ""
+    target = (name or "").strip()
+    if len(target) < 2:
+        return False
+    if not _has_ascii_word(target):
+        return target.casefold() in raw.casefold()
+    hay = raw.casefold()
+    needle = target.casefold()
+    start = 0
+    while True:
+        i = hay.find(needle, start)
+        if i < 0:
+            return False
+        end = i + len(needle)
+        before = raw[i - 1] if i else ""
+        after = raw[end] if end < len(raw) else ""
+        before_bad = bool(before) and before.isascii() and before.isalnum()
+        after_bad = bool(after) and after.isascii() and after.isalnum()
+        if before_bad or after_bad:
+            start = i + 1
+            continue
+        return True
+
+
+def _sector_tokens(raw: str) -> list[str]:
+    return [p for p in _name_pieces(raw) if p not in _GENERIC]
 
 
 def _ci(column: str) -> str:
@@ -130,6 +191,7 @@ def _rows(con, sql: str, params: tuple = ()) -> list[dict]:
     try:
         return [dict(r) for r in con.execute(sql, params).fetchall()]
     except Exception:
+        _log.warning("crm_dept_notify query failed", exc_info=True)
         return []
 
 
@@ -202,7 +264,8 @@ def _exact_crm_hits(con, surface: str) -> list[dict]:
 def _sector_labels(con) -> list[str]:
     labels: list[str] = []
     seen: set[str] = set()
-    for table, col in (("crm_companies", "sector"), ("crm_people", "sector"), ("crm_takes", "scenario")):
+    # 赛道只来自人/公司档案。Take 的 scenario 是判断场景，不是赛道词表。
+    for table, col in (("crm_companies", "sector"), ("crm_people", "sector")):
         for row in _rows(con, f"SELECT DISTINCT {col} AS s FROM {table}"):
             for piece in _name_pieces(str(row.get("s") or "")):
                 key = piece.casefold()
@@ -214,33 +277,13 @@ def _sector_labels(con) -> list[str]:
     return labels
 
 
-def _sectors_in_text(text: str, labels: list[str]) -> list[str]:
-    raw = text or ""
-    folded = raw.casefold()
-    found: list[str] = []
-    for lab in labels:
-        if lab.casefold() in folded:
-            if any(lab.casefold() in prev.casefold() and lab.casefold() != prev.casefold() for prev in found):
-                continue
-            found.append(lab)
-    return found[:6]
-
-
 def default_classify_watch(text: str) -> dict[str, Any]:
     """方向是否值得拿去对海外库。失败时由调用方退回原文赛道词。"""
     body = (text or "").strip()
     if not body or not direction_llm_enabled():
         return {"watch": False, "conditions": [], "llm": "off"}
     try:
-        from . import llm
-
-        data = llm.call(
-            _DIRECTION_SYSTEM,
-            body[:900],
-            max_tokens=280,
-            json_mode=True,
-            task="semantic",
-        )
+        data = _direction_call(_DIRECTION_SYSTEM, body[:900])
     except Exception:
         _log.warning("crm_dept_notify direction classify failed", exc_info=True)
         return {"watch": False, "conditions": [], "llm": "failed"}
@@ -259,15 +302,24 @@ def default_classify_watch(text: str) -> dict[str, Any]:
 
 
 def _direction_terms(text: str, labels: list[str], classify: Callable[[str], dict] | None) -> list[str]:
-    lexical = _sectors_in_text(text, labels)
+    """只有模型明确判定「在找这类对象」，且方向词就是 CRM 赛道，才做方向对照。
+
+    模型关闭或失败时不退回「正文里出现了赛道词」。那会把报道里的行业词都报出去。
+    """
     judged = (classify or default_classify_watch)(text)
     status = str((judged or {}).get("llm") or "")
-    if status in ("off", "failed") or not judged:
-        return lexical
-    if not judged.get("watch"):
+    if status in ("off", "failed") or not judged or not judged.get("watch"):
         return []
-    grounded = [c for c in (judged.get("conditions") or []) if str(c).casefold() in (text or "").casefold()]
-    return grounded or lexical
+    catalog = {lab.casefold(): lab for lab in labels}
+    out: list[str] = []
+    for raw in judged.get("conditions") or []:
+        term = str(raw or "").strip()
+        if term.casefold() not in (text or "").casefold():
+            continue
+        canon = catalog.get(term.casefold())
+        if canon and canon not in out:
+            out.append(canon)
+    return out
 
 
 def _subjects_for_sector(con, sector: str, *, skip: set[str]) -> list[dict]:
@@ -282,7 +334,7 @@ def _subjects_for_sector(con, sector: str, *, skip: set[str]) -> list[dict]:
         + _ci("sector"),
         (_like(term),),
     ):
-        if term.casefold() not in str(company.get("sector") or "").casefold():
+        if term.casefold() not in {p.casefold() for p in _sector_tokens(str(company.get("sector") or ""))}:
             continue
         key = f"company:{company.get('notion_id') or company.get('name')}"
         if key in skip:
@@ -307,7 +359,7 @@ def _subjects_for_sector(con, sector: str, *, skip: set[str]) -> list[dict]:
         + _ci("sector"),
         (_like(term),),
     ):
-        if term.casefold() not in str(person.get("sector") or "").casefold():
+        if term.casefold() not in {p.casefold() for p in _sector_tokens(str(person.get("sector") or ""))}:
             continue
         key = f"person:{person.get('notion_id') or person.get('display_name')}"
         if key in skip:
@@ -360,8 +412,10 @@ def _overseas_note(con, hit: dict) -> str:
             (_like(name), _like(name), _like(name)),
         )
     for take in takes:
-        blob = " ".join(str(take.get(k) or "") for k in ("name", "person_names", "scenario", "verdict"))
-        if name.casefold() not in blob.casefold():
+        pieces: list[str] = []
+        for key in ("name", "person_names", "scenario"):
+            pieces.extend(_name_pieces(str(take.get(key) or "")))
+        if name.casefold() not in {p.casefold() for p in pieces}:
             continue
         verdict = str(take.get("verdict") or "").strip()
         scenario = str(take.get("scenario") or "").strip()
@@ -383,32 +437,45 @@ def _recent_takes(con, since_day: str) -> list[dict]:
         """SELECT name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time
            FROM crm_takes
            WHERE substr(COALESCE(last_reviewed, ''),1,10) >= ?
-              OR substr(COALESCE(last_edited_time, ''),1,10) >= ?
-           ORDER BY COALESCE(last_reviewed, last_edited_time, '') DESC
+           ORDER BY last_reviewed DESC
            LIMIT 40""",
-        (since_day, since_day),
+        (since_day,),
     )
 
 
-def _sync_for_team(takes: list[dict], text: str, sectors: list[str]) -> list[dict]:
-    blob = (text or "").casefold()
-    sector_keys = [s.casefold() for s in sectors if s]
+def _sync_for_team(
+    takes: list[dict],
+    text: str,
+    sectors: list[str],
+    *,
+    already_mentioned: set[str] | None = None,
+) -> list[dict]:
+    """近期海外更新里，国内没点名、但在谈同一赛道的，才建议同步。
+
+    已经精确提到的人，判断写在「已提到」上，这里不再重复一条。
+    """
+    mentioned = {x.casefold() for x in (already_mentioned or set())}
+    sector_keys = {s.casefold() for s in sectors if s}
     out: list[dict] = []
     seen: set[str] = set()
     for take in takes:
         person = str(take.get("person_names") or take.get("name") or "").strip()
         scenario = str(take.get("scenario") or "").strip()
-        person_hit = any(p.casefold() in blob for p in _name_pieces(person))
-        sector_hit = any(s and s in blob for s in sector_keys) or (
-            scenario and scenario.casefold() in blob
+        person_bits = _name_pieces(person)
+        if any(p.casefold() in mentioned for p in person_bits):
+            continue
+        person_hit = any(_appears_in_text(text, p) for p in person_bits)
+        sector_hit = any(
+            tok.casefold() in sector_keys for tok in _sector_tokens(scenario)
         )
-        if not person_hit and not sector_hit:
+        if person_hit or not sector_hit:
+            # 人被材料点名：归到「已提到 / 海外还没有」，不在同步里再报一次
             continue
         key = f"{person}|{scenario}|{take.get('verdict')}"
         if key in seen:
             continue
         seen.add(key)
-        why = "国内材料写到同一人" if person_hit else f"国内在谈同类：{scenario or '赛道'}"
+        why = f"国内在谈同类：{scenario or '赛道'}"
         fact_bits = [str(take.get("verdict") or "").strip(), scenario]
         out.append(
             {
@@ -434,9 +501,9 @@ def compare_issue_items(
     """按部门汇总五层对照。channel=crm 的进刊材料不参与，避免自己撞自己。"""
     rows = _rows(
         con,
-        """SELECT id, owner_team, entities, primary_name, text, channel, source_label
+        """SELECT id, owner_team, entities, text, channel, source_label
            FROM items
-           WHERE issue_id=? AND blocked=0 AND merged_into IS NULL""",
+           WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
         (int(issue_id),),
     )
     labels = _sector_labels(con)
@@ -463,10 +530,11 @@ def compare_issue_items(
             continue
         text = str(row.get("text") or "")
         quote = text[:160]
-        names = _parse_entities(row.get("entities"))
-        for name in _name_pieces(str(row.get("primary_name") or "")):
-            if name not in names:
-                names.append(name)
+        names = [
+            name
+            for name in _parse_entities(row.get("entities"))
+            if _appears_in_text(text, name)
+        ]
         bucket = buckets[team]
         bucket["_text"].append(text)
         mentioned_names: set[str] = set()
@@ -516,14 +584,26 @@ def compare_issue_items(
     for team, bucket in sorted(buckets.items(), key=lambda kv: kv[0]):
         # 缺口只留「一个名字完全没对上」的；已命中的名字去掉
         hit_names = {str(h.get("matched_as") or "").casefold() for h in bucket["mentioned"]}
+        hit_crm = {str(h.get("crm_name") or "").casefold() for h in bucket["mentioned"]}
+        sector_names = {s.casefold() for s in labels}
+        gap_names = [str(g.get("name") or "") for g in bucket["missing"]]
         missing_uniq: dict[str, dict] = {}
         for gap in bucket["missing"]:
             key = str(gap.get("name") or "").casefold()
-            if not key or key in hit_names or key in missing_uniq:
+            if not key or key in hit_names or key in hit_crm or key in sector_names or key in missing_uniq:
+                continue
+            if any(key != other.casefold() and key in other.casefold() for other in gap_names):
+                continue
+            if any(key in crm or crm in key for crm in hit_crm if crm):
                 continue
             missing_uniq[key] = gap
         text_all = "\n".join(bucket["_text"])
-        sync = _sync_for_team(recent, text_all, bucket["_sectors"])
+        sync = _sync_for_team(
+            recent,
+            text_all,
+            bucket["_sectors"],
+            already_mentioned=hit_names | hit_crm,
+        )
         mentioned = bucket["mentioned"][:30]
         directions = bucket["directions"][:8]
         missing = list(missing_uniq.values())[:20]
