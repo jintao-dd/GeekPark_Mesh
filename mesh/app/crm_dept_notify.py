@@ -26,7 +26,10 @@ _GENERIC = frozenset({
     "人", "创业者", "创始人", "同事", "朋友", "大佬", "有没有人", "公司", "团队",
     "AI", "ai", "科技", "互联网", "其他", "Other", "N/A", "NA",
 })
-_SKIP_TEAMS = frozenset({"外部媒体", "内容中心·数据聚合", "其他"})
+# 硅谷 BD 的周报材料不参与对照：CRM 人/公司档案就是这个团队提供的。
+_SKIP_TEAMS = frozenset({"外部媒体", "内容中心·数据聚合", "其他", "硅谷 BD 团队"})
+# 沟通、例会、名单、工作周报。发表稿、外部媒体、活动档案、视频号、播客不参与。
+_COMPARE_STYPES = frozenset({"T1", "T3", "T4", "T6", "T8", "T10"})
 _DIRECTION_MODEL = "anthropic/claude-opus-5.5"
 
 
@@ -49,8 +52,13 @@ def _direction_call(system: str, user: str) -> dict:
     provider.model = model
     provider.base = base
     provider.force_disable_thinking = True
-    detail = provider.complete_detail(system, user, max_tokens=800, task="semantic")
-    data = parse_json(detail.get("content") or "")
+    detail = provider.complete_detail(system, user, max_tokens=1200, task="semantic")
+    text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
+    if not text:
+        provider.force_disable_thinking = False
+        detail = provider.complete_detail(system, user, max_tokens=4000, task="semantic")
+        text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
+    data = parse_json(text)
     return data if isinstance(data, dict) else {}
 
 
@@ -139,6 +147,75 @@ def _sector_tokens(raw: str) -> list[str]:
 
 def _ci(column: str) -> str:
     return f"LOWER(COALESCE({column},'')) LIKE LOWER(?)"
+
+
+_LEGAL_SUFFIX = frozenset({"inc", "ltd", "llc", "co", "corp", "company", "limited"})
+# 活动专名不去对 CRM。CES 这类缩写即使库里有同名公司，也不当沟通对象。
+_EVENT_ACRONYMS = frozenset({"ces", "mwc", "ifa", "wwdc", "gtc", "awe", "sxsw", "mwcs"})
+_EVENT_HINT = re.compile(
+    r"大会|峰会|论坛|展会|博览会|年会|发布会|闭门会|沙龙|活动周|summit|conference|expo|forum",
+    re.I,
+)
+def _is_event_name(name: str) -> bool:
+    text = (name or "").strip()
+    if not text:
+        return False
+    if text.casefold() in _EVENT_ACRONYMS:
+        return True
+    if _EVENT_HINT.search(text):
+        return True
+    # IF 2027、CES 2026 这类届次。不把「破壳创智2024」这种公司名算成活动。
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9 .&-]{0,24}(?:19|20)\d{2}", text):
+        return True
+    return False
+_CN_SUFFIX = ("股份有限公司", "有限公司", "集团公司", "公司")
+
+
+def _split_name_pieces(raw: str) -> list[str]:
+    return [p.strip() for p in re.split(r"[,，/、|;；（）()\n]", raw or "") if p.strip()]
+
+
+def _strip_org_suffix(text: str) -> str:
+    s = (text or "").strip()
+    for suf in _CN_SUFFIX:
+        if s.endswith(suf) and len(s) - len(suf) >= 2:
+            return s[: -len(suf)].strip()
+    return s
+
+
+def _name_forms(raw: str) -> set[str]:
+    """一个字段里的中文名、英文名、颠倒的英文名，都收成可精确对照的写法。
+
+    不把「Bob Fu」拆成 Bob 和 Fu，避免短英文名误撞。
+    """
+    found: set[str] = set()
+
+    def add(form: str) -> None:
+        form = re.sub(r"\s+", " ", (form or "")).strip()
+        if len(form) < 2 or form.casefold() in {g.casefold() for g in _GENERIC}:
+            return
+        found.add(form.casefold())
+        stripped = _strip_org_suffix(form)
+        if stripped.casefold() != form.casefold():
+            found.add(stripped.casefold())
+
+    for piece in _split_name_pieces(raw):
+        add(piece)
+        for run in re.findall(r"[\u4e00-\u9fff]{2,}", piece):
+            add(run)
+        tokens = [
+            tok
+            for tok in re.findall(r"[A-Za-z][A-Za-z.'-]{1,}", piece)
+            if tok.casefold() not in _LEGAL_SUFFIX
+        ]
+        if len(tokens) >= 2:
+            add(" ".join(tokens))
+            add(" ".join(reversed(tokens)))
+            # 三个词以上时，姓和名对调后中间名可能被省掉：Wu Ziyue ↔ Ziyue Zac Wu
+            ends = [tokens[0], tokens[-1]]
+            add(" ".join(ends))
+            add(" ".join(reversed(ends)))
+    return found
 
 
 def _name_exact(row: dict, surface: str, field: str) -> bool:
@@ -261,6 +338,147 @@ def _exact_crm_hits(con, surface: str) -> list[dict]:
     return found
 
 
+def _hit_from_person(person: dict) -> dict:
+    return {
+        "crm_kind": "person",
+        "crm_name": str(person.get("display_name") or "").strip(),
+        "notion_id": str(person.get("notion_id") or ""),
+        "sector": str(person.get("sector") or "").strip(),
+        "fact": _person_fact(person),
+    }
+
+
+def _hit_from_company(company: dict) -> dict:
+    return {
+        "crm_kind": "company",
+        "crm_name": str(company.get("name") or "").strip(),
+        "notion_id": str(company.get("notion_id") or ""),
+        "sector": str(company.get("sector") or "").strip(),
+        "fact": _company_fact(company),
+    }
+
+
+def _build_crm_index(con) -> dict[str, list[dict]]:
+    """写法 -> CRM 档案。同一条档案的中文名和英文名指向同一条。"""
+    index: dict[str, list[dict]] = defaultdict(list)
+    seen_ids: dict[str, dict] = {}
+    for person in _rows(
+        con,
+        """SELECT notion_id, display_name, aliases, headline, sector, location,
+                  company_names, last_touched
+           FROM crm_people""",
+    ):
+        hit = _hit_from_person(person)
+        if not hit["crm_name"] and not person.get("aliases"):
+            continue
+        key = f"person:{hit['notion_id'] or hit['crm_name']}"
+        seen_ids[key] = hit
+        forms = _annotate_name_forms(hit, str(person.get("display_name") or ""), str(person.get("aliases") or ""))
+        for form in forms:
+            if all(f"person:{item.get('notion_id') or item.get('crm_name')}" != key for item in index[form]):
+                index[form].append(hit)
+    for company in _rows(
+        con,
+        """SELECT notion_id, name, aliases, one_liner, sector, stage FROM crm_companies""",
+    ):
+        hit = _hit_from_company(company)
+        if not hit["crm_name"] and not company.get("aliases"):
+            continue
+        key = f"company:{hit['notion_id'] or hit['crm_name']}"
+        forms = _annotate_name_forms(hit, str(company.get("name") or ""), str(company.get("aliases") or ""))
+        for form in forms:
+            if all(f"company:{item.get('notion_id') or item.get('crm_name')}" != key for item in index[form]):
+                index[form].append(hit)
+    return index
+
+
+def _annotate_name_forms(hit: dict, display: str, aliases: str) -> set[str]:
+    display_forms = _name_forms(display)
+    alias_forms = _name_forms(aliases)
+    forms = display_forms | alias_forms
+    cjk = [form for form in forms if re.search(r"[\u4e00-\u9fff]", form)]
+    primary = re.sub(r"\s+", " ", display).strip().casefold()
+    short = [
+        form
+        for form in alias_forms
+        if re.fullmatch(r"[a-z][a-z.'-]{0,5}", form)
+        and form != primary
+        and form not in display_forms
+        and cjk
+    ]
+    hit["cjk_forms"] = cjk
+    hit["short_alias_forms"] = short
+    return forms
+
+
+def _index_hits(index: dict[str, list[dict]], surface: str, text: str = "") -> list[dict]:
+    found: list[dict] = []
+    seen: set[str] = set()
+    for form in _name_forms(surface):
+        for hit in index.get(form, []):
+            if form in set(hit.get("short_alias_forms") or []):
+                if not any(cjk in (text or "").casefold() for cjk in hit.get("cjk_forms") or []):
+                    continue
+            key = f"{hit['crm_kind']}:{hit.get('notion_id') or hit['crm_name']}"
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append({**hit, "matched_as": surface})
+    return found
+
+
+def _our_side_names(row: dict) -> list[str]:
+    """我方沟通人只用于记录是谁谈的，不拿去对 CRM。"""
+    found: list[str] = []
+
+    def add(name: str) -> None:
+        name = (name or "").strip()
+        if len(name) < 2 or name in found or "沟通" in name:
+            return
+        # 「与韩乾源的对话」是对方，不是我方
+        if name.startswith("与") or name.startswith("和") or "的对话" in name:
+            return
+        found.append(name)
+
+    label = str(row.get("source_label") or "")
+    marked = re.search(r"沟通记录\s*·\s*([^·（(]{2,40})", label)
+    if marked:
+        for part in re.split(r"[、,，]", marked.group(1)):
+            add(part)
+    for matched in re.finditer(r"我方[:：]\s*([^\s，,。；;、]{2,20})", str(row.get("text") or "")):
+        for part in re.split(r"[、,，]", matched.group(1)):
+            add(part)
+    return found
+
+
+def _item_rows(con, issue_id: int) -> list[dict]:
+    where = "WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL"
+    params = (int(issue_id),)
+    try:
+        return [
+            dict(r)
+            for r in con.execute(
+                f"SELECT id, owner_team, entities, text, channel, source_label, stype FROM items {where}",
+                params,
+            ).fetchall()
+        ]
+    except Exception:
+        return [
+            dict(r)
+            for r in con.execute(
+                f"SELECT id, owner_team, entities, text, channel, source_label FROM items {where}",
+                params,
+            ).fetchall()
+        ]
+
+
+def _in_compare_scope(row: dict) -> bool:
+    stype = str(row.get("stype") or "").strip().upper()
+    if not stype:
+        return True
+    return stype in _COMPARE_STYPES
+
+
 def _sector_labels(con) -> list[str]:
     labels: list[str] = []
     seen: set[str] = set()
@@ -301,17 +519,27 @@ def default_classify_watch(text: str) -> dict[str, Any]:
     return {"watch": bool(data.get("watch")) and bool(conds), "conditions": conds[:6], "llm": "ok"}
 
 
-def _direction_terms(text: str, labels: list[str], classify: Callable[[str], dict] | None) -> list[str]:
-    """只有模型明确判定「在找这类对象」，且方向词就是 CRM 赛道，才做方向对照。
+def _auto_sector_label(label: str) -> bool:
+    """两个字的赛道词太容易出现在普通句子里，不自动触发。具身智能这类四字词可以。"""
+    cjk = re.findall(r"[\u4e00-\u9fff]", label or "")
+    if len(cjk) >= 4:
+        return True
+    return bool(re.search(r"[A-Za-z]{3,}", label or ""))
 
-    模型关闭或失败时不退回「正文里出现了赛道词」。那会把报道里的行业词都报出去。
-    """
+
+def _direction_terms(text: str, labels: list[str], classify: Callable[[str], dict] | None) -> list[str]:
+    """较长的赛道标签出现在正文里就直接对照。没有这种标签时，才问模型是不是在找某一类对象。"""
+    catalog = {lab.casefold(): lab for lab in labels}
+    out: list[str] = []
+    for lab in labels:
+        if _auto_sector_label(lab) and _appears_in_text(text, lab) and lab not in out:
+            out.append(lab)
+    if out:
+        return out
     judged = (classify or default_classify_watch)(text)
     status = str((judged or {}).get("llm") or "")
     if status in ("off", "failed") or not judged or not judged.get("watch"):
         return []
-    catalog = {lab.casefold(): lab for lab in labels}
-    out: list[str] = []
     for raw in judged.get("conditions") or []:
         term = str(raw or "").strip()
         if term.casefold() not in (text or "").casefold():
@@ -499,14 +727,9 @@ def compare_issue_items(
     now: datetime.datetime | None = None,
 ) -> dict[str, Any]:
     """按部门汇总五层对照。channel=crm 的进刊材料不参与，避免自己撞自己。"""
-    rows = _rows(
-        con,
-        """SELECT id, owner_team, entities, text, channel, source_label
-           FROM items
-           WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
-        (int(issue_id),),
-    )
+    rows = _item_rows(con, int(issue_id))
     labels = _sector_labels(con)
+    crm_index = _build_crm_index(con)
     today = now or datetime.datetime.now()
     since_day = (today - datetime.timedelta(days=sync_lookback_days())).strftime("%Y-%m-%d")
     recent = _recent_takes(con, since_day)
@@ -528,18 +751,26 @@ def compare_issue_items(
             continue
         if str(row.get("channel") or "").strip().lower() == "crm":
             continue
+        if not _in_compare_scope(row):
+            continue
         text = str(row.get("text") or "")
         quote = text[:160]
+        ours = _our_side_names(row)
+        our_forms = set()
+        for person in ours:
+            our_forms |= _name_forms(person)
         names = [
             name
             for name in _parse_entities(row.get("entities"))
             if _appears_in_text(text, name)
+            and not _is_event_name(name)
+            and not (_name_forms(name) & our_forms)
         ]
         bucket = buckets[team]
         bucket["_text"].append(text)
         mentioned_names: set[str] = set()
         for name in names:
-            hits = _exact_crm_hits(con, name)
+            hits = _index_hits(crm_index, name, text)
             if not hits:
                 if len(name) >= 2 and name not in _GENERIC:
                     bucket["missing"].append(
@@ -550,6 +781,12 @@ def compare_issue_items(
             for hit in hits:
                 key = f"{hit['crm_kind']}:{hit.get('notion_id') or hit['crm_name']}"
                 if key in bucket["_seen"]:
+                    for prev in bucket["mentioned"]:
+                        if f"{prev['crm_kind']}:{prev.get('notion_id') or prev['crm_name']}" != key:
+                            continue
+                        for person in ours:
+                            if person not in prev["our_side"]:
+                                prev["our_side"].append(person)
                     continue
                 bucket["_seen"].add(key)
                 note = _overseas_note(con, hit)
@@ -560,6 +797,7 @@ def compare_issue_items(
                         "quote": quote,
                         "source_label": row.get("source_label") or "",
                         "overseas": note,
+                        "our_side": list(ours),
                         "layer": "mentioned",
                     }
                 )
@@ -665,9 +903,12 @@ def render_notify_text(
         for h in (block.get("mentioned") or block.get("hits") or [])[:6]:
             kind = "人" if h.get("crm_kind") == "person" else "公司"
             fact = str(h.get("fact") or "").strip()
-            bit = f"  已提到 [{kind}] {h.get('crm_name')}"
+            bit = f"  [{kind}] {h.get('crm_name')}"
             if fact:
                 bit += f"：{fact}"
+            ours = "、".join(h.get("our_side") or [])
+            if ours:
+                bit += f"；我方：{ours}"
             lines.append(bit)
             if h.get("overseas"):
                 lines.append(f"    海外判断：{h.get('overseas')}")
@@ -680,8 +921,11 @@ def render_notify_text(
             lines.append(f"  方向「{d.get('sector')}」↔ {names or '海外库有同赛道档案'}")
             if d.get("quote"):
                 lines.append(f"    依据：{str(d.get('quote'))[:80]}")
-        for gap in (block.get("missing") or [])[:5]:
-            lines.append(f"  国内提到、海外库还没有：{gap.get('name')}")
+        gaps = block.get("missing") or []
+        for gap in gaps[:3]:
+            lines.append(f"  库里还没有：{gap.get('name')}")
+        if len(gaps) > 3:
+            lines.append(f"  库里还没有：另有 {len(gaps) - 3} 条")
         for syn in (block.get("sync") or [])[:4]:
             lines.append(
                 f"  建议同步：{syn.get('crm_name')}（{syn.get('why')}）"
@@ -710,16 +954,69 @@ def _has_signal(compare: dict[str, Any]) -> bool:
     return bool(compare.get("hit_count"))
 
 
+def _fingerprint(compare: dict[str, Any]) -> str:
+    import hashlib
+
+    body = {
+        "counts": compare.get("counts") or {},
+        "teams": {
+            team: {
+                "mentioned": [
+                    {
+                        "name": h.get("crm_name"),
+                        "our_side": sorted({str(p).strip() for p in (h.get("our_side") or []) if str(p).strip()}),
+                    }
+                    for h in (block.get("mentioned") or [])
+                ],
+                "directions": [d.get("sector") for d in (block.get("directions") or [])],
+                "missing": [g.get("name") for g in (block.get("missing") or [])],
+                "sync": [s.get("crm_name") for s in (block.get("sync") or [])],
+            }
+            for team, block in (compare.get("teams") or {}).items()
+        },
+    }
+    raw = json.dumps(body, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _notify_state(con, slug: str) -> str:
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS crm_dept_notify_state(
+             issue_slug TEXT PRIMARY KEY,
+             fingerprint TEXT,
+             sent_at TEXT
+           )"""
+    )
+    row = con.execute(
+        "SELECT fingerprint FROM crm_dept_notify_state WHERE issue_slug=?",
+        (slug,),
+    ).fetchone()
+    return str(dict(row).get("fingerprint") or "") if row else ""
+
+
+def _save_fingerprint(con, slug: str, fingerprint: str) -> None:
+    _notify_state(con, slug)
+    con.execute("DELETE FROM crm_dept_notify_state WHERE issue_slug=?", (slug,))
+    con.execute(
+        "INSERT INTO crm_dept_notify_state(issue_slug, fingerprint, sent_at) VALUES (?,?,?)",
+        (slug, fingerprint, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
+    )
+
+
 def notify_compare(
     compare: dict[str, Any],
     *,
     slug: str,
     period_label: str = "",
+    con=None,
 ) -> dict[str, Any]:
     if not enabled():
         return {"status": "skipped", "reason": "disabled"}
     if not _has_signal(compare):
         return {"status": "skipped", "reason": "no_hits"}
+    fingerprint = _fingerprint(compare)
+    if con is not None and _notify_state(con, slug) == fingerprint:
+        return {"status": "skipped", "reason": "unchanged", "fingerprint": fingerprint}
     text = render_notify_text(compare, slug=slug, period_label=period_label)
     if not text:
         return {"status": "skipped", "reason": "empty"}
@@ -739,6 +1036,8 @@ def notify_compare(
         "signal_count": compare.get("signal_count"),
     }
     if sent and not errors:
+        if con is not None:
+            _save_fingerprint(con, slug, fingerprint)
         return {"status": "sent", **payload}
     if sent and errors:
         return {"status": "partial", "errors": errors, **payload}
@@ -752,6 +1051,7 @@ def _trim_hit(h: dict) -> dict:
         "matched_as": h.get("matched_as"),
         "fact": h.get("fact"),
         "overseas": h.get("overseas") or "",
+        "our_side": h.get("our_side") or [],
         "quote": str(h.get("quote") or "")[:120],
         "item_id": h.get("item_id"),
         "layer": "mentioned",
@@ -815,7 +1115,7 @@ def run_for_issue(
     compare = compare_issue_items(con, issue_id, classify_watch=classify_watch)
     notify_out: dict[str, Any] = {"status": "skipped", "reason": "notify_false"}
     if notify:
-        notify_out = notify_compare(compare, slug=slug, period_label=period_label)
+        notify_out = notify_compare(compare, slug=slug, period_label=period_label, con=con)
     draft_out = attach_to_draft(draft, compare) if isinstance(draft, dict) else None
     return {
         "compare": compare,

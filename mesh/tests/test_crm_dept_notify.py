@@ -94,7 +94,8 @@ def test_compare_groups_by_team_and_skips_crm_channel():
            VALUES
            (1,1,'编辑部','["韩乾源"]','韩乾源','编辑部见了韩乾源','weekly','笔记',0),
            (2,1,'商业化','["破壳创智"]','破壳创智','商业化提到破壳创智','weekly','纪要',0),
-           (3,1,'硅谷 BD 团队','["韩乾源"]','韩乾源','CRM 回声','crm','硅谷 BD 团队创业者数据库',0)
+           (3,1,'硅谷 BD 团队','["韩乾源"]','韩乾源','见了韩乾源','weekly','行程',0),
+           (4,1,'硅谷 BD 团队','["韩乾源"]','韩乾源','CRM 回声','crm','硅谷 BD 团队创业者数据库',0)
         """
     )
     out = mod.compare_issue_items(con, 1)
@@ -104,6 +105,7 @@ def test_compare_groups_by_team_and_skips_crm_channel():
     assert "商业化" in out["teams"]
     assert out["teams"]["编辑部"]["hits"][0]["crm_kind"] == "person"
     assert out["teams"]["商业化"]["hits"][0]["crm_name"] == "破壳创智"
+    assert "硅谷 BD 团队" not in out["teams"]
 
 
 def test_notify_goes_to_test_open_id(monkeypatch):
@@ -180,7 +182,7 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "海外判断" in text and "方向" in text and "海外库还没有" in text and "建议同步" in text
+    assert "海外判断" in text and "方向" in text and "库里还没有" in text and "建议同步" in text
 
 
 def test_llm_watch_false_suppresses_direction():
@@ -194,7 +196,7 @@ def test_llm_watch_false_suppresses_direction():
         return {"watch": False, "conditions": [], "llm": "ok"}
 
     out = mod.compare_issue_items(con, 1, classify_watch=_no)
-    assert "商业化" not in out["teams"] or not out["teams"]["商业化"].get("directions")
+    assert out["teams"]["商业化"]["directions"][0]["sector"] == "具身智能"
 
 
 def test_real_items_schema_without_primary_name():
@@ -260,14 +262,58 @@ def test_false_friends_do_not_link():
     assert "智能" not in sectors
 
 
-def test_llm_off_does_not_promote_sector_words():
+def test_short_sector_word_does_not_auto_match():
+    con = _con()
+    con.execute("UPDATE crm_companies SET sector='消费/出海' WHERE notion_id='c1'")
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'商业化','[]','我们在谈消费','weekly',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    assert "商业化" not in out["teams"] or not out["teams"]["商业化"].get("directions")
+
+
+def test_our_side_without_second_dot_and_merged():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, source_label, blocked) VALUES
+           (1,1,'编辑部','["连冉","韩乾源"]','见了韩乾源','weekly','编辑部沟通记录 · 连冉',0),
+           (2,1,'编辑部','["张勇毅","韩乾源"]','又见了韩乾源','weekly','编辑部沟通记录 · 张勇毅',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    hit = out["teams"]["编辑部"]["mentioned"][0]
+    assert hit["crm_name"] == "韩乾源"
+    assert hit["our_side"] == ["连冉", "张勇毅"]
+    assert all(g["name"] not in ("连冉", "张勇毅") for g in out["teams"]["编辑部"]["missing"])
+
+
+def test_our_side_does_not_spread_to_another_company():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, source_label, blocked) VALUES
+           (1,1,'编辑部','["连冉","韩乾源","破壳创智"]','见了韩乾源和破壳创智','weekly','编辑部沟通记录 · 连冉',0),
+           (2,1,'编辑部','["张勇毅","韩乾源"]','又见了韩乾源','weekly','编辑部沟通记录 · 张勇毅',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    by_name = {h["crm_name"]: h["our_side"] for h in out["teams"]["编辑部"]["mentioned"]}
+    assert by_name["韩乾源"] == ["连冉", "张勇毅"]
+    assert by_name["破壳创智"] == ["连冉"]
+
+
+def test_sector_tag_in_text_matches_without_model():
     con = _con()
     con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
            VALUES (1,1,'商业化','[]','报道里写了具身智能','weekly',0)"""
     )
     out = mod.compare_issue_items(con, 1)
-    assert not out["teams"]
+    assert out["teams"]["商业化"]["directions"][0]["sector"] == "具身智能"
 
 
 def test_take_scenario_and_edit_time_are_not_sector_or_sync():
@@ -289,6 +335,166 @@ def test_take_scenario_and_edit_time_are_not_sector_or_sync():
     assert not edit["directions"]
     assert not edit["sync"]
     assert [g["name"] for g in edit["missing"]] == ["阿里巴巴"]
+
+
+def test_bilingual_names_match_without_splitting_short_english():
+    con = _con()
+    con.execute("DELETE FROM crm_people")
+    con.execute(
+        """INSERT INTO crm_people(notion_id, display_name, aliases) VALUES
+           ('p-mix','Bob Fu 傅丰元',''),
+           ('p-order','James Zhou','周剑'),
+           ('p-mid','Ziyue Zac Wu',''),
+           ('p-slash','香宁','香宁 / Xiangning')"""
+    )
+    con.execute(
+        """INSERT INTO crm_companies(notion_id, name, aliases) VALUES
+           ('c-suf','破壳创智有限公司','')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked) VALUES
+           (1,1,'编辑部','["傅丰元","Bob","Zhou James","Xiangning","破壳创智","Wu Ziyue"]',
+            '见了傅丰元、Bob、Zhou James、Xiangning、破壳创智和 Wu Ziyue','weekly',0)"""
+    )
+    out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
+    names = {h["crm_name"] for h in out["teams"]["编辑部"]["mentioned"]}
+    assert "Bob Fu 傅丰元" in names
+    assert "James Zhou" in names
+    assert "Ziyue Zac Wu" in names
+    assert "香宁" in names
+    assert "破壳创智有限公司" in names
+    matched_as = {h["matched_as"] for h in out["teams"]["编辑部"]["mentioned"]}
+    assert "Bob" not in matched_as
+
+
+def test_event_names_are_not_compared():
+    con = _con()
+    con.execute(
+        """INSERT INTO crm_companies(notion_id, name) VALUES ('c-ces','CES')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked) VALUES
+           (1,1,'编辑部','["IF 2027","CES","极客公园创新大会","破壳创智"]',
+            '编辑部参加了 IF 2027、CES 和极客公园创新大会，并见了破壳创智','weekly',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    edit = out["teams"]["编辑部"]
+    assert [h["crm_name"] for h in edit["mentioned"]] == ["破壳创智"]
+    missing = {g["name"] for g in edit["missing"]}
+    assert "IF 2027" not in missing
+    assert "CES" not in missing
+    assert "极客公园创新大会" not in missing
+
+
+def test_short_nickname_needs_chinese_name():
+    con = _con()
+    con.execute("DELETE FROM crm_people")
+    con.execute(
+        "INSERT INTO crm_people(notion_id, display_name, aliases) VALUES ('p-nick','孙佳鹏','Jaby')"
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked) VALUES
+           (1,1,'编辑部','["Jaby"]','今天见到 Jaby','weekly',0),
+           (2,1,'商业化','["Jaby","孙佳鹏"]','Jaby，也就是孙佳鹏','weekly',0)"""
+    )
+    out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
+    assert "编辑部" not in out["teams"] or not out["teams"]["编辑部"].get("mentioned")
+    assert out["teams"]["商业化"]["mentioned"][0]["crm_name"] == "孙佳鹏"
+
+
+def test_our_side_is_recorded_not_matched():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, source_label, blocked) VALUES
+           (1,1,'编辑部','["连冉","韩乾源"]','我方：连冉 见了韩乾源','weekly',
+            '编辑部沟通记录 · 连冉 · 与韩乾源的对话',0)"""
+    )
+    out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
+    edit = out["teams"]["编辑部"]
+    assert [h["crm_name"] for h in edit["mentioned"]] == ["韩乾源"]
+    assert edit["mentioned"][0]["our_side"] == ["连冉"]
+    assert all(g["name"] != "连冉" for g in edit["missing"])
+    text = mod.render_notify_text(out, slug="s", period_label="s")
+    assert "我方：连冉" in text
+
+
+def test_published_and_event_archive_are_out_of_scope():
+    con = _con()
+    con.execute(
+        """ALTER TABLE items ADD COLUMN stype TEXT"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked, stype) VALUES
+           (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0,'T5'),
+           (2,1,'商业化','["破壳创智"]','见了破壳创智','weekly',0,'T1')"""
+    )
+    out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
+    assert "编辑部" not in out["teams"]
+    assert out["teams"]["商业化"]["mentioned"][0]["crm_name"] == "破壳创智"
+
+
+def test_duifang_in_source_label_is_not_our_side():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, source_label, blocked) VALUES
+           (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly','编辑部沟通记录 · 与韩乾源的对话',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    hit = out["teams"]["编辑部"]["mentioned"][0]
+    assert hit["crm_name"] == "韩乾源"
+    assert hit["our_side"] == []
+
+
+def _sample_compare(sides):
+    return {
+        "counts": {"mentioned": 1, "directions": 0, "missing": 0, "sync": 0},
+        "hit_count": 1,
+        "signal_count": 1,
+        "teams": {
+            "编辑部": {
+                "mentioned": [{"crm_name": "韩乾源", "our_side": sides}],
+                "directions": [],
+                "missing": [],
+                "sync": [],
+            }
+        },
+    }
+
+
+def test_new_colleague_sends_again_but_whitespace_does_not(monkeypatch):
+    con = _con()
+    sent = []
+    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(1) or {"ok": True})
+    monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test"])
+    first = mod.notify_compare(_sample_compare(["连冉"]), slug="s", period_label="s", con=con)
+    second = mod.notify_compare(_sample_compare(["连冉", "张勇毅"]), slug="s", period_label="s", con=con)
+    third = mod.notify_compare(_sample_compare(["张勇毅", "连冉 "]), slug="s", period_label="s", con=con)
+    assert first["status"] == "sent"
+    assert second["status"] == "sent"
+    assert third["status"] == "skipped"
+    assert len(sent) == 2
+
+
+def test_unchanged_compare_does_not_notify_twice(monkeypatch):
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
+    )
+    sent = []
+    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(kw["text"]) or {"ok": True})
+    monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test"])
+    compare = mod.compare_issue_items(con, 1)
+    first = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03", con=con)
+    second = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03", con=con)
+    assert first["status"] == "sent"
+    assert second["status"] == "skipped"
+    assert second["reason"] == "unchanged"
+    assert len(sent) == 1
 
 
 def test_disabled_skips_notify(monkeypatch):

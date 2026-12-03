@@ -167,6 +167,7 @@ class OpenAICompatProvider(Provider):
             # 先缓存第一行：若是完整 JSON 则 fallback，否则按 SSE 继续解析。
             r.encoding = "utf-8"
             text = ""
+            reasoning = ""
             finish_reason: str | None = None
             usage: dict[str, Any] = {}
             raw_snippet = ""
@@ -247,6 +248,7 @@ class OpenAICompatProvider(Provider):
                     choice = (body.get("choices") or [{}])[0]
                     msg = choice.get("message") or {}
                     text = str(msg.get("content") or "").strip()
+                    reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
                     finish_reason = choice.get("finish_reason")
                     usage = body.get("usage") or {}
                     model = body.get("model") or self.model
@@ -265,6 +267,7 @@ class OpenAICompatProvider(Provider):
                         if c.get("reasoning_content"):
                             reasoning_parts.append(str(c["reasoning_content"]))
                     text = "".join(text_parts)
+                    reasoning = "".join(reasoning_parts)
                     model = self.model
                     raw_snippet = " | ".join(raw_samples)[:400]
                     usage = last_obj.get("usage") or {}
@@ -277,6 +280,7 @@ class OpenAICompatProvider(Provider):
                     if c.get("reasoning_content"):
                         reasoning_parts.append(str(c["reasoning_content"]))
                 text = "".join(text_parts)
+                reasoning = "".join(reasoning_parts)
                 model = self.model
                 raw_snippet = " | ".join(raw_samples)[:400]
                 usage = last_obj.get("usage") or {}
@@ -304,6 +308,7 @@ class OpenAICompatProvider(Provider):
             )
             return {
                 "content": text,
+                "reasoning": reasoning,
                 "finish_reason": finish_reason,
                 "usage": usage,
                 "model": model,
