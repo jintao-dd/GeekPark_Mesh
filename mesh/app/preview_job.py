@@ -111,6 +111,7 @@ def _defaults(slug: str) -> dict:
         "card_concurrency": 1,
         # 本期 CRM 交叉接入结果（ok/truncated/no_changes/failed），供预览页显式展示
         "crm_cross": None,
+        "crm_dept_compare": None,
     }
 
 
@@ -722,6 +723,7 @@ def _run(slug: str, username: str, token: int = 0) -> None:
                         final_status="ok",
                         resilience=resilience.to_dict(),
                     )
+                    _run_crm_dept_notify(slug, issue_id, period_label=period_label)
                     return
 
                 db.mark_draft_stale(con, issue_id)
@@ -936,6 +938,7 @@ def _run(slug: str, username: str, token: int = 0) -> None:
             cur=total,
             total=total,
         )
+        _run_crm_dept_notify(slug, issue_id, period_label=period_label)
     except Exception as e:
         traceback.print_exc()
         if not _is_current(slug, token):
@@ -952,3 +955,35 @@ def _run(slug: str, username: str, token: int = 0) -> None:
 
 def _team_label(team: str) -> str:
     return (team or "团队")[:40]
+
+
+def _run_crm_dept_notify(slug: str, issue_id: int, *, period_label: str = "") -> None:
+    """Preview 成功后：各部门材料 × CRM 精确对照，飞书先推测试接收人。失败不阻断。"""
+    try:
+        from . import crm_dept_notify
+
+        with db.write_lock():
+            con = db.connect()
+            try:
+                out = crm_dept_notify.run_for_issue(
+                    con,
+                    slug=slug,
+                    issue_id=int(issue_id),
+                    period_label=period_label or "",
+                    notify=True,
+                )
+                try:
+                    crm_dept_notify.patch_draft_sidecar(con, int(issue_id), out.get("compare") or {})
+                except Exception as e:
+                    _log.warning("crm_dept_notify patch draft failed slug=%s: %s", slug, e)
+                con.commit()
+            finally:
+                con.close()
+        _set(slug, crm_dept_compare=out.get("summary") or {})
+        _log.info("crm_dept_notify slug=%s %s", slug, out.get("summary") or {})
+    except Exception as e:
+        _log.warning("crm_dept_notify skipped slug=%s: %s", slug, e)
+        try:
+            _set(slug, crm_dept_compare={"status": "failed", "reason": str(e)[:200]})
+        except Exception:
+            pass
