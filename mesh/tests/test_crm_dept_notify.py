@@ -1,11 +1,17 @@
 """各部门材料 × CRM 对照 / 通知（Preview 后）。"""
 from __future__ import annotations
 
+import datetime
 import sqlite3
 
 import pytest
 
 from app import crm_dept_notify as mod
+
+
+@pytest.fixture(autouse=True)
+def _no_live_direction_llm(monkeypatch):
+    monkeypatch.setenv("MESH_CRM_DEPT_DIRECTION_LLM", "0")
 
 
 def _con():
@@ -55,6 +61,19 @@ def _con():
            )"""
     )
     con.execute(
+        """CREATE TABLE crm_takes(
+             id INTEGER PRIMARY KEY,
+             notion_id TEXT UNIQUE,
+             name TEXT,
+             person_names TEXT,
+             verdict TEXT,
+             scenario TEXT,
+             last_reviewed TEXT,
+             is_prospect TEXT,
+             last_edited_time TEXT
+           )"""
+    )
+    con.execute(
         "INSERT INTO issues(id, slug, period_label, draft_json) VALUES (1,'2026-12-03','12.03', '{}')"
     )
     con.execute(
@@ -95,7 +114,7 @@ def test_notify_goes_to_test_open_id(monkeypatch):
     )
     compare = mod.compare_issue_items(con, 1)
     text = mod.render_notify_text(compare, slug="2026-12-03", period_label="12.03")
-    assert "编辑部" in text and "韩乾源" in text and "CRM 联动" in text
+    assert "编辑部" in text and "韩乾源" in text and "海外联动" in text
 
     captured = {}
 
@@ -128,6 +147,47 @@ def test_run_for_issue_attaches_draft_sidecar(monkeypatch):
     assert out["compare"]["hit_count"] == 1
     assert out["draft"]["_crm_dept_compare"]["hit_count"] == 1
     assert out["draft"]["_crm_dept_compare"]["teams"]["编辑部"]["hits"][0]["crm_name"] == "破壳创智"
+
+
+def test_five_layers_direction_overseas_gap_and_sync():
+    con = _con()
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t1','韩乾源','韩乾源','值得继续跟','具身智能','2026-12-02','是','2026-12-02T00:00:00Z')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES
+           (1,1,'编辑部','["韩乾源","未见公司"]','编辑部见了韩乾源，也提到未见公司','weekly',0),
+           (2,1,'商业化','[]','商业化想了解具身智能方向的公司','weekly',0)
+        """
+    )
+    out = mod.compare_issue_items(con, 1, now=datetime.datetime(2026, 12, 3))
+    edit = out["teams"]["编辑部"]
+    assert edit["mentioned"][0]["crm_name"] == "韩乾源"
+    assert "值得继续跟" in (edit["mentioned"][0].get("overseas") or "")
+    assert any(g["name"] == "未见公司" for g in edit["missing"])
+    assert any(s["crm_name"] == "韩乾源" for s in edit["sync"])
+    biz = out["teams"]["商业化"]
+    assert biz["directions"]
+    assert biz["directions"][0]["sector"] == "具身智能"
+    assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
+    text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
+    assert "海外判断" in text and "方向" in text and "海外库还没有" in text and "建议同步" in text
+
+
+def test_llm_watch_false_suppresses_direction():
+    con = _con()
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'商业化','[]','报道里出现具身智能，但不是在找','weekly',0)"""
+    )
+
+    def _no(text):
+        return {"watch": False, "conditions": [], "llm": "ok"}
+
+    out = mod.compare_issue_items(con, 1, classify_watch=_no)
+    assert "商业化" not in out["teams"] or not out["teams"]["商业化"].get("directions")
 
 
 def test_disabled_skips_notify(monkeypatch):
