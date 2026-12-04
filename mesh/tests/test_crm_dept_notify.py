@@ -491,7 +491,8 @@ def test_notify_layout_states_both_sides():
     colleague = mod.render_colleague_text(
         compare, team="Global Partnership 团队", slug="2026-12-02", period_label="2026.12.2"
     )
-    assert "给思琪" not in colleague and "Yu Su" in colleague and "https://example.com/yu" in colleague
+    assert "给思琪" not in colleague and "可以接上" not in colleague
+    assert "Yu Su" in colleague and "https://example.com/yu" in colleague and "找思琪" in colleague
 
 
 def test_company_mention_links_the_one_person_in_crm():

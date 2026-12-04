@@ -1387,6 +1387,45 @@ def _copy_for(hit: dict, team: str) -> dict[str, Any]:
     return merged
 
 
+def _colleague_note(hit: dict, team: str) -> list[str]:
+    """同事收到的是一件事，不是两边各干了什么的对照表。"""
+    name = str(hit.get("crm_name") or "").strip()
+    related = str(hit.get("related_person") or "").strip()
+    subject = related or name
+    title = f"{name} · {related}" if related and related != name else name
+    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    verdict = str((progress or {}).get("verdict") or "").strip()
+    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
+    team_name = (team or "").strip() or "部门"
+    when = f"思琪{reviewed}" if reviewed else "思琪"
+    if matter:
+        ours = f"{team_name}这周在看{name}：{matter}"
+    else:
+        ours = f"{team_name}这周提到了{name}"
+    if not ours.endswith("。"):
+        ours += "。"
+    if related and related != name:
+        theirs = f"{when}已经在对接{related}"
+    else:
+        theirs = f"{when}也在对接{subject}"
+    if verdict:
+        theirs += "：" + (verdict if verdict.endswith("。") else verdict + "。")
+    else:
+        theirs += "。"
+    if re.search(r"采访", verdict):
+        close = "要约采访，直接找思琪。"
+    elif re.search(r"下一步|尚未|待完成|不合适|等", verdict):
+        close = "还没往下走的，找思琪对一下。"
+    else:
+        close = "要对一下，找思琪。"
+    lines = [title, "", ours + theirs + close]
+    urls = _hit_urls(hit)
+    if urls:
+        lines.extend(["", *urls])
+    return lines
+
+
 def _brief_lines(hit: dict, team: str = "", side: str = "both") -> list[str]:
     name = str(hit.get("crm_name") or "").strip()
     if not name:
@@ -1416,7 +1455,7 @@ def _brief_lines(hit: dict, team: str = "", side: str = "both") -> list[str]:
         colleague.extend(["", "链接", *links])
     colleague.extend(["", "可以接上", str(copy.get("handoff_dept") or "")])
     if side == "colleague":
-        return [line for line in colleague if line is not None]
+        return _colleague_note(hit, team)
     lines = [
         name,
         str(copy.get("title_dept") or ""),
