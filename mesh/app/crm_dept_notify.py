@@ -1288,8 +1288,9 @@ def _hit_urls(hit: dict) -> list[str]:
 
 def _fallback_copy(hit: dict, team: str) -> dict[str, Any]:
     name = str(hit.get("crm_name") or "").strip()
-    team_label = _team_label(team)
-    who = _who_talked(hit) or team_label or "部门"
+    team_label = (team or "").strip() or _team_label(team) or "部门"
+    named = _who_talked(hit)
+    who = named or team_label
     matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip() or f"材料里提到了{name}"
     progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
     reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
@@ -1309,14 +1310,21 @@ def _fallback_copy(hit: dict, team: str) -> dict[str, Any]:
     blob = matter + "\n" + crm_text
     has_next = bool(re.search(r"下一步|Next step|尚未|待完成", blob, re.I))
     if has_next:
-        handoff_dept = f"你这周的安排，和{crm_who}还没做完的下一步，见面时可以对一下。"
+        handoff_dept = (
+            f"你这周的安排，和{crm_who}还没做完的下一步，见面时可以对一下。"
+            if named
+            else f"{team_label}这周的安排，和{crm_who}还没做完的下一步，见面时可以对一下。"
+        )
         handoff_crm = f"{who}这周也在推进，可以和他们对一下你还没做完的下一步。"
     else:
         handoff_dept = "两边都接触过，目前没有新的下一步。"
         handoff_crm = "两边都接触过，目前没有新的下一步。"
+    title_who = "你" if named else team_label
     return {
-        "title_dept": f"你这周在跟{name}，{crm_who}也有进展",
+        "title_dept": f"{title_who}这周在跟{name}，{crm_who}也有进展",
         "title_crm": f"{who}这周也在跟{name}",
+        "audience": named or team_label,
+        "dept_head": "你这周" if named else f"{team_label}这周",
         "dept_this_week": matter,
         "crm_for_dept": crm_text,
         "dept_for_crm": matter,
@@ -1395,8 +1403,9 @@ def _brief_lines(hit: dict, team: str = "") -> list[str]:
         name,
         str(copy.get("title_dept") or ""),
         "",
-        "给同事",
-        "你这周",
+        ("给 " if re.match(r"[A-Za-z]", str(copy.get("audience") or who)) else "给")
+        + str(copy.get("audience") or who),
+        str(copy.get("dept_head") or "你这周"),
         str(copy.get("dept_this_week") or ""),
         "",
         crm_head,

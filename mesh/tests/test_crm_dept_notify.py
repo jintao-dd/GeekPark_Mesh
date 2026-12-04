@@ -188,7 +188,7 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "韩乾源" in text and "给同事" in text and "给思琪" in text and "值得继续跟" in text
+    assert "韩乾源" in text and "给编辑部" in text and "给思琪" in text and "值得继续跟" in text
     assert "编辑部见了韩乾源" in text
     assert "人 ·" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
@@ -478,7 +478,7 @@ def test_notify_layout_states_both_sides():
         }
     }
     text = mod.render_notify_text(compare, slug="2026-12-02", period_label="2026.12.2")
-    assert "给同事" in text and "给思琪" in text
+    assert "给连冉" in text and "给思琪" in text
     assert "想约一次深访" in text
     assert "思琪 9月21日" in text
     assert "公司已出隐身" in text and "4 月 $40M 种子轮" in text
@@ -509,7 +509,7 @@ def test_company_mention_links_the_one_person_in_crm():
     assert hit["related_person"] == "韩乾源"
     text = mod.render_notify_text(out, slug="s", period_label="s")
     assert "破壳创智" in text and "韩乾源" in text and "试点" in text
-    assert "给同事" in text and "给思琪" in text
+    assert "给商业化" in text and "给思琪" in text
 
 
 def test_interaction_names_count_as_contact():
@@ -556,7 +556,7 @@ def test_our_side_is_recorded_not_matched():
     assert edit["mentioned"][0]["our_side"] == ["连冉"]
     assert all(g["name"] != "连冉" for g in edit["missing"])
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "给同事" in text and "想约一篇稿" in text
+    assert "给连冉" in text and "想约一篇稿" in text
     assert "给思琪" in text and "值得继续跟" in text and "连冉" in text
 
 
