@@ -1786,6 +1786,11 @@ def _lay_out_people(text: str, names: list[str]) -> str:
         for found in re.finditer(re.escape(name), raw):
             if any(not (found.end() <= start or found.start() >= end) for start, end in taken):
                 continue
+            prev = found.start() - 1
+            while prev >= 0 and raw[prev] in " \t":
+                prev -= 1
+            if prev >= 0 and raw[prev] not in "。！？\n；;：:":
+                continue
             marks.append((found.start(), found.end(), name))
             taken.append((found.start(), found.end()))
     marks.sort()

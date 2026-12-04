@@ -503,6 +503,8 @@ def test_notify_layout_states_both_sides():
         ["Henry Yin", "Andrew Dai", "Yu Su"],
     )
     assert "\n\n**Andrew Dai**" in laid and "\n\n**Yu Su**" in laid
+    kept = mod._lay_out_people("先把 Yu Su 邀进闭门会，再约 Henry Yin。", ["Yu Su", "Henry Yin"])
+    assert "先把 Yu Su 邀进闭门会" in kept and "\n\n**Yu Su**" not in kept
 
 
 def test_company_mention_links_the_one_person_in_crm():
