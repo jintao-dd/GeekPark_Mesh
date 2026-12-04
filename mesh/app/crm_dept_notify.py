@@ -1902,17 +1902,61 @@ def _progress_records(progress: dict) -> list[dict]:
     return []
 
 
+_OPEN_ACT = re.compile(
+    r"尚未|待完成|未落地|未发生|还没|未实际|Next step|下一步|介绍给|邀请参加|引荐|等deck|不合适|保持关注|🔲",
+    re.I,
+)
+_STALE = re.compile(r"superseded|上一条 Verdict|Take created|was, since", re.I)
+
+
+def _action_key(line: str) -> str:
+    found = re.search(
+        r"(介绍给[^，。]{2,24}|邀请参加[^，。]{2,24}|引荐[^，。]{2,24}|闭门[^，。]{0,12}|deck|陆川|Demo Day|发布节奏)",
+        line or "",
+        re.I,
+    )
+    return (found.group(0) if found else re.sub(r"\s+", "", line)[:24]).casefold()
+
+
+def _valuable_notes(records: list[dict]) -> list[str]:
+    """只要还没做完的下一步和当前这一条判断。过时结论、重复跟进、履历不放。"""
+    notes: list[str] = []
+    seen: set[str] = set()
+
+    def add(line: str) -> None:
+        line = re.sub(r"\s+", " ", (line or "")).strip(" ·")
+        if len(line) < 4 or _STALE.search(line):
+            return
+        key = _action_key(line)
+        if key in seen:
+            return
+        seen.add(key)
+        notes.append(line[:220])
+
+    for row in records:
+        verdict = str(row.get("verdict") or "").strip()
+        clauses = [p.strip(" ·") for p in re.split(r"[。\n；;]", verdict) if p.strip()]
+        if verdict and len(verdict) <= 80:
+            add(verdict)
+        else:
+            for clause in clauses:
+                if _OPEN_ACT.search(clause):
+                    add(clause)
+        for line in _record_lines(str(row.get("body") or "")):
+            if re.search(r"✅", line):
+                continue
+            if _OPEN_ACT.search(line):
+                add(line)
+    return notes
+
+
 def _value_block(hit: dict) -> dict[str, Any] | None:
-    """这个人在 CRM 里的记录整份放上。只有「待约见面」这类空记录的不进卡片。"""
+    """只放 CRM 里还能推进这件事的信息。空记录、过时结论和履历不进卡片。"""
     progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
     records = _progress_records(progress or {})
     urls = _hit_urls(hit)
-    blob = "\n".join(
-        str(row.get("verdict") or "") + "\n" + str(row.get("body") or "") for row in records
-    )
-    if _crm_is_thin(blob, urls) and not any(_record_lines(str(row.get("body") or "")) for row in records):
-        return None
-    if not records and not urls:
+    notes = _valuable_notes(records)
+    if not urls and (not notes or all(_crm_is_thin(line, []) for line in notes)):
         return None
     crm_name = str(hit.get("crm_name") or "").strip()
     related = str(hit.get("related_person") or "").strip()
@@ -1926,23 +1970,14 @@ def _value_block(hit: dict) -> dict[str, Any] | None:
         title = f"{cn} · {crm_name}"
     else:
         title = crm_name
-    notes: list[str] = []
-    for row in records:
-        reviewed = _short_day(str(row.get("reviewed") or ""))
-        head = f"思琪{reviewed}" if reviewed else "CRM"
-        notes.append(head)
-        verdict = str(row.get("verdict") or "").strip()
-        scenario = str(row.get("scenario") or "").strip()
-        if verdict:
-            notes.append(verdict)
-        if scenario and scenario not in {"观察", "访谈内容"} and scenario not in verdict:
-            notes.append(scenario)
-        notes.extend(_record_lines(str(row.get("body") or "")))
-        notes.append("")
+    reviewed = ""
+    if records:
+        reviewed = _short_day(str(records[0].get("reviewed") or ""))
+    stamped = [f"思琪{reviewed}"] if reviewed else []
     return {
         "title": title,
         "dept": _dept_clause(hit),
-        "notes": [line for line in notes if line is not None],
+        "notes": stamped + notes,
         "urls": urls,
     }
 

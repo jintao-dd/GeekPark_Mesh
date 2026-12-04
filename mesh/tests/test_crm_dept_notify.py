@@ -497,7 +497,8 @@ def test_notify_layout_states_both_sides():
         compare, team="Global Partnership 团队", slug="2026-12-02", period_label="2026.12.2"
     )
     assert "你们这周" in plan and "Yu Su" in plan and "https://example.com/yu" in plan
-    assert "待完成" in plan and "4 月 $40M 种子轮" in plan
+    assert "待完成" in plan
+    assert "4 月 $40M 种子轮" not in plan
     assert "CRM 能补上的" in plan
     assert "可以接上" not in plan and "两边都接触过" not in plan
     thin = mod.render_plan_text(
