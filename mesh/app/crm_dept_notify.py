@@ -1852,10 +1852,20 @@ def _dept_clause(hit: dict) -> str:
 
 def _crm_sentence(verdict: str) -> str:
     parts = [p.strip() for p in re.split(r"[。\n]", verdict or "") if p.strip()]
-    for part in parts:
-        if re.search(r"介绍|邀请|引荐|采访|种子|领投|已见|专访|deck|嘉宾|闭门|出隐身", part):
-            return part[:180]
-    return (parts[0][:180] if parts else "")
+
+    def rank(part: str) -> int:
+        if re.search(r"介绍给|邀请|引荐|下一步|next step|等deck|还没|尚未", part, re.I):
+            return 0
+        if re.search(r"已见|嘉宾|领投|出隐身|种子", part):
+            return 1
+        if re.search(r"专访|采访", part):
+            return 2
+        return 3
+
+    if not parts:
+        return ""
+    best = sorted(parts, key=rank)[0]
+    return "" if rank(best) == 3 and len(best) < 8 else best[:180]
 
 
 def _crm_is_thin(verdict: str, urls: list[str]) -> bool:
