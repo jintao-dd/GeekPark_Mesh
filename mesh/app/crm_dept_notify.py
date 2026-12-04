@@ -2001,6 +2001,12 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
                 continue
             if _OPEN_ACT.search(line) or re.search(r"想对接|重点引子", line):
                 add(line, day, source)
+    if len(notes) > 1:
+        notes = [
+            note
+            for note in notes
+            if note["kind"] == "open" or len(re.findall(r"[\u4e00-\u9fff]", note["text"])) >= 8
+        ]
     return notes
 
 
@@ -2105,15 +2111,26 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
         if not title and not content:
             continue
         picked: list[str] = []
+        sentences = []
         for sentence in re.split(r"[。\n]", content):
             sentence = re.sub(r"\s+", " ", sentence).strip()
-            if len(sentence) < 12:
+            if len(sentence) >= 12:
+                sentences.append(sentence)
+        for word in words:
+            matched = [sentence for sentence in sentences if word.lower() in sentence.lower()]
+            if not matched:
                 continue
-            if not any(word.lower() in sentence.lower() for word in words):
-                continue
-            if sentence not in picked:
-                picked.append(sentence[:120])
-            if len(picked) >= 2:
+            best = min(
+                matched,
+                key=lambda sentence: (
+                    0 if re.search(r"发给|联系|引荐|答应|下一场|没问题", sentence) else 1,
+                    len(sentence),
+                ),
+            )
+            short = best[:120]
+            if short not in picked:
+                picked.append(short)
+            if len(picked) >= 3:
                 break
         if not picked:
             continue
