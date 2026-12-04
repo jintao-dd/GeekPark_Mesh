@@ -476,6 +476,26 @@ def test_notify_layout_keeps_one_person_per_block():
     assert card["header"]["title"]["content"] == "海外联动"
     body = card["body"]["elements"][2]["content"]
     assert "**Yu Su**" in body and "后面是很长的履历" not in body
+    company = mod.render_notify_text(
+        {
+            "teams": {
+                "编辑部": {
+                    "mentioned": [
+                        {
+                            "crm_kind": "company",
+                            "crm_name": "OpenAI",
+                            "sector": "大模型/AI Infra",
+                            "one_liner": "研发GPT/ChatGPT等前沿大模型，面向开发者与公众",
+                            "touched": True,
+                        }
+                    ]
+                }
+            }
+        },
+        slug="s",
+        period_label="s",
+    )
+    assert "大模型" in company and "前沿大" not in company
 
 
 def test_interaction_names_count_as_contact():

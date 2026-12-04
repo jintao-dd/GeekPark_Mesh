@@ -996,7 +996,7 @@ def _our_line(hit: dict) -> str:
     else:
         blurb = _first_piece(str(hit.get("one_liner") or ""), 18)
         sector = _sector_short(str(hit.get("sector") or ""))
-        if blurb:
+        if blurb and not blurb.endswith("…"):
             bits.append(blurb)
         elif sector:
             bits.append(sector)
