@@ -342,6 +342,9 @@ def _hit_from_person(person: dict) -> dict:
         "crm_name": str(person.get("display_name") or "").strip(),
         "notion_id": str(person.get("notion_id") or ""),
         "sector": str(person.get("sector") or "").strip(),
+        "headline": str(person.get("headline") or "").strip(),
+        "location": str(person.get("location") or "").strip(),
+        "last_touched": str(person.get("last_touched") or "").strip()[:10],
         "fact": _person_fact(person),
     }
 
@@ -352,6 +355,7 @@ def _hit_from_company(company: dict) -> dict:
         "crm_name": str(company.get("name") or "").strip(),
         "notion_id": str(company.get("notion_id") or ""),
         "sector": str(company.get("sector") or "").strip(),
+        "one_liner": str(company.get("one_liner") or "").strip(),
         "fact": _company_fact(company),
     }
 
@@ -928,22 +932,149 @@ def _who_talked(hit: dict) -> str:
     return "、".join(names)
 
 
-def _one_hit_line(hit: dict, kind: str) -> str:
-    bits = [kind, str(hit.get("crm_name") or "")]
+def _first_piece(text: str, limit: int = 32) -> str:
+    raw = re.sub(r"\s+", " ", (text or "")).strip()
+    if not raw:
+        return ""
+    raw = re.split(r"[。！？\n]", raw, maxsplit=1)[0]
+    raw = re.split(r"[；;（(]", raw, maxsplit=1)[0]
+    raw = re.split(r"[，,]", raw, maxsplit=1)[0].strip(" ·")
+    if len(raw) > limit:
+        raw = raw[: limit - 1].rstrip() + "…"
+    return raw
+
+
+def _sector_short(sector: str) -> str:
+    first = re.split(r"[/、|]", (sector or "").strip())[0].strip()
+    if len(first) < 2 or len(first) > 12 or first in {"其他", "Other", "N/A", "NA"}:
+        return ""
+    return first
+
+
+def _short_role(headline: str) -> str:
+    h = re.sub(r"\s+", " ", (headline or "")).strip()
+    if not h:
+        return ""
+    found = re.search(r"(?:@| at )\s*([^|;；]{2,24})", h, re.I)
+    if found:
+        return found.group(1).strip()
+    head = re.split(r"[|;；]", h, maxsplit=1)[0].strip()
+    if len(head) > 18 or head.casefold() in {"founder", "ceo", "co-founder", "cto"}:
+        return ""
+    return head
+
+
+def _short_day(iso: str) -> str:
+    found = re.search(r"(\d{4})-(\d{2})-(\d{2})", iso or "")
+    if not found:
+        return ""
+    year, month, day = int(found.group(1)), int(found.group(2)), int(found.group(3))
+    if year == datetime.date.today().year:
+        return f"{month}月{day}日"
+    return f"{year}年{month}月"
+
+
+def _team_label(name: str) -> str:
+    label = (name or "").strip()
+    if label.endswith("团队") and len(label) > 2:
+        return label[:-2].strip()
+    return label
+
+
+def _our_line(hit: dict) -> str:
+    bits: list[str] = []
     who = _who_talked(hit)
     if who:
         bits.append(who + "谈过")
-    fact = str(hit.get("fact") or "").strip()
-    if fact:
-        bits.append(fact)
-    line = " · ".join(bit for bit in bits if bit)
-    if hit.get("overseas"):
-        line += "\n  海外：" + str(hit.get("overseas"))
-    return line
+    if hit.get("crm_kind") == "person":
+        sector = _sector_short(str(hit.get("sector") or ""))
+        role = _short_role(str(hit.get("headline") or ""))
+        if sector:
+            bits.append(sector)
+        if role and role not in " ".join(bits):
+            bits.append(role)
+    else:
+        blurb = _first_piece(str(hit.get("one_liner") or ""), 18)
+        sector = _sector_short(str(hit.get("sector") or ""))
+        if blurb:
+            bits.append(blurb)
+        elif sector:
+            bits.append(sector)
+    if len(bits) > 3:
+        bits = bits[:3]
+    return " · ".join(bits)
+
+
+def _crm_line(hit: dict) -> str:
+    raw = str(hit.get("overseas") or "")
+    reviewed = ""
+    found = re.search(r"复盘\s*(\d{4}-\d{2}-\d{2})", raw)
+    if found:
+        reviewed = found.group(1)
+        raw = raw[: found.start()]
+    raw = raw.replace("潜在对象", "")
+    day = _short_day(str(hit.get("last_touched") or "")) or _short_day(reviewed)
+    if not day:
+        in_fact = re.search(r"最近沟通\s*(\d{4}-\d{2}-\d{2})", str(hit.get("fact") or ""))
+        if in_fact:
+            day = _short_day(in_fact.group(1))
+    note = _first_piece(raw, 36)
+    bits = [b for b in (day, note) if b]
+    if not bits:
+        return ""
+    return "CRM " + " · ".join(bits)
+
+
+def _entry_lines(hit: dict) -> list[str]:
+    name = str(hit.get("crm_name") or "").strip()
+    if not name:
+        return []
+    lines = [name]
+    ours = _our_line(hit)
+    if ours:
+        lines.append(ours)
+    crm = _crm_line(hit)
+    if crm:
+        lines.append(crm)
+    return lines
 
 
 def _linked_mentioned(block: dict) -> list[dict]:
     return [h for h in (block.get("mentioned") or []) if _for_push(h)]
+
+
+def _linked_blocks(compare: dict[str, Any]) -> tuple[list[tuple[str, list[dict], list[dict]]], int, int]:
+    blocks: list[tuple[str, list[dict], list[dict]]] = []
+    people_n = 0
+    company_n = 0
+    for team, block in (compare.get("teams") or {}).items():
+        linked = _linked_mentioned(block)
+        people = [h for h in linked if h.get("crm_kind") == "person"]
+        companies = [h for h in linked if h.get("crm_kind") != "person"]
+        if not people and not companies:
+            continue
+        people_n += len(people)
+        company_n += len(companies)
+        blocks.append((str(team), people, companies))
+    return blocks, people_n, company_n
+
+
+def _count_phrase(people_n: int, company_n: int) -> str:
+    bits = []
+    if people_n:
+        bits.append(f"{people_n} 个人")
+    if company_n:
+        bits.append(f"{company_n} 家公司")
+    return "、".join(bits)
+
+
+def _append_entries(lines: list[str], hits: list[dict], *, limit: int, more: str) -> None:
+    for hit in hits[:limit]:
+        lines.extend(_entry_lines(hit))
+        lines.append("")
+    if len(hits) > limit:
+        lines.append(f"还有 {len(hits) - limit} {more}")
+        lines.append("")
 
 
 def render_notify_text(
@@ -952,48 +1083,90 @@ def render_notify_text(
     slug: str,
     period_label: str = "",
 ) -> str:
-    """飞书只列两边都接触过的人和公司，不贴材料原文，也不列缺口和行业候选。"""
-    teams = compare.get("teams") or {}
-    if not teams:
-        return ""
-    blocks: list[tuple[str, list[dict], list[dict]]] = []
-    people_n = 0
-    company_n = 0
-    for team, block in teams.items():
-        linked = _linked_mentioned(block)
-        people = [h for h in linked if h.get("crm_kind") == "person"]
-        companies = [h for h in linked if h.get("crm_kind") != "person"]
-        if not people and not companies:
-            continue
-        people_n += len(people)
-        company_n += len(companies)
-        blocks.append((team, people, companies))
+    """飞书正文：一个名字一块。上面是部门侧，下面是 CRM 里那句短记录。"""
+    blocks, people_n, company_n = _linked_blocks(compare)
     if not blocks:
         return ""
-    bits = []
-    if people_n:
-        bits.append(f"{people_n} 个人")
-    if company_n:
-        bits.append(f"{company_n} 家公司")
     title = period_label or slug
     lines = [
-        f"【海外联动】{title}",
-        f"{len(blocks)} 个部门，两边都谈过 {'、'.join(bits)}。",
+        f"海外联动  {title}",
+        f"两边都谈过 {_count_phrase(people_n, company_n)}",
         "",
     ]
     for team, people, companies in blocks:
-        lines.append(team)
-        for h in people[:6]:
-            lines.append(_one_hit_line(h, "人"))
-        if len(people) > 6:
-            lines.append(f"人 · 还有 {len(people) - 6} 位")
-        for h in companies[:4]:
-            lines.append(_one_hit_line(h, "公司"))
-        if len(companies) > 4:
-            lines.append(f"公司 · 还有 {len(companies) - 4} 家")
+        lines.append(_team_label(team))
         lines.append("")
-    lines.append(f"本期预览 /{slug}?preview=1")
-    return _clip_lines(lines)
+        _append_entries(lines, people, limit=8, more="人")
+        _append_entries(lines, companies, limit=6, more="家")
+    lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
+    return _clip_lines(lines, limit=4000)
+
+
+def card_enabled() -> bool:
+    raw = (os.environ.get("MESH_CRM_DEPT_CARD") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def render_notify_card(
+    compare: dict[str, Any],
+    *,
+    slug: str,
+    period_label: str = "",
+) -> dict[str, Any] | None:
+    """飞书卡片：部门分段，人名加粗，CRM 记录单独一行。"""
+    blocks, people_n, company_n = _linked_blocks(compare)
+    if not blocks:
+        return None
+    title = period_label or slug
+    elements: list[dict[str, Any]] = [
+        {
+            "tag": "markdown",
+            "content": f"两边都谈过 {_count_phrase(people_n, company_n)}",
+        }
+    ]
+    for team, people, companies in blocks:
+        elements.append({"tag": "hr"})
+        lines = [f"**{_team_label(team)}**", ""]
+        shown_people = people[:8]
+        for hit in shown_people:
+            entry = _entry_lines(hit)
+            if not entry:
+                continue
+            entry[0] = f"**{entry[0]}**"
+            lines.extend(entry)
+            lines.append("")
+        if len(people) > 8:
+            lines.append(f"还有 {len(people) - 8} 人")
+            lines.append("")
+        shown_companies = companies[:6]
+        for hit in shown_companies:
+            entry = _entry_lines(hit)
+            if not entry:
+                continue
+            entry[0] = f"**{entry[0]}**"
+            lines.extend(entry)
+            lines.append("")
+        if len(companies) > 6:
+            lines.append(f"还有 {len(companies) - 6} 家")
+            lines.append("")
+        elements.append({"tag": "markdown", "content": "\n".join(lines).strip()})
+    elements.append({"tag": "hr"})
+    elements.append(
+        {
+            "tag": "markdown",
+            "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+        }
+    )
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "blue",
+            "title": {"tag": "plain_text", "content": "海外联动"},
+            "subtitle": {"tag": "plain_text", "content": title[:40]},
+        },
+        "body": {"elements": elements},
+    }
 
 
 def send_feishu_text(*, open_id: str, text: str) -> dict[str, Any]:
@@ -1004,6 +1177,17 @@ def send_feishu_text(*, open_id: str, text: str) -> dict[str, Any]:
         receive_id_type="open_id",
         msg_type="text",
         content={"text": text},
+    )
+
+
+def send_feishu_card(*, open_id: str, card: dict[str, Any]) -> dict[str, Any]:
+    from .agent import feishu_api
+
+    return feishu_api.send_message(
+        receive_id=open_id,
+        receive_id_type="open_id",
+        msg_type="interactive",
+        content=card,
     )
 
 
@@ -1071,6 +1255,7 @@ def notify_compare(
     if con is not None and _notify_state(con, slug) == fingerprint:
         return {"status": "skipped", "reason": "unchanged", "fingerprint": fingerprint}
     text = render_notify_text(compare, slug=slug, period_label=period_label)
+    card = render_notify_card(compare, slug=slug, period_label=period_label) if card_enabled() else None
     if not text:
         return {"status": "skipped", "reason": "empty"}
     oids = notify_open_ids()
@@ -1078,10 +1263,20 @@ def notify_compare(
     errors: list[str] = []
     for oid in oids:
         try:
-            send_feishu_text(open_id=oid, text=text)
+            if card:
+                send_feishu_card(open_id=oid, card=card)
+            else:
+                send_feishu_text(open_id=oid, text=text)
             sent.append(oid)
         except Exception as e:
             _log.warning("crm_dept_notify feishu failed open_id=%s: %s", oid, e)
+            if card:
+                try:
+                    send_feishu_text(open_id=oid, text=text)
+                    sent.append(oid)
+                    continue
+                except Exception as e2:
+                    e = e2
             errors.append(f"{oid}:{str(e)[:120]}")
     payload = {
         "recipients": sent,

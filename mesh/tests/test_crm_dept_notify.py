@@ -12,6 +12,7 @@ from app import crm_dept_notify as mod
 @pytest.fixture(autouse=True)
 def _no_live_direction_llm(monkeypatch):
     monkeypatch.setenv("MESH_CRM_DEPT_DIRECTION_LLM", "0")
+    monkeypatch.setenv("MESH_CRM_DEPT_CARD", "0")
 
 
 def _con():
@@ -182,7 +183,8 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "人 · 韩乾源" in text and "两边都谈过" in text
+    assert "韩乾源" in text and "两边都谈过" in text and "值得继续跟" in text
+    assert "人 ·" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
     assert "未见公司" not in text and "商业化" not in text
 
@@ -446,6 +448,36 @@ def test_feishu_only_lists_two_sided_contact():
     assert "两边都谈过" in text
 
 
+def test_notify_layout_keeps_one_person_per_block():
+    compare = {
+        "teams": {
+            "Global Partnership 团队": {
+                "mentioned": [
+                    {
+                        "crm_kind": "person",
+                        "crm_name": "Yu Su",
+                        "sector": "AI应用/Agent",
+                        "headline": "Co-Founder and CEO at NeoCognition; Associate Professor at OSU",
+                        "last_touched": "2026-09-20",
+                        "touched": True,
+                        "our_side": ["连冉"],
+                        "overseas": "在朋友家 party 认识。后面是很长的履历，不应该出现在推送里。 · 复盘 2026-09-21",
+                    }
+                ]
+            }
+        }
+    }
+    text = mod.render_notify_text(compare, slug="2026-12-02", period_label="2026.12.2")
+    assert "Global Partnership\n" in text
+    assert "Yu Su\n连冉谈过 · AI应用 · NeoCognition\nCRM 9月20日 · 在朋友家 party 认识" in text
+    assert "后面是很长的履历" not in text
+    assert "人 ·" not in text and "San Francisco" not in text
+    card = mod.render_notify_card(compare, slug="2026-12-02", period_label="2026.12.2")
+    assert card["header"]["title"]["content"] == "海外联动"
+    body = card["body"]["elements"][2]["content"]
+    assert "**Yu Su**" in body and "后面是很长的履历" not in body
+
+
 def test_interaction_names_count_as_contact():
     con = _con()
     con.execute("UPDATE crm_people SET last_touched='' WHERE notion_id='p1'")
@@ -470,7 +502,7 @@ def test_interaction_names_count_as_contact():
     hit = out["teams"]["编辑部"]["mentioned"][0]
     assert hit["crm_name"] == "韩乾源" and hit["touched"] is True
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "人 · 韩乾源" in text
+    assert "韩乾源" in text and "人 ·" not in text
 
 
 def test_our_side_is_recorded_not_matched():
@@ -486,7 +518,7 @@ def test_our_side_is_recorded_not_matched():
     assert edit["mentioned"][0]["our_side"] == ["连冉"]
     assert all(g["name"] != "连冉" for g in edit["missing"])
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "连冉谈过" in text and "人 · 韩乾源" in text
+    assert "连冉谈过" in text and "韩乾源" in text and "人 ·" not in text
 
 
 def test_published_and_event_archive_are_out_of_scope():
