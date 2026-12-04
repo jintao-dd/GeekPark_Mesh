@@ -12,6 +12,7 @@ from app import crm_dept_notify as mod
 @pytest.fixture(autouse=True)
 def _no_live_direction_llm(monkeypatch):
     monkeypatch.setenv("MESH_CRM_DEPT_DIRECTION_LLM", "0")
+    monkeypatch.setenv("MESH_CRM_DEPT_COPY_LLM", "0")
     monkeypatch.setenv("MESH_CRM_DEPT_CARD", "0")
 
 
@@ -187,7 +188,7 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "韩乾源" in text and "也在对接" in text and "值得继续跟" in text
+    assert "韩乾源" in text and "给同事" in text and "给思琪" in text and "值得继续跟" in text
     assert "编辑部见了韩乾源" in text
     assert "人 ·" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
@@ -447,7 +448,7 @@ def test_feishu_only_lists_two_sided_contact():
         h["crm_name"] == "韩乾源" and h["touched"] is False for h in edit["mentioned"]
     )
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "李四" in text and "继续跟" in text and "也在对接" in text
+    assert "李四" in text and "继续跟" in text and "给思琪" in text
     assert "周明" not in text and "破壳创智" not in text
     assert "韩乾源" not in text and "腾讯" not in text and "未见公司" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
@@ -469,7 +470,7 @@ def test_notify_layout_states_both_sides():
                             "verdict": "在朋友家 party 认识。公司已出隐身，正在看内容合作。",
                             "scenario": "内容合作",
                             "reviewed": "2026-09-21",
-                            "body": "4 月 $40M 种子轮，产品还在早期。",
+                            "body": "4 月 $40M 种子轮，产品还在早期。\n| 09-22 | 找合适时机请他参加闭门 panel | 待完成 |\n资料 https://example.com/yu",
                         },
                     }
                 ]
@@ -477,15 +478,38 @@ def test_notify_layout_states_both_sides():
         }
     }
     text = mod.render_notify_text(compare, slug="2026-12-02", period_label="2026.12.2")
-    assert "连冉近期在和Yu Su沟通：" in text
+    assert "给同事" in text and "给思琪" in text
     assert "想约一次深访" in text
-    assert "思琪也在对接，9月21日的进展：" in text
+    assert "思琪 9月21日" in text
     assert "公司已出隐身" in text and "4 月 $40M 种子轮" in text
-    assert "人 ·" not in text
+    assert "待完成" in text and "https://example.com/yu" in text
+    assert "| 09-22 |" not in text and "人 ·" not in text
     card = mod.render_notify_card(compare, slug="2026-12-02", period_label="2026.12.2")
     assert card["header"]["title"]["content"] == "海外联动"
     body = card["body"]["elements"][2]["content"]
-    assert "**Yu Su**" in body and "想约一次深访" in body and "4 月 $40M 种子轮" in body
+    assert "**Yu Su**" in body and "想约一次深访" in body and "https://example.com/yu" in body
+
+
+def test_company_mention_links_the_one_person_in_crm():
+    con = _con()
+    con.execute("UPDATE crm_people SET company_names='破壳创智' WHERE notion_id='p1'")
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','试点','2026-11-02','否','2026-11-02')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'商业化','["破壳创智"]','这周在跟破壳创智谈试点','weekly',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    hit = out["teams"]["商业化"]["mentioned"][0]
+    assert hit["crm_name"] == "破壳创智"
+    assert hit["related_person"] == "韩乾源"
+    text = mod.render_notify_text(out, slug="s", period_label="s")
+    assert "破壳创智" in text and "韩乾源" in text and "试点" in text
+    assert "给同事" in text and "给思琪" in text
 
 
 def test_interaction_names_count_as_contact():
@@ -532,8 +556,8 @@ def test_our_side_is_recorded_not_matched():
     assert edit["mentioned"][0]["our_side"] == ["连冉"]
     assert all(g["name"] != "连冉" for g in edit["missing"])
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "连冉近期在和韩乾源沟通：" in text and "想约一篇稿" in text
-    assert "思琪也在对接" in text and "值得继续跟" in text
+    assert "给同事" in text and "想约一篇稿" in text
+    assert "给思琪" in text and "值得继续跟" in text and "连冉" in text
 
 
 def test_published_and_event_archive_are_out_of_scope():

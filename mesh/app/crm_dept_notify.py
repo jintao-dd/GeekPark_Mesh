@@ -31,7 +31,7 @@ _COMPARE_STYPES = frozenset({"T1", "T3", "T4", "T6", "T8", "T10"})
 _DIRECTION_MODEL = "anthropic/claude-opus-5.5"
 
 
-def _direction_call(system: str, user: str) -> dict:
+def _direction_call(system: str, user: str, max_tokens: int = 1200) -> dict:
     """方向判断单独走指定模型和密钥，不占用全局语义模型。"""
     key = (os.environ.get("MESH_CRM_DEPT_LLM_API_KEY") or "").strip()
     model = (os.environ.get("MESH_CRM_DEPT_LLM_MODEL") or _DIRECTION_MODEL).strip()
@@ -50,7 +50,7 @@ def _direction_call(system: str, user: str) -> dict:
     provider.model = model
     provider.base = base
     provider.force_disable_thinking = True
-    detail = provider.complete_detail(system, user, max_tokens=1200, task="semantic")
+    detail = provider.complete_detail(system, user, max_tokens=max_tokens, task="semantic")
     text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
     if not text:
         provider.force_disable_thinking = False
@@ -67,8 +67,25 @@ watch=true 时，conditions 只写原文里出现过的方向或赛道词，2 �
 只输出 JSON：{"watch":false,"conditions":[]} 或 {"watch":true,"conditions":["原文里的方向词"]}。"""
 
 
+_COPY_SYSTEM = """你在给同一个人写两份飞书备忘，一份给国内正在跟进的同事，一份给思琪。两边要能对上同一件事。
+只根据材料，不要编造人物、日期、下一步或链接。
+表格改成句子，写明日期、当时的下一步、完成了没有。被覆盖的旧判断用一句话说明后来改成了什么。英文备忘译成中文，公司名和人名可以保留原文。
+材料里出现的 http 链接必须原样放进 links，一个都不要改。
+部门材料是这周的安排。CRM 用材料里的复盘日期，不要说成这周。
+给同事的一份：先让他看见思琪的进展。给他自己的安排只留一两句。
+给思琪的一份：先让她看见国内这周在做什么。她自己的记录更短，用来对日期和下一步。
+没有还没做完的下一步时，handoff 写「两边都接触过，目前没有新的下一步。」
+只输出 JSON：
+{"title_dept":"","title_crm":"","dept_this_week":"","crm_for_dept":"","dept_for_crm":"","crm_own":"","handoff_dept":"","handoff_crm":"","links":[]}"""
+
+
 def enabled() -> bool:
     raw = (os.environ.get("MESH_CRM_DEPT_NOTIFY") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def copy_llm_enabled() -> bool:
+    raw = (os.environ.get("MESH_CRM_DEPT_COPY_LLM") or "1").strip().lower()
     return raw not in ("0", "false", "no", "off")
 
 
@@ -706,7 +723,7 @@ def _take_progress(con, hit: dict) -> dict:
             try:
                 from .notion_crm import page_timeline_text
 
-                body = _plain_progress(page_timeline_text(con, nid, max_chars=700))
+                body = _plain_progress(page_timeline_text(con, nid, max_chars=2400), 2000)
             except Exception:
                 body = ""
         prospect = str(take.get("is_prospect") or "").strip()
@@ -913,6 +930,16 @@ def compare_issue_items(
                 progress = _take_progress(con, hit)
                 note = _overseas_text(progress)
                 matter = _matter_excerpt(text, str(hit.get("crm_name") or name))
+                link_name = str(hit.get("crm_name") or name)
+                urls = _find_urls("\n".join([
+                    matter,
+                    note,
+                    str(progress.get("body") or ""),
+                    str(progress.get("verdict") or ""),
+                ]))
+                for url in _interaction_links(con, link_name):
+                    if url not in urls:
+                        urls.append(url)
                 bucket["mentioned"].append(
                     {
                         **hit,
@@ -922,6 +949,7 @@ def compare_issue_items(
                         "overseas": note,
                         "progress": progress,
                         "dept_matter": matter,
+                        "links": urls,
                         "_matters": [matter] if matter else [],
                         "touched": bool(hit.get("touched")) or bool(note),
                         "our_side": list(ours),
@@ -969,6 +997,7 @@ def compare_issue_items(
             bucket["_sectors"],
             already_mentioned=hit_names | hit_crm,
         )
+        _link_company_to_one_person(con, bucket["mentioned"])
         mentioned = bucket["mentioned"][:30]
         directions = bucket["directions"][:8]
         missing = list(missing_uniq.values())[:20]
@@ -1138,29 +1167,262 @@ def _in_brief(hit: dict) -> bool:
     return bool(matter) and bool(_progress_detail(hit))
 
 
-def _brief_lines(hit: dict) -> list[str]:
+def _find_urls(text: str) -> list[str]:
+    found: list[str] = []
+    for raw in re.findall(r"https?://[^\s<>\]\)\"']+", text or ""):
+        url = raw.rstrip(".,;，。、）)")
+        if url and url not in found:
+            found.append(url)
+    return found
+
+
+def _interaction_links(con, name: str) -> list[str]:
+    target = (name or "").strip()
+    if len(target) < 2:
+        return []
+    rows = _rows(
+        con,
+        "SELECT title, people_names, output_link FROM crm_interactions WHERE "
+        + _ci("people_names")
+        + " OR "
+        + _ci("title")
+        + " OR "
+        + _ci("output_link"),
+        (_like(target), _like(target), _like(target)),
+    )
+    urls: list[str] = []
+    for row in rows:
+        blob = " ".join(str(row.get(key) or "") for key in ("title", "people_names", "output_link"))
+        if target.casefold() not in blob.casefold():
+            continue
+        for url in _find_urls(blob):
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
+def _link_company_to_one_person(con, mentioned: list[dict]) -> None:
+    """部门只点了公司名，思琪对接的是该公司里恰好一位有进展的人，就把两边连上。"""
+    known = {
+        str(h.get("crm_name") or "").casefold()
+        for h in mentioned
+        if h.get("crm_kind") == "person"
+    }
+    for hit in mentioned:
+        if hit.get("crm_kind") == "person" or _progress_detail(hit):
+            continue
+        company = str(hit.get("crm_name") or "").strip()
+        if len(company) < 2:
+            continue
+        forms = _name_forms(company)
+        rows = _rows(
+            con,
+            """SELECT display_name, company_names, last_touched FROM crm_people
+               WHERE """
+            + _ci("company_names")
+            + " ORDER BY COALESCE(last_touched,'') DESC LIMIT 12",
+            (_like(company),),
+        )
+        found: list[tuple[str, dict]] = []
+        for row in rows:
+            if not (forms & _name_forms(str(row.get("company_names") or ""))):
+                continue
+            person = str(row.get("display_name") or "").strip()
+            if not person or person.casefold() in known:
+                continue
+            progress = _take_progress(con, {"crm_kind": "person", "crm_name": person})
+            if not progress:
+                continue
+            found.append((person, progress))
+            if len(found) > 1:
+                break
+        if len(found) != 1:
+            continue
+        person, progress = found[0]
+        hit["related_person"] = person
+        hit["progress"] = progress
+        hit["overseas"] = _overseas_text(progress)
+        hit["touched"] = True
+
+
+def _salient_lines(body: str) -> list[str]:
+    """表格、旧判断、英文备忘收成句子，链接留在原句里。"""
+    out: list[str] = []
+    for raw in (body or "").splitlines():
+        line = raw.strip()
+        if not line or line in {"---"} or line.lower() == "跟进记录 log":
+            continue
+        if line.startswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            cells = [c for c in cells if c and not re.fullmatch(r"[-: ]+", c)]
+            if not cells or any(c in {"日期", "当时的 next step", "上一条完成了吗", "新的 next step / 状态"} for c in cells):
+                continue
+            line = "，".join(cells[:4])
+        keep = bool(re.search(r"https?://", line) or re.search(r"[\u4e00-\u9fff]", line))
+        keep = keep or bool(re.search(r"next step|superseded", line, re.I))
+        if not keep:
+            continue
+        if len(line) > 220 and not re.search(r"https?://", line):
+            line = line[:219].rstrip() + "…"
+        if line not in out:
+            out.append(line)
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _hit_urls(hit: dict) -> list[str]:
+    urls = [str(u).strip() for u in (hit.get("links") or []) if str(u).strip()]
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    blob = "\n".join([
+        str(hit.get("dept_matter") or ""),
+        str((progress or {}).get("verdict") or ""),
+        str((progress or {}).get("scenario") or ""),
+        str((progress or {}).get("body") or ""),
+    ])
+    for url in _find_urls(blob):
+        if url not in urls:
+            urls.append(url)
+    return urls
+
+
+def _fallback_copy(hit: dict, team: str) -> dict[str, Any]:
+    name = str(hit.get("crm_name") or "").strip()
+    team_label = _team_label(team)
+    who = _who_talked(hit) or team_label or "部门"
+    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip() or f"材料里提到了{name}"
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
+    crm_who = _crm_who(progress or {})
+    related = str(hit.get("related_person") or "").strip()
+    if related:
+        matter = f"在谈{name}，思琪对接的是其中的{related}。{matter}"
+    crm_bits: list[str] = []
+    for key in ("verdict", "scenario"):
+        val = str((progress or {}).get(key) or "").strip()
+        if val and val not in crm_bits:
+            crm_bits.append(val)
+    for line in _salient_lines(str((progress or {}).get("body") or "")):
+        if line not in crm_bits:
+            crm_bits.append(line)
+    crm_text = "\n".join(crm_bits).strip()
+    blob = matter + "\n" + crm_text
+    has_next = bool(re.search(r"下一步|Next step|尚未|待完成", blob, re.I))
+    if has_next:
+        handoff_dept = f"你这周的安排，和{crm_who}还没做完的下一步，见面时可以对一下。"
+        handoff_crm = f"{who}这周也在推进，可以和他们对一下你还没做完的下一步。"
+    else:
+        handoff_dept = "两边都接触过，目前没有新的下一步。"
+        handoff_crm = "两边都接触过，目前没有新的下一步。"
+    return {
+        "title_dept": f"你这周在跟{name}，{crm_who}也有进展",
+        "title_crm": f"{who}这周也在跟{name}",
+        "dept_this_week": matter,
+        "crm_for_dept": crm_text,
+        "dept_for_crm": matter,
+        "crm_own": crm_text,
+        "handoff_dept": handoff_dept,
+        "handoff_crm": handoff_crm,
+        "links": _hit_urls(hit),
+        "reviewed_label": reviewed,
+        "crm_who": crm_who,
+        "who": who,
+    }
+
+
+def _copy_for(hit: dict, team: str) -> dict[str, Any]:
+    cached = hit.get("_copy")
+    if isinstance(cached, dict):
+        return cached
+    base = _fallback_copy(hit, team)
+    if not copy_llm_enabled():
+        hit["_copy"] = base
+        return base
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    user = "\n".join([
+        f"团队：{_team_label(team)}",
+        f"对象：{hit.get('crm_name') or ''}",
+        f"我方同事：{_who_talked(hit) or '未写明'}",
+        f"部门材料：{hit.get('dept_matter') or hit.get('quote') or ''}",
+        f"若部门谈的是公司，思琪对接的人：{hit.get('related_person') or '无'}",
+        f"CRM 负责人：{(progress or {}).get('owner') or '思琪'}",
+        f"复盘日期：{(progress or {}).get('reviewed') or ''}",
+        f"判断：{(progress or {}).get('verdict') or ''}",
+        f"场景：{(progress or {}).get('scenario') or ''}",
+        "正文：",
+        str((progress or {}).get("body") or ""),
+        "链接：",
+        "\n".join(base.get("links") or []),
+    ])[:6000]
+    try:
+        data = _direction_call(_COPY_SYSTEM, user, max_tokens=1800)
+    except Exception:
+        _log.warning("crm dept copy llm failed", exc_info=True)
+        data = {}
+    merged = dict(base)
+    if isinstance(data, dict):
+        for key in (
+            "title_dept", "title_crm", "dept_this_week", "crm_for_dept",
+            "dept_for_crm", "crm_own", "handoff_dept", "handoff_crm",
+        ):
+            val = str(data.get(key) or "").strip()
+            if val:
+                merged[key] = val
+        model_urls = [str(u).strip() for u in (data.get("links") or []) if str(u).strip()]
+        model_urls.extend(_find_urls(json.dumps(data, ensure_ascii=False)))
+        links = list(base.get("links") or [])
+        for url in model_urls:
+            if url not in links:
+                links.append(url)
+        merged["links"] = links
+    hit["_copy"] = merged
+    return merged
+
+
+def _brief_lines(hit: dict, team: str = "") -> list[str]:
     name = str(hit.get("crm_name") or "").strip()
     if not name:
         return []
     if "dept_matter" not in hit and "progress" not in hit:
         return [name]
-    who = _who_talked(hit)
-    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
-    lines = [name, ""]
-    if who:
-        lines.append(f"{who}近期在和{name}沟通：")
-    else:
-        lines.append(f"部门近期在和{name}沟通：")
-    if matter:
-        lines.append(matter)
-    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
-    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
-    head = f"{_crm_who(progress or {})}也在对接"
-    if reviewed:
-        head += f"，{reviewed}的进展"
-    lines.extend(["", head + "："])
-    lines.extend(_progress_detail(hit))
-    return lines
+    copy = _copy_for(hit, team)
+    reviewed = str(copy.get("reviewed_label") or "")
+    crm_who = str(copy.get("crm_who") or "思琪")
+    crm_head = f"{crm_who} {reviewed}".strip()
+    who = str(copy.get("who") or _team_label(team) or "部门")
+    own_head = f"你 {reviewed} 的记录".strip() if reviewed else "你的记录"
+    lines = [
+        name,
+        str(copy.get("title_dept") or ""),
+        "",
+        "给同事",
+        "你这周",
+        str(copy.get("dept_this_week") or ""),
+        "",
+        crm_head,
+        str(copy.get("crm_for_dept") or ""),
+    ]
+    links = [str(u) for u in (copy.get("links") or []) if str(u).strip()]
+    if links:
+        lines.extend(["", "链接", *links])
+    lines.extend([
+        "",
+        "可以接上",
+        str(copy.get("handoff_dept") or ""),
+        "",
+        "给思琪",
+        str(copy.get("title_crm") or ""),
+        "",
+        f"{who}这周",
+        str(copy.get("dept_for_crm") or ""),
+        "",
+        own_head,
+        str(copy.get("crm_own") or ""),
+    ])
+    if links:
+        lines.extend(["", "链接", *links])
+    lines.extend(["", "可以接上", str(copy.get("handoff_crm") or "")])
+    return [line for line in lines if line is not None]
 
 
 def _linked_mentioned(block: dict) -> list[dict]:
@@ -1192,9 +1454,9 @@ def _count_phrase(people_n: int, company_n: int) -> str:
     return "、".join(bits)
 
 
-def _append_entries(lines: list[str], hits: list[dict], *, limit: int, more: str) -> None:
+def _append_entries(lines: list[str], hits: list[dict], *, team: str, limit: int, more: str) -> None:
     for hit in hits[:limit]:
-        lines.extend(_brief_lines(hit))
+        lines.extend(_brief_lines(hit, team))
         lines.append("")
     if len(hits) > limit:
         lines.append(f"还有 {len(hits) - limit} {more}")
@@ -1214,16 +1476,16 @@ def render_notify_text(
     title = period_label or slug
     lines = [
         f"海外联动  {title}",
-        f"{_count_phrase(people_n, company_n)}。部门近期在谈的事，和思琪这边已经走到的进展。",
+        f"{_count_phrase(people_n, company_n)}。每个人两份，先发你看。确认后再分别推给同事和思琪。",
         "",
     ]
     for team, people, companies in blocks:
         lines.append(_team_label(team))
         lines.append("")
-        _append_entries(lines, people, limit=8, more="人")
-        _append_entries(lines, companies, limit=6, more="家")
+        _append_entries(lines, people, team=team, limit=8, more="人")
+        _append_entries(lines, companies, team=team, limit=6, more="家")
     lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
-    return _clip_lines(lines, limit=8000)
+    return _clip_lines(lines, limit=14000)
 
 
 def card_enabled() -> bool:
@@ -1245,7 +1507,7 @@ def render_notify_card(
     elements: list[dict[str, Any]] = [
         {
             "tag": "markdown",
-            "content": f"{_count_phrase(people_n, company_n)}。先是部门近期在谈的事，接着是思琪这边走到的进展。",
+            "content": f"{_count_phrase(people_n, company_n)}。每个人两份，先发你看。确认后再分别推给同事和思琪。",
         }
     ]
     for team, people, companies in blocks:
@@ -1253,7 +1515,7 @@ def render_notify_card(
         lines = [f"**{_team_label(team)}**", ""]
         shown_people = people[:8]
         for hit in shown_people:
-            entry = _brief_lines(hit)
+            entry = _brief_lines(hit, team)
             if not entry:
                 continue
             entry[0] = f"**{entry[0]}**"
@@ -1264,7 +1526,7 @@ def render_notify_card(
             lines.append("")
         shown_companies = companies[:6]
         for hit in shown_companies:
-            entry = _brief_lines(hit)
+            entry = _brief_lines(hit, team)
             if not entry:
                 continue
             entry[0] = f"**{entry[0]}**"

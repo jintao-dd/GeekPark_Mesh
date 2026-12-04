@@ -326,9 +326,19 @@ def resolve_database_id(page_or_db_id: str) -> tuple[str, str]:
 
 
 def _rich_text(items: list | None) -> str:
+    """正文只留 plain_text 时，点在字上的链接会丢。地址跟在可见文字后面。"""
     if not items:
         return ""
-    return "".join((it or {}).get("plain_text") or "" for it in items).strip()
+    parts: list[str] = []
+    for it in items:
+        it = it or {}
+        text = str(it.get("plain_text") or "")
+        href = str(it.get("href") or "").strip()
+        if text:
+            parts.append(text)
+        if href and href not in text:
+            parts.append((" " if parts else "") + href)
+    return "".join(parts).strip()
 
 
 def _prop_plain(prop: dict | None) -> str:
