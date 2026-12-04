@@ -1918,37 +1918,68 @@ def _action_key(line: str) -> str:
     return (found.group(0) if found else re.sub(r"\s+", "", line)[:24]).casefold()
 
 
-def _valuable_notes(records: list[dict]) -> list[str]:
-    """只要还没做完的下一步和当前这一条判断。过时结论、重复跟进、履历不放。"""
-    notes: list[str] = []
+def _fact_day(line: str, fallback: str) -> str:
+    found = re.search(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", line or "")
+    if found:
+        return _short_day(f"{found.group(1)}-{int(found.group(2)):02d}-{int(found.group(3)):02d}")
+    found = re.search(r"(?<!\d)(\d{1,2})[-/.](\d{1,2})(?!\d)", line or "")
+    if found:
+        month, day = int(found.group(1)), int(found.group(2))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{month}月{day}日"
+    return fallback
+
+
+def _fact_kind(line: str) -> str:
+    if re.search(r"尚未|待完成|还没|未落地|未实际|未发生", line or ""):
+        return "open"
+    if re.search(r"领投|想对接|重点引子", line or ""):
+        return "background"
+    return "judgment"
+
+
+def _valuable_notes(records: list[dict]) -> list[dict]:
+    """每条事实带着自己的日期。只有原文写了没做完，才标成还没做完。"""
+    notes: list[dict] = []
     seen: set[str] = set()
 
-    def add(line: str) -> None:
-        line = re.sub(r"\s+", " ", (line or "")).strip(" ·")
-        if len(line) < 4 or _STALE.search(line):
+    def add(line: str, day: str) -> None:
+        text = _plain_action(line)
+        if len(text) < 4 or _STALE.search(text):
             return
-        key = _action_key(line)
+        if not re.search(r"[\u4e00-\u9fff]", text):
+            return
+        if re.search(r"next steps?\b", text, re.I) and len(re.findall(r"[\u4e00-\u9fff]", text)) < 4:
+            return
+        key = _action_key(text)
+        kind = _fact_kind(line + text)
         if key in seen:
+            prev = next(item for item in notes if item["key"] == key)
+            if kind == "open" and prev["kind"] != "open":
+                prev["text"] = text[:180]
+                prev["kind"] = "open"
+                prev["day"] = _fact_day(line, day)
             return
         seen.add(key)
-        notes.append(line[:220])
+        notes.append({"key": key, "text": text[:180], "kind": kind, "day": _fact_day(line, day)})
 
     for row in records:
+        day = _short_day(str(row.get("reviewed") or ""))
         verdict = str(row.get("verdict") or "").strip()
-        clauses = [p.strip(" ·") for p in re.split(r"[。\n；;]", verdict) if p.strip()]
+        clauses = [p.strip(" ·") for p in re.split(r"[。\n]", verdict) if p.strip()]
         if verdict and len(verdict) <= 80 and re.search(
-            r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|尚未|待完成", verdict
+            r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|领投|想对接", verdict
         ):
-            add(verdict)
+            add(verdict, day)
         else:
             for clause in clauses:
-                if _OPEN_ACT.search(clause):
-                    add(clause)
+                if _OPEN_ACT.search(clause) or re.search(r"领投|想对接|重点引子", clause):
+                    add(clause, day)
         for line in _record_lines(str(row.get("body") or "")):
-            if re.search(r"✅", line):
+            if re.search(r"✅", line) or _STALE.search(line):
                 continue
-            if _OPEN_ACT.search(line):
-                add(line)
+            if _OPEN_ACT.search(line) or re.search(r"领投|想对接|重点引子", line):
+                add(line, day)
     return notes
 
 
@@ -1958,7 +1989,7 @@ def _value_block(hit: dict) -> dict[str, Any] | None:
     records = _progress_records(progress or {})
     urls = _hit_urls(hit)
     notes = _valuable_notes(records)
-    if not urls and (not notes or all(_crm_is_thin(line, []) for line in notes)):
+    if not urls and (not notes or all(_crm_is_thin(item["text"], []) for item in notes)):
         return None
     crm_name = str(hit.get("crm_name") or "").strip()
     related = str(hit.get("related_person") or "").strip()
@@ -1972,14 +2003,10 @@ def _value_block(hit: dict) -> dict[str, Any] | None:
         title = f"{cn} · {crm_name}"
     else:
         title = crm_name
-    reviewed = ""
-    if records:
-        reviewed = _short_day(str(records[0].get("reviewed") or ""))
-    stamped = [f"思琪{reviewed}"] if reviewed else []
     return {
         "title": title,
         "dept": _dept_clause(hit),
-        "notes": stamped + notes,
+        "facts": notes,
         "urls": urls,
     }
 
@@ -2026,13 +2053,15 @@ def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
         lines.append(f"**{block['title']}**")
         if block["dept"]:
             lines.append(block["dept"].rstrip("。") + "。")
-        actions = _collapse_actions(block["notes"])
-        date = next((note for note in block["notes"] if note.startswith("思琪")), "")
-        if len(actions) == 1:
-            lines.append(f"{date}还没做完：{actions[0]}。")
-        elif actions:
-            lines.append(f"{date}还没做完：")
-            lines.extend(f"· {item}。" for item in actions)
+        for fact in block["facts"]:
+            day = str(fact.get("day") or "")
+            text = str(fact.get("text") or "").rstrip("。")
+            if fact.get("kind") == "open":
+                lines.append(f"思琪{day}还没做完：{text}。")
+            elif fact.get("kind") == "background":
+                lines.append(f"思琪{day}：{text}。")
+            else:
+                lines.append(f"思琪{day}的判断：{text}。")
         lines.extend(block["urls"])
         lines.append("")
     return lines
