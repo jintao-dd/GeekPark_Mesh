@@ -651,55 +651,132 @@ def _subjects_for_sector(con, sector: str, *, skip: set[str]) -> list[dict]:
     return out
 
 
-def _overseas_note(con, hit: dict) -> str:
-    """命中的人/公司，补海外 Takes 判断。"""
+def _plain_progress(text: str, limit: int = 420) -> str:
+    lines: list[str] = []
+    for line in (text or "").splitlines():
+        line = re.sub(r"^#+\s*", "", line).strip()
+        if not line or line == "---":
+            continue
+        lines.append(line)
+    body = "\n".join(lines).strip()
+    if len(body) > limit:
+        body = body[: limit - 1].rstrip() + "…"
+    return body
+
+
+def _take_candidates(con, hit: dict) -> list[dict]:
     name = str(hit.get("crm_name") or "").strip()
     if len(name) < 2:
-        return ""
+        return []
     if hit.get("crm_kind") == "person":
-        takes = _rows(
-            con,
-            """SELECT name, verdict, scenario, last_reviewed, is_prospect, person_names
-               FROM crm_takes
-               WHERE """
-            + _ci("person_names")
-            + " OR "
-            + _ci("name")
-            + " ORDER BY COALESCE(last_reviewed, '') DESC LIMIT 8",
-            (_like(name), _like(name)),
-        )
+        where = _ci("person_names") + " OR " + _ci("name")
+        params = (_like(name), _like(name))
     else:
-        takes = _rows(
-            con,
-            """SELECT name, verdict, scenario, last_reviewed, is_prospect, person_names
-               FROM crm_takes
-               WHERE """
-            + _ci("name")
-            + " OR "
-            + _ci("scenario")
-            + " OR "
-            + _ci("verdict")
-            + " ORDER BY COALESCE(last_reviewed, '') DESC LIMIT 8",
-            (_like(name), _like(name), _like(name)),
-        )
-    for take in takes:
+        where = _ci("name") + " OR " + _ci("scenario") + " OR " + _ci("verdict")
+        params = (_like(name), _like(name), _like(name))
+    order = " ORDER BY COALESCE(last_reviewed, '') DESC LIMIT 8"
+    full = (
+        "SELECT notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, owner "
+        "FROM crm_takes WHERE " + where + order
+    )
+    base = (
+        "SELECT notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect "
+        "FROM crm_takes WHERE " + where + order
+    )
+    try:
+        return [dict(r) for r in con.execute(full, params).fetchall()]
+    except Exception:
+        return _rows(con, base, params)
+
+
+def _take_progress(con, hit: dict) -> dict:
+    """思琪这边的对接进展：判断、场景，以及 Take 正文。"""
+    name = str(hit.get("crm_name") or "").strip()
+    if len(name) < 2:
+        return {}
+    for take in _take_candidates(con, hit):
         pieces: list[str] = []
         for key in ("name", "person_names", "scenario"):
             pieces.extend(_name_pieces(str(take.get(key) or "")))
         if name.casefold() not in {p.casefold() for p in pieces}:
             continue
-        verdict = str(take.get("verdict") or "").strip()
-        scenario = str(take.get("scenario") or "").strip()
-        reviewed = str(take.get("last_reviewed") or "")[:10]
+        body = ""
+        nid = str(take.get("notion_id") or "").strip()
+        if nid:
+            try:
+                from .notion_crm import page_timeline_text
+
+                body = _plain_progress(page_timeline_text(con, nid, max_chars=700))
+            except Exception:
+                body = ""
         prospect = str(take.get("is_prospect") or "").strip()
-        bits = [x for x in (verdict, scenario) if x]
-        line = "；".join(bits)[:180]
-        if prospect and prospect.lower() not in ("0", "false", "no", "否"):
-            line = (line + " · 潜在对象").strip(" ·")
-        if reviewed:
-            line = (line + f" · 复盘 {reviewed}").strip(" ·")
-        return line[:240]
-    return ""
+        return {
+            "owner": str(take.get("owner") or "").strip(),
+            "verdict": str(take.get("verdict") or "").strip(),
+            "scenario": str(take.get("scenario") or "").strip(),
+            "reviewed": str(take.get("last_reviewed") or "")[:10],
+            "body": body,
+            "prospect": prospect.lower() not in ("", "0", "false", "no", "否"),
+        }
+    return {}
+
+
+def _overseas_text(progress: dict) -> str:
+    if not progress:
+        return ""
+    bits = [str(progress.get("verdict") or "").strip(), str(progress.get("scenario") or "").strip()]
+    line = "；".join(x for x in bits if x)
+    if progress.get("prospect"):
+        line = (line + " · 潜在对象").strip(" ·")
+    reviewed = str(progress.get("reviewed") or "")[:10]
+    if reviewed:
+        line = (line + f" · 复盘 {reviewed}").strip(" ·")
+    return line[:240]
+
+
+def _matter_excerpt(text: str, name: str, limit: int = 320) -> str:
+    """从部门材料里抽出在谈这个人的那几句，而不是整篇周报。"""
+    raw = (text or "").strip()
+    target = (name or "").strip()
+    if len(raw) < 2 or len(target) < 2:
+        return ""
+    sentences: list[str] = []
+    for chunk in re.split(r"[\n]+", raw):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        sentences.extend(part.strip() for part in re.split(r"(?<=[。！？])", chunk) if part.strip())
+    picked = [s for s in sentences if target.casefold() in s.casefold()]
+    narrowed: list[str] = []
+    for sentence in picked:
+        if len(sentence) <= 120:
+            narrowed.append(sentence)
+            continue
+        parts = [p.strip() for p in re.split(r"[，,；;]", sentence) if p.strip()]
+        hit = [p for p in parts if target.casefold() in p.casefold()]
+        narrowed.append("，".join(hit) if hit and len(hit) < len(parts) else sentence)
+    picked = narrowed
+    if not picked:
+        idx = raw.casefold().find(target.casefold())
+        if idx < 0:
+            return ""
+        picked = [raw[max(0, idx - 40): idx + len(target) + 160].strip()]
+    body = "\n".join(picked)
+    body = re.sub(r"[ \t]+", " ", body).strip()
+    if len(body) > limit:
+        body = body[: limit - 1].rstrip() + "…"
+    return body
+
+
+def _remember_matter(prev: dict, text: str, name: str) -> None:
+    extra = _matter_excerpt(text, name)
+    if not extra:
+        return
+    matters = prev.setdefault("_matters", [])
+    if extra in matters:
+        return
+    matters.append(extra)
+    prev["dept_matter"] = "\n".join(matters)[:700]
 
 
 def _recent_takes(con, since_day: str) -> list[dict]:
@@ -830,9 +907,12 @@ def compare_issue_items(
                         for person in ours:
                             if person not in prev["our_side"]:
                                 prev["our_side"].append(person)
+                        _remember_matter(prev, text, str(hit.get("crm_name") or name))
                     continue
                 bucket["_seen"].add(key)
-                note = _overseas_note(con, hit)
+                progress = _take_progress(con, hit)
+                note = _overseas_text(progress)
+                matter = _matter_excerpt(text, str(hit.get("crm_name") or name))
                 bucket["mentioned"].append(
                     {
                         **hit,
@@ -840,6 +920,9 @@ def compare_issue_items(
                         "quote": quote,
                         "source_label": row.get("source_label") or "",
                         "overseas": note,
+                        "progress": progress,
+                        "dept_matter": matter,
+                        "_matters": [matter] if matter else [],
                         "touched": bool(hit.get("touched")) or bool(note),
                         "our_side": list(ours),
                         "layer": "mentioned",
@@ -1025,17 +1108,58 @@ def _crm_line(hit: dict) -> str:
     return "CRM " + " · ".join(bits)
 
 
-def _entry_lines(hit: dict) -> list[str]:
+def _crm_who(progress: dict) -> str:
+    owner = str((progress or {}).get("owner") or "").strip()
+    if owner and "思琪" not in owner and "lilyann" not in owner.casefold():
+        return owner
+    return "思琪"
+
+
+def _progress_detail(hit: dict) -> list[str]:
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else None
+    if progress:
+        lines: list[str] = []
+        for key in ("verdict", "scenario", "body"):
+            val = str(progress.get(key) or "").strip()
+            if val and val not in lines:
+                lines.append(val)
+        return lines
+    overseas = str(hit.get("overseas") or "").strip()
+    return [overseas] if overseas else []
+
+
+def _in_brief(hit: dict) -> bool:
+    """飞书只留两边都写了内容的：部门在谈什么，CRM 里进展到哪。"""
+    if not _for_push(hit):
+        return False
+    if "dept_matter" not in hit and "progress" not in hit:
+        return True
+    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
+    return bool(matter) and bool(_progress_detail(hit))
+
+
+def _brief_lines(hit: dict) -> list[str]:
     name = str(hit.get("crm_name") or "").strip()
     if not name:
         return []
-    lines = [name]
-    ours = _our_line(hit)
-    if ours:
-        lines.append(ours)
-    crm = _crm_line(hit)
-    if crm:
-        lines.append(crm)
+    if "dept_matter" not in hit and "progress" not in hit:
+        return [name]
+    who = _who_talked(hit)
+    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
+    lines = [name, ""]
+    if who:
+        lines.append(f"{who}近期在和{name}沟通：")
+    else:
+        lines.append(f"部门近期在和{name}沟通：")
+    if matter:
+        lines.append(matter)
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
+    head = f"{_crm_who(progress or {})}也在对接"
+    if reviewed:
+        head += f"，{reviewed}的进展"
+    lines.extend(["", head + "："])
+    lines.extend(_progress_detail(hit))
     return lines
 
 
@@ -1048,7 +1172,7 @@ def _linked_blocks(compare: dict[str, Any]) -> tuple[list[tuple[str, list[dict],
     people_n = 0
     company_n = 0
     for team, block in (compare.get("teams") or {}).items():
-        linked = _linked_mentioned(block)
+        linked = [h for h in _linked_mentioned(block) if _in_brief(h)]
         people = [h for h in linked if h.get("crm_kind") == "person"]
         companies = [h for h in linked if h.get("crm_kind") != "person"]
         if not people and not companies:
@@ -1070,7 +1194,7 @@ def _count_phrase(people_n: int, company_n: int) -> str:
 
 def _append_entries(lines: list[str], hits: list[dict], *, limit: int, more: str) -> None:
     for hit in hits[:limit]:
-        lines.extend(_entry_lines(hit))
+        lines.extend(_brief_lines(hit))
         lines.append("")
     if len(hits) > limit:
         lines.append(f"还有 {len(hits) - limit} {more}")
@@ -1083,14 +1207,14 @@ def render_notify_text(
     slug: str,
     period_label: str = "",
 ) -> str:
-    """飞书正文：一个名字一块。上面是部门侧，下面是 CRM 里那句短记录。"""
+    """飞书正文：部门近期在谈什么，以及思琪这边走到哪一步。"""
     blocks, people_n, company_n = _linked_blocks(compare)
     if not blocks:
         return ""
     title = period_label or slug
     lines = [
         f"海外联动  {title}",
-        f"两边都谈过 {_count_phrase(people_n, company_n)}",
+        f"{_count_phrase(people_n, company_n)}。部门近期在谈的事，和思琪这边已经走到的进展。",
         "",
     ]
     for team, people, companies in blocks:
@@ -1099,7 +1223,7 @@ def render_notify_text(
         _append_entries(lines, people, limit=8, more="人")
         _append_entries(lines, companies, limit=6, more="家")
     lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
-    return _clip_lines(lines, limit=4000)
+    return _clip_lines(lines, limit=8000)
 
 
 def card_enabled() -> bool:
@@ -1121,7 +1245,7 @@ def render_notify_card(
     elements: list[dict[str, Any]] = [
         {
             "tag": "markdown",
-            "content": f"两边都谈过 {_count_phrase(people_n, company_n)}",
+            "content": f"{_count_phrase(people_n, company_n)}。先是部门近期在谈的事，接着是思琪这边走到的进展。",
         }
     ]
     for team, people, companies in blocks:
@@ -1129,7 +1253,7 @@ def render_notify_card(
         lines = [f"**{_team_label(team)}**", ""]
         shown_people = people[:8]
         for hit in shown_people:
-            entry = _entry_lines(hit)
+            entry = _brief_lines(hit)
             if not entry:
                 continue
             entry[0] = f"**{entry[0]}**"
@@ -1140,7 +1264,7 @@ def render_notify_card(
             lines.append("")
         shown_companies = companies[:6]
         for hit in shown_companies:
-            entry = _entry_lines(hit)
+            entry = _brief_lines(hit)
             if not entry:
                 continue
             entry[0] = f"**{entry[0]}**"

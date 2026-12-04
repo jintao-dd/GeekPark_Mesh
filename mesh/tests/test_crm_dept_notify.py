@@ -112,8 +112,12 @@ def test_compare_groups_by_team_and_skips_crm_channel():
 def test_notify_goes_to_test_open_id(monkeypatch):
     con = _con()
     con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','约下次','2026-11-02','否','2026-11-02')"""
+    )
+    con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
-           VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
+           VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源，想约稿','weekly',0)"""
     )
     compare = mod.compare_issue_items(con, 1)
     text = mod.render_notify_text(compare, slug="2026-12-03", period_label="12.03")
@@ -183,10 +187,11 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "韩乾源" in text and "两边都谈过" in text and "值得继续跟" in text
+    assert "韩乾源" in text and "也在对接" in text and "值得继续跟" in text
+    assert "编辑部见了韩乾源" in text
     assert "人 ·" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
-    assert "未见公司" not in text and "商业化" not in text
+    assert "商业化" not in text
 
 
 def test_llm_watch_false_suppresses_direction():
@@ -431,7 +436,7 @@ def test_feishu_only_lists_two_sided_contact():
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked) VALUES
            (1,1,'编辑部','["韩乾源","未见公司"]','见了韩乾源，也提到未见公司','weekly',0),
            (2,1,'商业化','["破壳创智","腾讯"]','见了破壳创智，也提到腾讯，具身智能','weekly',0),
-           (3,1,'编辑部','["周明","李四"]','见了周明和李四','weekly',0)"""
+           (3,1,'编辑部','["周明","李四"]','见了周明。李四这边想谈一个内容合作','weekly',0)"""
     )
     out = mod.compare_issue_items(
         con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
@@ -442,13 +447,13 @@ def test_feishu_only_lists_two_sided_contact():
         h["crm_name"] == "韩乾源" and h["touched"] is False for h in edit["mentioned"]
     )
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "周明" in text and "李四" in text and "破壳创智" in text
+    assert "李四" in text and "继续跟" in text and "也在对接" in text
+    assert "周明" not in text and "破壳创智" not in text
     assert "韩乾源" not in text and "腾讯" not in text and "未见公司" not in text
     assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
-    assert "两边都谈过" in text
 
 
-def test_notify_layout_keeps_one_person_per_block():
+def test_notify_layout_states_both_sides():
     compare = {
         "teams": {
             "Global Partnership 团队": {
@@ -456,46 +461,31 @@ def test_notify_layout_keeps_one_person_per_block():
                     {
                         "crm_kind": "person",
                         "crm_name": "Yu Su",
-                        "sector": "AI应用/Agent",
-                        "headline": "Co-Founder and CEO at NeoCognition; Associate Professor at OSU",
-                        "last_touched": "2026-09-20",
                         "touched": True,
                         "our_side": ["连冉"],
-                        "overseas": "在朋友家 party 认识。后面是很长的履历，不应该出现在推送里。 · 复盘 2026-09-21",
+                        "dept_matter": "连冉这周在跟 Yu Su 聊 NeoCognition 的内容合作，想约一次深访。",
+                        "progress": {
+                            "owner": "思琪（Lilyann）",
+                            "verdict": "在朋友家 party 认识。公司已出隐身，正在看内容合作。",
+                            "scenario": "内容合作",
+                            "reviewed": "2026-09-21",
+                            "body": "4 月 $40M 种子轮，产品还在早期。",
+                        },
                     }
                 ]
             }
         }
     }
     text = mod.render_notify_text(compare, slug="2026-12-02", period_label="2026.12.2")
-    assert "Global Partnership\n" in text
-    assert "Yu Su\n连冉谈过 · AI应用 · NeoCognition\nCRM 9月20日 · 在朋友家 party 认识" in text
-    assert "后面是很长的履历" not in text
-    assert "人 ·" not in text and "San Francisco" not in text
+    assert "连冉近期在和Yu Su沟通：" in text
+    assert "想约一次深访" in text
+    assert "思琪也在对接，9月21日的进展：" in text
+    assert "公司已出隐身" in text and "4 月 $40M 种子轮" in text
+    assert "人 ·" not in text
     card = mod.render_notify_card(compare, slug="2026-12-02", period_label="2026.12.2")
     assert card["header"]["title"]["content"] == "海外联动"
     body = card["body"]["elements"][2]["content"]
-    assert "**Yu Su**" in body and "后面是很长的履历" not in body
-    company = mod.render_notify_text(
-        {
-            "teams": {
-                "编辑部": {
-                    "mentioned": [
-                        {
-                            "crm_kind": "company",
-                            "crm_name": "OpenAI",
-                            "sector": "大模型/AI Infra",
-                            "one_liner": "研发GPT/ChatGPT等前沿大模型，面向开发者与公众",
-                            "touched": True,
-                        }
-                    ]
-                }
-            }
-        },
-        slug="s",
-        period_label="s",
-    )
-    assert "大模型" in company and "前沿大" not in company
+    assert "**Yu Su**" in body and "想约一次深访" in body and "4 月 $40M 种子轮" in body
 
 
 def test_interaction_names_count_as_contact():
@@ -522,14 +512,18 @@ def test_interaction_names_count_as_contact():
     hit = out["teams"]["编辑部"]["mentioned"][0]
     assert hit["crm_name"] == "韩乾源" and hit["touched"] is True
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "韩乾源" in text and "人 ·" not in text
+    assert "韩乾源" not in text
 
 
 def test_our_side_is_recorded_not_matched():
     con = _con()
     con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','约稿','2026-11-02','否','2026-11-02')"""
+    )
+    con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, source_label, blocked) VALUES
-           (1,1,'编辑部','["连冉","韩乾源"]','我方：连冉 见了韩乾源','weekly',
+           (1,1,'编辑部','["连冉","韩乾源"]','我方：连冉 见了韩乾源，想约一篇稿','weekly',
             '编辑部沟通记录 · 连冉 · 与韩乾源的对话',0)"""
     )
     out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
@@ -538,7 +532,8 @@ def test_our_side_is_recorded_not_matched():
     assert edit["mentioned"][0]["our_side"] == ["连冉"]
     assert all(g["name"] != "连冉" for g in edit["missing"])
     text = mod.render_notify_text(out, slug="s", period_label="s")
-    assert "连冉谈过" in text and "韩乾源" in text and "人 ·" not in text
+    assert "连冉近期在和韩乾源沟通：" in text and "想约一篇稿" in text
+    assert "思琪也在对接" in text and "值得继续跟" in text
 
 
 def test_published_and_event_archive_are_out_of_scope():
@@ -602,6 +597,10 @@ def test_new_colleague_sends_again_but_whitespace_does_not(monkeypatch):
 
 def test_unchanged_compare_does_not_notify_twice(monkeypatch):
     con = _con()
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','约稿','2026-11-02','否','2026-11-02')"""
+    )
     con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
            VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
