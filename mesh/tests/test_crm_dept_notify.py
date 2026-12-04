@@ -496,8 +496,30 @@ def test_notify_layout_states_both_sides():
     plan = mod.render_plan_text(
         compare, team="Global Partnership 团队", slug="2026-12-02", period_label="2026.12.2"
     )
-    assert "建议" in plan and "下一步" in plan and "Yu Su" in plan
+    assert "你们这周" in plan and "Yu Su" in plan and "https://example.com/yu" in plan
+    assert "CRM 能补上的" in plan
     assert "可以接上" not in plan and "两边都接触过" not in plan
+    thin = mod.render_plan_text(
+        {
+            "teams": {
+                "编辑部": {
+                    "mentioned": [
+                        {
+                            "crm_kind": "person",
+                            "crm_name": "Andrew Dai",
+                            "touched": True,
+                            "dept_matter": "1月10日可线下见面",
+                            "progress": {"verdict": "待约见面", "reviewed": "2026-10-14"},
+                        }
+                    ]
+                }
+            }
+        },
+        team="编辑部",
+        slug="s",
+        period_label="s",
+    )
+    assert thin == ""
     laid = mod._lay_out_people(
         "Henry Yin 6号在 LV 聚。Andrew Dai 1月10日见面。Yu Su 也是1月10日。",
         ["Henry Yin", "Andrew Dai", "Yu Su"],

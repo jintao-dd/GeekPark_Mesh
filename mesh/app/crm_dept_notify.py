@@ -1841,6 +1841,97 @@ def _plan_lines(team: str, plan: dict[str, Any]) -> list[str]:
     return [line for line in lines if line is not None]
 
 
+def _dept_clause(hit: dict) -> str:
+    matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
+    matter = re.sub(r"^在谈.+?。", "", matter).strip()
+    marked = re.match(r"^[^：:\n]{1,24}[：:]\s*(.+)$", matter)
+    if marked:
+        matter = marked.group(1).strip()
+    return matter[:160]
+
+
+def _crm_sentence(verdict: str) -> str:
+    parts = [p.strip() for p in re.split(r"[。\n]", verdict or "") if p.strip()]
+    for part in parts:
+        if re.search(r"介绍|邀请|引荐|采访|种子|领投|已见|专访|deck|嘉宾|闭门|出隐身", part):
+            return part[:180]
+    return (parts[0][:180] if parts else "")
+
+
+def _crm_is_thin(verdict: str, urls: list[str]) -> bool:
+    if urls:
+        return False
+    core = re.sub(r"待约见面|仅约见面|待见面|观察|背景材料暂无|潜在对象", "", verdict or "")
+    core = re.sub(r"[\s，,。；;（）()、/]", "", core)
+    return len(core) < 8
+
+
+def _use_line(sentence: str) -> str:
+    found = re.search(r"介绍给[^，。；\n]{2,36}", sentence or "")
+    if found:
+        return "这次办成：" + found.group(0) + "。"
+    found = re.search(r"(?:邀请|请他参加)[^，。；\n]{2,36}", sentence or "")
+    if found:
+        return "这次办成：" + found.group(0) + "。"
+    found = re.search(r"引荐[^，。；\n]{2,36}", sentence or "")
+    if found:
+        return "这次办成：" + found.group(0) + "。"
+    return ""
+
+
+def _value_block(hit: dict) -> dict[str, Any] | None:
+    """只留 CRM 比部门原文多出来的信息。没有增量的人不进卡片。"""
+    progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+    verdict = str((progress or {}).get("verdict") or "").strip()
+    urls = _hit_urls(hit)
+    if _crm_is_thin(verdict, urls):
+        return None
+    sentence = _crm_sentence(verdict)
+    if not sentence and not urls:
+        return None
+    crm_name = str(hit.get("crm_name") or "").strip()
+    related = str(hit.get("related_person") or "").strip()
+    cn = ""
+    marked = re.match(r"\s*([\u4e00-\u9fff]{2,6})\s*[：:]", str(hit.get("dept_matter") or ""))
+    if marked and marked.group(1) not in {"待办", "目前", "另外", "同时", "国内"}:
+        cn = marked.group(1)
+    if related and related != crm_name:
+        title = f"{related} · {crm_name}"
+    elif cn and cn not in crm_name:
+        title = f"{cn} · {crm_name}"
+    else:
+        title = crm_name
+    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
+    crm = ""
+    if sentence:
+        crm = (f"思琪{reviewed}：" if reviewed else "CRM：") + sentence
+    return {
+        "title": title,
+        "dept": _dept_clause(hit),
+        "crm": crm,
+        "use": _use_line(sentence),
+        "urls": urls,
+    }
+
+
+def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
+    blocks = [block for block in (_value_block(hit) for hit in hits) if block]
+    if not blocks:
+        return []
+    lines = [_address_team(team), "CRM 能补上的", ""]
+    for block in blocks:
+        lines.append(f"**{block['title']}**")
+        if block["dept"]:
+            lines.append("你们这周：" + block["dept"])
+        if block["crm"]:
+            lines.append(block["crm"])
+        if block["use"]:
+            lines.append(block["use"])
+        lines.extend(block["urls"])
+        lines.append("")
+    return lines
+
+
 def render_plan_text(
     compare: dict[str, Any],
     *,
@@ -1848,20 +1939,20 @@ def render_plan_text(
     slug: str,
     period_label: str = "",
 ) -> str:
-    """一个部门一份策划：国内在做的事，加上能用的 CRM 关系。"""
+    """一个部门一张卡：只写 CRM 比部门原文多出来、能推进这件事的信息。"""
     blocks, _, _ = _linked_blocks(compare)
     picked = [block for block in blocks if block[0] == team]
     if not picked:
         return ""
     _, people, companies = picked[0]
     hits = list(people[:8]) + list(companies[:6])
-    if not hits:
+    lines = _value_plan_lines(team, hits)
+    if not lines:
         return ""
-    plan = _plan_for(compare, team, hits)
-    lines = [f"海外联动  {period_label or slug}", ""]
-    lines.extend(_plan_lines(team, plan))
-    lines.extend(["", f"https://mesh.geekpark.ai/{slug}?preview=1"])
-    return _clip_lines(lines, limit=4000)
+    text = [f"海外联动  {period_label or slug}", ""]
+    text.extend(lines)
+    text.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
+    return _clip_lines(text, limit=4000)
 
 
 def render_plan_card(
@@ -1871,19 +1962,22 @@ def render_plan_card(
     slug: str,
     period_label: str = "",
 ) -> dict[str, Any] | None:
-    text = render_plan_text(compare, team=team, slug=slug, period_label=period_label)
-    if not text:
+    blocks, _, _ = _linked_blocks(compare)
+    picked = [block for block in blocks if block[0] == team]
+    if not picked:
         return None
-    plan = (compare.get("_plans") or {}).get(team) or {}
-    title = str(plan.get("title") or team).strip()
-    body = "\n".join(_plan_lines(team, plan)[2:]).strip()
+    _, people, companies = picked[0]
+    lines = _value_plan_lines(team, list(people[:8]) + list(companies[:6]))
+    if not lines:
+        return None
+    body = "\n".join(lines[3:]).strip()
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},
         "header": {
             "template": "blue",
             "title": {"tag": "plain_text", "content": _address_team(team)[:40]},
-            "subtitle": {"tag": "plain_text", "content": title[:40]},
+            "subtitle": {"tag": "plain_text", "content": "CRM 能补上的"},
         },
         "body": {
             "elements": [
