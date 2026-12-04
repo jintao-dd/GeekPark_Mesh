@@ -31,7 +31,7 @@ _COMPARE_STYPES = frozenset({"T1", "T3", "T4", "T6", "T8", "T10"})
 _DIRECTION_MODEL = "anthropic/claude-opus-5.5"
 
 
-def _direction_call(system: str, user: str, max_tokens: int = 1200) -> dict:
+def _direction_call(system: str, user: str, max_tokens: int = 1200, *, retry_thinking: bool = True) -> dict:
     """方向判断单独走指定模型和密钥，不占用全局语义模型。"""
     key = (os.environ.get("MESH_CRM_DEPT_LLM_API_KEY") or "").strip()
     model = (os.environ.get("MESH_CRM_DEPT_LLM_MODEL") or _DIRECTION_MODEL).strip()
@@ -52,11 +52,17 @@ def _direction_call(system: str, user: str, max_tokens: int = 1200) -> dict:
     provider.force_disable_thinking = True
     detail = provider.complete_detail(system, user, max_tokens=max_tokens, task="semantic")
     text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
-    if not text:
+    if not text and retry_thinking:
         provider.force_disable_thinking = False
         detail = provider.complete_detail(system, user, max_tokens=4000, task="semantic")
         text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
-    data = parse_json(text)
+    if not text:
+        return {}
+    try:
+        data = parse_json(text)
+    except Exception:
+        _log.warning("crm dept llm json failed", exc_info=True)
+        return {}
     return data if isinstance(data, dict) else {}
 
 
@@ -77,6 +83,16 @@ _COPY_SYSTEM = """你在给同一个人写两份飞书备忘，一份给国内�
 没有还没做完的下一步时，handoff 写「两边都接触过，目前没有新的下一步。」
 只输出 JSON：
 {"title_dept":"","title_crm":"","dept_this_week":"","crm_for_dept":"","dept_for_crm":"","crm_own":"","handoff_dept":"","handoff_crm":"","links":[]}"""
+
+
+_PLAN_SYSTEM = """你是硅谷 CRM，给国内一个部门写一页策划。这不是进度通报。
+国内这周在做的事是题目。材料里对得上的人，是这页方案可以动用的关系。
+只根据材料，不要编造见面、日期、判断或链接。
+英文收成中文，人名和公司名可以保留。旧判断和表格收成「现在到哪、还差什么」。
+不要写成两段对照，也不要写「两边都在跟」。写成：这件事怎么做、用谁、思琪负责引荐什么。
+链接原样放进 links。
+只输出 JSON：
+{"title":"这件事的题目","doing":"国内这周在做的事","contacts":"能用的人，以及现在到哪一步","advice":"建议怎么做","next_dept":"国内下一步","next_crm":"思琪下一步","links":[]}"""
 
 
 def enabled() -> bool:
@@ -1618,6 +1634,180 @@ def render_colleague_card(
             "subtitle": {"tag": "plain_text", "content": team[:40]},
         },
         "body": {"elements": elements},
+    }
+
+
+def _plan_materials(team: str, hits: list[dict]) -> str:
+    chunks = [f"部门：{team}"]
+    for hit in hits:
+        name = str(hit.get("crm_name") or "").strip()
+        related = str(hit.get("related_person") or "").strip()
+        progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+        lines = [
+            f"对象：{name}",
+            f"对接人：{related or name}",
+            f"国内材料：{hit.get('dept_matter') or hit.get('quote') or ''}",
+            f"复盘日期：{(progress or {}).get('reviewed') or ''}",
+            f"判断：{(progress or {}).get('verdict') or ''}",
+            "记录：",
+            "\n".join(_salient_lines(str((progress or {}).get("body") or ""))),
+            "链接：",
+            "\n".join(_hit_urls(hit)),
+        ]
+        chunks.append("\n".join(lines))
+    return "\n\n".join(chunks)[:5000]
+
+
+def _fallback_plan(team: str, hits: list[dict]) -> dict[str, Any]:
+    matters: list[str] = []
+    contacts: list[str] = []
+    links: list[str] = []
+    for hit in hits:
+        name = str(hit.get("crm_name") or "").strip()
+        related = str(hit.get("related_person") or "").strip()
+        subject = related or name
+        matter = str(hit.get("dept_matter") or "").strip()
+        if matter and matter not in matters:
+            matters.append(matter)
+        progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
+        verdict = _first_piece(str((progress or {}).get("verdict") or ""), 80)
+        reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
+        bit = subject
+        if reviewed:
+            bit += f"，思琪{reviewed}的记录"
+        if verdict:
+            bit += f"：{verdict}"
+        contacts.append(bit)
+        for url in _hit_urls(hit):
+            if url not in links:
+                links.append(url)
+    title = str(hits[0].get("crm_name") or team).strip() if hits else team
+    doing = "；".join(matters) if matters else f"{team}这周的材料里提到了这些人。"
+    return {
+        "title": title,
+        "doing": doing,
+        "contacts": "。".join(contacts) + ("。" if contacts else ""),
+        "advice": "用已经有接触的人往下做，不要重新找人。",
+        "next_dept": "先定这周要推进的角度。",
+        "next_crm": "思琪按这个角度去引荐。",
+        "links": links,
+    }
+
+
+def _plan_for(compare: dict[str, Any], team: str, hits: list[dict]) -> dict[str, Any]:
+    cache = compare.setdefault("_plans", {})
+    if isinstance(cache.get(team), dict):
+        return cache[team]
+    plan = _fallback_plan(team, hits)
+    if copy_llm_enabled() and hits:
+        try:
+            data = _direction_call(
+                _PLAN_SYSTEM,
+                _plan_materials(team, hits),
+                max_tokens=900,
+                retry_thinking=False,
+            )
+        except Exception:
+            _log.warning("crm dept plan llm failed", exc_info=True)
+            data = {}
+        if isinstance(data, dict) and str(data.get("doing") or "").strip() and str(data.get("advice") or "").strip():
+            for key in ("title", "doing", "contacts", "advice", "next_dept", "next_crm"):
+                val = str(data.get(key) or "").strip()
+                if val:
+                    plan[key] = val
+            for url in [str(u).strip() for u in (data.get("links") or []) if str(u).strip()]:
+                if url not in plan["links"]:
+                    plan["links"].append(url)
+            for url in _find_urls(json.dumps(data, ensure_ascii=False)):
+                if url not in plan["links"]:
+                    plan["links"].append(url)
+    cache[team] = plan
+    return plan
+
+
+def _address_team(team: str) -> str:
+    team = (team or "").strip()
+    if re.match(r"[A-Za-z]", team):
+        return f"给 {team}"
+    return f"给{team}"
+
+
+def _plan_lines(team: str, plan: dict[str, Any]) -> list[str]:
+    title = str(plan.get("title") or team).strip()
+    lines = [
+        _address_team(team),
+        title,
+        "",
+        str(plan.get("doing") or "").strip(),
+        "",
+        str(plan.get("contacts") or "").strip(),
+        "",
+        "建议",
+        str(plan.get("advice") or "").strip(),
+        "",
+        "下一步",
+        str(plan.get("next_dept") or "").strip(),
+        str(plan.get("next_crm") or "").strip(),
+    ]
+    links = [str(u) for u in (plan.get("links") or []) if str(u).strip()]
+    if links:
+        lines.extend(["", *links])
+    return [line for line in lines if line is not None]
+
+
+def render_plan_text(
+    compare: dict[str, Any],
+    *,
+    team: str,
+    slug: str,
+    period_label: str = "",
+) -> str:
+    """一个部门一份策划：国内在做的事，加上能用的 CRM 关系。"""
+    blocks, _, _ = _linked_blocks(compare)
+    picked = [block for block in blocks if block[0] == team]
+    if not picked:
+        return ""
+    _, people, companies = picked[0]
+    hits = list(people[:8]) + list(companies[:6])
+    if not hits:
+        return ""
+    plan = _plan_for(compare, team, hits)
+    lines = [f"海外联动  {period_label or slug}", ""]
+    lines.extend(_plan_lines(team, plan))
+    lines.extend(["", f"https://mesh.geekpark.ai/{slug}?preview=1"])
+    return _clip_lines(lines, limit=4000)
+
+
+def render_plan_card(
+    compare: dict[str, Any],
+    *,
+    team: str,
+    slug: str,
+    period_label: str = "",
+) -> dict[str, Any] | None:
+    text = render_plan_text(compare, team=team, slug=slug, period_label=period_label)
+    if not text:
+        return None
+    plan = (compare.get("_plans") or {}).get(team) or {}
+    title = str(plan.get("title") or team).strip()
+    body = "\n".join(_plan_lines(team, plan)[2:]).strip()
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "blue",
+            "title": {"tag": "plain_text", "content": _address_team(team)[:40]},
+            "subtitle": {"tag": "plain_text", "content": title[:40]},
+        },
+        "body": {
+            "elements": [
+                {"tag": "markdown", "content": body},
+                {
+                    "tag": "markdown",
+                    "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+                },
+            ]
+        },
     }
 
 

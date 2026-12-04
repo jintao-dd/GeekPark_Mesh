@@ -493,6 +493,11 @@ def test_notify_layout_states_both_sides():
     )
     assert "给思琪" not in colleague and "可以接上" not in colleague
     assert "Yu Su" in colleague and "https://example.com/yu" in colleague and "找思琪" in colleague
+    plan = mod.render_plan_text(
+        compare, team="Global Partnership 团队", slug="2026-12-02", period_label="2026.12.2"
+    )
+    assert "建议" in plan and "下一步" in plan and "Yu Su" in plan
+    assert "可以接上" not in plan and "两边都接触过" not in plan
 
 
 def test_company_mention_links_the_one_person_in_crm():
