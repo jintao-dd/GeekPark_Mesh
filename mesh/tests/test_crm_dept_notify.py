@@ -538,6 +538,27 @@ def test_doc_summary_keeps_title_and_matching_sentence(monkeypatch):
     lines = mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck")
     text = "\n".join(lines)
     assert "8.24 见面" in text and "deck" in text and "午饭" not in text
+    monkeypatch.setattr(
+        mod,
+        "_read_feishu_doc",
+        lambda token: (
+            "8.24 见面",
+            "他答应把 deck 发给思琪。中间闲聊了很久而且超过十二个字。陆川团队也可以一起引荐过去。",
+        ),
+    )
+    both = "\n".join(mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck，还要引荐陆川"))
+    assert "deck" in both and "陆川" in both
+    notes = mod._valuable_notes(
+        [
+            {
+                "verdict": "公司出隐身，$40M 种子轮由 Cambium 领投。",
+                "reviewed": "2026-09-21",
+                "body": "邀请参加前沿社闭门会，尚未完成",
+            }
+        ]
+    )
+    joined = " ".join(note["text"] for note in notes)
+    assert "闭门" in joined and "$40M" not in joined
     monkeypatch.setattr(mod, "_read_feishu_doc", lambda token: ("", ""))
     assert mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck") == []
     assert mod._grounded("介绍给 Mandy 团队", "介绍给 Mandy 团队，这步还没做")

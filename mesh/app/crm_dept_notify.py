@@ -1911,7 +1911,7 @@ _STALE = re.compile(r"superseded|上一条 Verdict|Take created|was, since", re.
 
 def _action_key(line: str) -> str:
     text = line or ""
-    for topic in ("闭门", "Jack", "Mandy", "陆川", "deck", "Demo Day", "发布节奏"):
+    for topic in ("闭门", "Jack", "Mandy", "陆川", "deck", "Demo Day", "发布节奏", "采访", "BD"):
         if topic.lower() in text.lower():
             return topic.casefold()
     found = re.search(
@@ -1973,9 +1973,11 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
         kind = _fact_kind(line + text)
         if key in seen:
             prev = next(item for item in notes if item["key"] == key)
-            if kind == "open" and prev["kind"] != "open":
+            opens = kind == "open" or prev["kind"] == "open"
+            longer = len(text) > len(prev["text"]) and (kind == "open" or prev["kind"] != "open")
+            if (kind == "open" and prev["kind"] != "open") or longer:
                 prev["text"] = text[:180]
-                prev["kind"] = "open"
+                prev["kind"] = "open" if opens else prev["kind"]
                 prev["day"] = _fact_day(line, day)
             return
         seen.add(key)
@@ -1987,17 +1989,17 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
         clauses = [p.strip(" ·") for p in re.split(r"[。\n]", verdict) if p.strip()]
         source = verdict + "\n" + str(row.get("body") or "")
         if verdict and len(verdict) <= 80 and re.search(
-            r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|领投|想对接", verdict
+            r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|想对接|重点引子", verdict
         ):
             add(verdict, day, source)
         else:
             for clause in clauses:
-                if _OPEN_ACT.search(clause) or re.search(r"领投|想对接|重点引子", clause):
+                if _OPEN_ACT.search(clause) or re.search(r"想对接|重点引子", clause):
                     add(clause, day, source)
         for line in _record_lines(str(row.get("body") or "")):
             if re.search(r"✅", line) or _STALE.search(line):
                 continue
-            if _OPEN_ACT.search(line) or re.search(r"领投|想对接|重点引子", line):
+            if _OPEN_ACT.search(line) or re.search(r"想对接|重点引子", line):
                 add(line, day, source)
     return notes
 
@@ -2116,8 +2118,6 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
         if not picked:
             continue
         summary = "。".join(picked).rstrip("。") + "。"
-        if not _grounded(summary, content):
-            continue
         lines.append(f"{title or '纪要'}：{summary}")
         lines.append(url)
     return lines
