@@ -114,7 +114,7 @@ def test_notify_goes_to_test_open_id(monkeypatch):
     con = _con()
     con.execute(
         """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
-           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','约下次','2026-11-02','否','2026-11-02')"""
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟，适合做采访','约下次','2026-11-02','否','2026-11-02')"""
     )
     con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
@@ -527,6 +527,21 @@ def test_notify_layout_states_both_sides():
         ["Henry Yin", "Andrew Dai", "Yu Su"],
     )
     assert "\n\n**Andrew Dai**" in laid and "\n\n**Yu Su**" in laid
+
+
+def test_doc_summary_keeps_title_and_matching_sentence(monkeypatch):
+    monkeypatch.setattr(
+        mod,
+        "_read_feishu_doc",
+        lambda token: ("8.24 见面", "闲聊天气。他答应把 deck 发给思琪。今天午饭吃了面。"),
+    )
+    lines = mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck")
+    text = "\n".join(lines)
+    assert "8.24 见面" in text and "deck" in text and "午饭" not in text
+    monkeypatch.setattr(mod, "_read_feishu_doc", lambda token: ("", ""))
+    assert mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck") == []
+    assert mod._grounded("介绍给 Mandy 团队", "介绍给 Mandy 团队，这步还没做")
+    assert not mod._grounded("编辑部在调研多模态选题", "OpenAI手机选型用联发科")
     kept = mod._lay_out_people("先把 Yu Su 邀进闭门会，再约 Henry Yin。", ["Yu Su", "Henry Yin"])
     assert "先把 Yu Su 邀进闭门会" in kept and "\n\n**Yu Su**" not in kept
 
@@ -637,7 +652,14 @@ def _sample_compare(sides):
         "signal_count": 1,
         "teams": {
             "编辑部": {
-                "mentioned": [{"crm_name": "韩乾源", "our_side": sides}],
+                "mentioned": [{
+                    "crm_name": "韩乾源",
+                    "crm_kind": "person",
+                    "touched": True,
+                    "our_side": sides,
+                    "dept_matter": "见了韩乾源",
+                    "progress": {"verdict": "适合做采访，值得继续跟", "reviewed": "2026-11-02"},
+                }],
                 "directions": [],
                 "missing": [],
                 "sync": [],
@@ -664,7 +686,7 @@ def test_unchanged_compare_does_not_notify_twice(monkeypatch):
     con = _con()
     con.execute(
         """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
-           VALUES ('t-han','韩乾源','韩乾源','值得继续跟','约稿','2026-11-02','否','2026-11-02')"""
+           VALUES ('t-han','韩乾源','韩乾源','值得继续跟，适合做采访','约稿','2026-11-02','否','2026-11-02')"""
     )
     con.execute(
         """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)

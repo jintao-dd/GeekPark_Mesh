@@ -1910,12 +1910,16 @@ _STALE = re.compile(r"superseded|上一条 Verdict|Take created|was, since", re.
 
 
 def _action_key(line: str) -> str:
+    text = line or ""
+    for topic in ("闭门", "Jack", "Mandy", "陆川", "deck", "Demo Day", "发布节奏"):
+        if topic.lower() in text.lower():
+            return topic.casefold()
     found = re.search(
-        r"(介绍给[^，。]{2,24}|邀请参加[^，。]{2,24}|引荐[^，。]{2,24}|闭门[^，。]{0,12}|deck|陆川|Demo Day|发布节奏)",
-        line or "",
+        r"(介绍给[^，。]{2,24}|邀请参加[^，。]{2,24}|引荐[^，。]{2,24})",
+        text,
         re.I,
     )
-    return (found.group(0) if found else re.sub(r"\s+", "", line)[:24]).casefold()
+    return (found.group(0) if found else re.sub(r"\s+", "", text)[:24]).casefold()
 
 
 def _fact_day(line: str, fallback: str) -> str:
@@ -1928,6 +1932,18 @@ def _fact_day(line: str, fallback: str) -> str:
         if 1 <= month <= 12 and 1 <= day <= 31:
             return f"{month}月{day}日"
     return fallback
+
+
+def _grounded(text: str, source: str) -> bool:
+    """发出去的句子必须能在原文里找到。对不上就不发。"""
+    fact = re.sub(r"\s+", "", text or "")
+    blob = re.sub(r"\s+", "", source or "")
+    if len(fact) < 4 or not blob:
+        return False
+    if fact in blob:
+        return True
+    core = re.sub(r"[，,。；;：:·]", "", fact)
+    return len(core) >= 4 and core in re.sub(r"[，,。；;：:·]", "", blob)
 
 
 def _fact_kind(line: str) -> str:
@@ -1943,13 +1959,15 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
     notes: list[dict] = []
     seen: set[str] = set()
 
-    def add(line: str, day: str) -> None:
+    def add(line: str, day: str, source: str) -> None:
         text = _plain_action(line)
         if len(text) < 4 or _STALE.search(text):
             return
         if not re.search(r"[\u4e00-\u9fff]", text):
             return
         if re.search(r"next steps?\b", text, re.I) and len(re.findall(r"[\u4e00-\u9fff]", text)) < 4:
+            return
+        if not _grounded(text, source):
             return
         key = _action_key(text)
         kind = _fact_kind(line + text)
@@ -1967,19 +1985,20 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
         day = _short_day(str(row.get("reviewed") or ""))
         verdict = str(row.get("verdict") or "").strip()
         clauses = [p.strip(" ·") for p in re.split(r"[。\n]", verdict) if p.strip()]
+        source = verdict + "\n" + str(row.get("body") or "")
         if verdict and len(verdict) <= 80 and re.search(
             r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|领投|想对接", verdict
         ):
-            add(verdict, day)
+            add(verdict, day, source)
         else:
             for clause in clauses:
                 if _OPEN_ACT.search(clause) or re.search(r"领投|想对接|重点引子", clause):
-                    add(clause, day)
+                    add(clause, day, source)
         for line in _record_lines(str(row.get("body") or "")):
             if re.search(r"✅", line) or _STALE.search(line):
                 continue
             if _OPEN_ACT.search(line) or re.search(r"领投|想对接|重点引子", line):
-                add(line, day)
+                add(line, day, source)
     return notes
 
 
@@ -2067,7 +2086,7 @@ def _read_feishu_doc(token: str) -> tuple[str, str]:
 
 
 def _doc_summaries(urls: list[str], focus: str) -> list[str]:
-    """只摘文档里和这条 CRM 记录对得上的句子。读不到或无关就不放。"""
+    """文档标题加一句和这件事有关的摘要。读不到或对不上就不放。"""
     words = [
         word
         for word in ("deck", "陆川", "Demo Day", "Tech Week", "闭门", "Mandy", "Jack", "采访", "引荐")
@@ -2081,7 +2100,7 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
         if not found:
             continue
         title, content = _read_feishu_doc(found.group(1))
-        if not content:
+        if not title and not content:
             continue
         picked: list[str] = []
         for sentence in re.split(r"[。\n]", content):
@@ -2091,13 +2110,16 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
             if not any(word.lower() in sentence.lower() for word in words):
                 continue
             if sentence not in picked:
-                picked.append(sentence[:160])
-            if len(picked) >= 3:
+                picked.append(sentence[:120])
+            if len(picked) >= 2:
                 break
         if not picked:
             continue
-        lines.append(f"[{title or '纪要'}]({url})")
-        lines.extend(picked)
+        summary = "。".join(picked).rstrip("。") + "。"
+        if not _grounded(summary, content):
+            continue
+        lines.append(f"{title or '纪要'}：{summary}")
+        lines.append(url)
     return lines
 
 
@@ -2284,13 +2306,20 @@ def _fingerprint(compare: dict[str, Any]) -> str:
 
     teams_body: dict[str, Any] = {}
     for team, block in (compare.get("teams") or {}).items():
-        mentioned = [
-            {
-                "name": h.get("crm_name"),
-                "our_side": sorted({str(p).strip() for p in (h.get("our_side") or []) if str(p).strip()}),
-            }
-            for h in _linked_mentioned(block)
-        ]
+        mentioned = []
+        for h in _linked_mentioned(block):
+            progress = h.get("progress") if isinstance(h.get("progress"), dict) else {}
+            facts = [
+                {"text": note["text"], "kind": note["kind"], "day": note["day"]}
+                for note in _valuable_notes(_progress_records(progress or {}))
+            ]
+            mentioned.append(
+                {
+                    "name": h.get("crm_name"),
+                    "our_side": sorted({str(p).strip() for p in (h.get("our_side") or []) if str(p).strip()}),
+                    "facts": facts,
+                }
+            )
         if mentioned:
             teams_body[team] = {"mentioned": mentioned}
     body = {"teams": teams_body}
@@ -2336,25 +2365,38 @@ def notify_compare(
     fingerprint = _fingerprint(compare)
     if con is not None and _notify_state(con, slug) == fingerprint:
         return {"status": "skipped", "reason": "unchanged", "fingerprint": fingerprint}
-    text = render_notify_text(compare, slug=slug, period_label=period_label)
-    card = render_notify_card(compare, slug=slug, period_label=period_label) if card_enabled() else None
-    if not text:
+    blocks, _, _ = _linked_blocks(compare)
+    texts: list[str] = []
+    cards: list[dict] = []
+    for team, _, _ in blocks:
+        plan_text = render_plan_text(compare, team=team, slug=slug, period_label=period_label)
+        if not plan_text:
+            continue
+        texts.append(plan_text)
+        if card_enabled():
+            plan_card = render_plan_card(compare, team=team, slug=slug, period_label=period_label)
+            if plan_card:
+                cards.append(plan_card)
+    if not texts:
         return {"status": "skipped", "reason": "empty"}
     oids = notify_open_ids()
     sent: list[str] = []
     errors: list[str] = []
     for oid in oids:
         try:
-            if card:
-                send_feishu_card(open_id=oid, card=card)
+            if cards:
+                for plan_card in cards:
+                    send_feishu_card(open_id=oid, card=plan_card)
             else:
-                send_feishu_text(open_id=oid, text=text)
+                for plan_text in texts:
+                    send_feishu_text(open_id=oid, text=plan_text)
             sent.append(oid)
         except Exception as e:
             _log.warning("crm_dept_notify feishu failed open_id=%s: %s", oid, e)
-            if card:
+            if cards:
                 try:
-                    send_feishu_text(open_id=oid, text=text)
+                    for plan_text in texts:
+                        send_feishu_text(open_id=oid, text=plan_text)
                     sent.append(oid)
                     continue
                 except Exception as e2:
