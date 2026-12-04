@@ -1512,30 +1512,18 @@ def render_notify_card(
     ]
     for team, people, companies in blocks:
         elements.append({"tag": "hr"})
-        lines = [f"**{_team_label(team)}**", ""]
-        shown_people = people[:8]
-        for hit in shown_people:
+        elements.append({"tag": "markdown", "content": f"**{_team_label(team)}**"})
+        shown = list(people[:8]) + list(companies[:6])
+        for hit in shown:
             entry = _brief_lines(hit, team)
             if not entry:
                 continue
             entry[0] = f"**{entry[0]}**"
-            lines.extend(entry)
-            lines.append("")
+            elements.append({"tag": "markdown", "content": "\n".join(entry).strip()})
         if len(people) > 8:
-            lines.append(f"还有 {len(people) - 8} 人")
-            lines.append("")
-        shown_companies = companies[:6]
-        for hit in shown_companies:
-            entry = _brief_lines(hit, team)
-            if not entry:
-                continue
-            entry[0] = f"**{entry[0]}**"
-            lines.extend(entry)
-            lines.append("")
+            elements.append({"tag": "markdown", "content": f"还有 {len(people) - 8} 人"})
         if len(companies) > 6:
-            lines.append(f"还有 {len(companies) - 6} 家")
-            lines.append("")
-        elements.append({"tag": "markdown", "content": "\n".join(lines).strip()})
+            elements.append({"tag": "markdown", "content": f"还有 {len(companies) - 6} 家"})
     elements.append({"tag": "hr"})
     elements.append(
         {

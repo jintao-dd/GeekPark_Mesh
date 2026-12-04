@@ -486,7 +486,7 @@ def test_notify_layout_states_both_sides():
     assert "| 09-22 |" not in text and "人 ·" not in text
     card = mod.render_notify_card(compare, slug="2026-12-02", period_label="2026.12.2")
     assert card["header"]["title"]["content"] == "海外联动"
-    body = card["body"]["elements"][2]["content"]
+    body = "\n".join(el.get("content") or "" for el in card["body"]["elements"])
     assert "**Yu Su**" in body and "想约一次深访" in body and "https://example.com/yu" in body
 
 
