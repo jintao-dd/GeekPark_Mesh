@@ -1936,7 +1936,9 @@ def _valuable_notes(records: list[dict]) -> list[str]:
     for row in records:
         verdict = str(row.get("verdict") or "").strip()
         clauses = [p.strip(" ·") for p in re.split(r"[。\n；;]", verdict) if p.strip()]
-        if verdict and len(verdict) <= 80:
+        if verdict and len(verdict) <= 80 and re.search(
+            r"介绍给|邀请|引荐|已见完|嘉宾|已发布|保持关注|不合适|尚未|待完成", verdict
+        ):
             add(verdict)
         else:
             for clause in clauses:
@@ -1982,16 +1984,54 @@ def _value_block(hit: dict) -> dict[str, Any] | None:
     }
 
 
+def _plain_action(line: str) -> str:
+    text = re.sub(r"\s+", " ", line or "").strip(" ·")
+    text = re.sub(r"^(Next steps?|下一步)\s*[：:]\s*", "", text, flags=re.I)
+    text = re.sub(r"^[\d./\-（）()当前]+\s*[·:：]\s*", "", text)
+    text = re.sub(r"[🔲🔄✅]\s*", "", text)
+    text = re.sub(r"\s+", " ", text).strip(" ·，,。")
+    return text
+
+
+def _collapse_actions(notes: list[str]) -> list[str]:
+    """同一件事只留一句。优先留带「还没做完」的那句。"""
+    topics = ("闭门", "Jack", "Mandy", "陆川", "deck", "Demo Day", "采访", "多模态", "创始人")
+    kept: list[str] = []
+    keys: list[str] = []
+    for note in notes:
+        if note.startswith("思琪") or note == "CRM":
+            continue
+        text = _plain_action(note)
+        if len(text) < 4:
+            continue
+        topic = next((item for item in topics if item.lower() in text.lower()), "")
+        if topic and topic in keys:
+            if re.search(r"尚未|待完成|还没|未落地|不合适", text) and not re.search(
+                r"尚未|待完成|还没|未落地|不合适", kept[keys.index(topic)]
+            ):
+                kept[keys.index(topic)] = text
+            continue
+        kept.append(text)
+        keys.append(topic or text[:12])
+    return kept
+
+
 def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
     blocks = [block for block in (_value_block(hit) for hit in hits) if block]
     if not blocks:
         return []
-    lines = [_address_team(team), "CRM 能补上的", ""]
+    lines = [_address_team(team), ""]
     for block in blocks:
         lines.append(f"**{block['title']}**")
         if block["dept"]:
-            lines.append("你们这周：" + block["dept"])
-        lines.extend(block["notes"])
+            lines.append(block["dept"].rstrip("。") + "。")
+        actions = _collapse_actions(block["notes"])
+        date = next((note for note in block["notes"] if note.startswith("思琪")), "")
+        if len(actions) == 1:
+            lines.append(f"{date}还没做完：{actions[0]}。")
+        elif actions:
+            lines.append(f"{date}还没做完：")
+            lines.extend(f"· {item}。" for item in actions)
         lines.extend(block["urls"])
         lines.append("")
     return lines
@@ -2037,7 +2077,7 @@ def render_plan_card(
         return None
     chunks: list[str] = []
     current: list[str] = []
-    for line in lines[3:]:
+    for line in lines:
         if line.startswith("**") and current:
             chunks.append("\n".join(current).strip())
             current = [line]
