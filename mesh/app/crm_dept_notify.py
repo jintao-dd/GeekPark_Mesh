@@ -1,14 +1,12 @@
 """Preview 后：各部门材料 × 海外 CRM 对照，飞书通知。
 
-五层（按部门，排除 channel=crm 回声）：
-1. 已提到：实体名与 CRM 人/公司全名或整条别名精确对上
-2. 方向对照：材料在关注某赛道，CRM 里有同赛道档案
-3. 海外已有判断：命中的人带上 Takes / 是否潜在对象 / 最近复盘
-4. 双向缺口：国内提到但 CRM 没有；海外近期有动且国内在谈同类
-5. 通知：对象 + 依据摘句 + CRM 侧一句事实
+对照仍按部门留五层（排除 channel=crm 回声）：已提到、方向、海外判断、缺口、同类同步。
+飞书只推「两边都接触过」的人和公司：部门材料点了名，并且 CRM 有实际接触
+（最近沟通、沟通次数、Takes，或该公司已有被接触过的人）。
+行业候选、库里没有的名字、海外另在看的，不进这条消息。
 
 测试期只推 MESH_CRM_DEPT_NOTIFY_OPEN_ID（默认杜锦涛）。
-方向判断走 task=semantic；模型失败或关闭时，只用原文里出现过的 CRM 赛道词。
+方向判断走单独模型和密钥；模型失败或关闭时，只用原文里出现过的 CRM 赛道词。
 """
 from __future__ import annotations
 
@@ -358,22 +356,62 @@ def _hit_from_company(company: dict) -> dict:
     }
 
 
+def _crm_people_rows(con) -> list[dict]:
+    full = """SELECT notion_id, display_name, aliases, headline, sector, location,
+                     company_names, last_touched, interaction_count
+              FROM crm_people"""
+    base = """SELECT notion_id, display_name, aliases, headline, sector, location,
+                     company_names, last_touched
+              FROM crm_people"""
+    try:
+        return [dict(r) for r in con.execute(full).fetchall()]
+    except Exception:
+        return _rows(con, base)
+
+
+def _contact_name_forms(con) -> set[str]:
+    """Takes 和沟通记录里出现过的名字。场景句不收，避免赛道词被当成接触。"""
+    forms: set[str] = set()
+    for row in _rows(con, "SELECT name, person_names FROM crm_takes"):
+        forms |= _name_forms(str(row.get("name") or ""))
+        forms |= _name_forms(str(row.get("person_names") or ""))
+    for row in _rows(con, "SELECT title, people_names FROM crm_interactions"):
+        forms |= _name_forms(str(row.get("people_names") or ""))
+        title = str(row.get("title") or "").strip()
+        if 2 <= len(title) <= 40:
+            forms |= _name_forms(title)
+    return forms
+
+
+def _person_record_touched(person: dict, contact_forms: set[str]) -> bool:
+    if str(person.get("last_touched") or "").strip():
+        return True
+    raw = str(person.get("interaction_count") or "").strip()
+    if raw:
+        try:
+            if float(raw) > 0:
+                return True
+        except ValueError:
+            if raw.lower() not in {"0", "no", "false", "否"}:
+                return True
+    forms = _name_forms(str(person.get("display_name") or "")) | _name_forms(str(person.get("aliases") or ""))
+    return bool(forms & contact_forms)
+
+
 def _build_crm_index(con) -> dict[str, list[dict]]:
     """写法 -> CRM 档案。同一条档案的中文名和英文名指向同一条。"""
     index: dict[str, list[dict]] = defaultdict(list)
-    seen_ids: dict[str, dict] = {}
-    for person in _rows(
-        con,
-        """SELECT notion_id, display_name, aliases, headline, sector, location,
-                  company_names, last_touched
-           FROM crm_people""",
-    ):
+    contact_forms = _contact_name_forms(con)
+    touched_companies: set[str] = set()
+    for person in _crm_people_rows(con):
         hit = _hit_from_person(person)
         if not hit["crm_name"] and not person.get("aliases"):
             continue
         key = f"person:{hit['notion_id'] or hit['crm_name']}"
-        seen_ids[key] = hit
         forms = _annotate_name_forms(hit, str(person.get("display_name") or ""), str(person.get("aliases") or ""))
+        hit["touched"] = _person_record_touched(person, contact_forms)
+        if hit["touched"]:
+            touched_companies |= _name_forms(str(person.get("company_names") or ""))
         for form in forms:
             if all(f"person:{item.get('notion_id') or item.get('crm_name')}" != key for item in index[form]):
                 index[form].append(hit)
@@ -386,6 +424,7 @@ def _build_crm_index(con) -> dict[str, list[dict]]:
             continue
         key = f"company:{hit['notion_id'] or hit['crm_name']}"
         forms = _annotate_name_forms(hit, str(company.get("name") or ""), str(company.get("aliases") or ""))
+        hit["touched"] = bool(forms & contact_forms) or bool(forms & touched_companies)
         for form in forms:
             if all(f"company:{item.get('notion_id') or item.get('crm_name')}" != key for item in index[form]):
                 index[form].append(hit)
@@ -797,6 +836,7 @@ def compare_issue_items(
                         "quote": quote,
                         "source_label": row.get("source_label") or "",
                         "overseas": note,
+                        "touched": bool(hit.get("touched")) or bool(note),
                         "our_side": list(ours),
                         "layer": "mentioned",
                     }
@@ -876,6 +916,13 @@ def _clip_lines(lines: list[str], limit: int = 3200) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+def _for_push(hit: dict) -> bool:
+    """飞书只收两边都接触过的。旧数据没标 touched 时仍保留，避免漏掉手工样例。"""
+    if "touched" not in hit:
+        return True
+    return bool(hit.get("touched"))
+
+
 def _who_talked(hit: dict) -> str:
     names = [str(p).strip() for p in (hit.get("our_side") or []) if str(p).strip()]
     return "、".join(names)
@@ -895,31 +942,47 @@ def _one_hit_line(hit: dict, kind: str) -> str:
     return line
 
 
+def _linked_mentioned(block: dict) -> list[dict]:
+    return [h for h in (block.get("mentioned") or []) if _for_push(h)]
+
+
 def render_notify_text(
     compare: dict[str, Any],
     *,
     slug: str,
     period_label: str = "",
 ) -> str:
-    """飞书一条里按部门排：人、公司、行业各一行，不贴材料原文。"""
+    """飞书只列两边都接触过的人和公司，不贴材料原文，也不列缺口和行业候选。"""
     teams = compare.get("teams") or {}
     if not teams:
         return ""
-    counts = compare.get("counts") or {}
+    blocks: list[tuple[str, list[dict], list[dict]]] = []
+    people_n = 0
+    company_n = 0
+    for team, block in teams.items():
+        linked = _linked_mentioned(block)
+        people = [h for h in linked if h.get("crm_kind") == "person"]
+        companies = [h for h in linked if h.get("crm_kind") != "person"]
+        if not people and not companies:
+            continue
+        people_n += len(people)
+        company_n += len(companies)
+        blocks.append((team, people, companies))
+    if not blocks:
+        return ""
+    bits = []
+    if people_n:
+        bits.append(f"{people_n} 个人")
+    if company_n:
+        bits.append(f"{company_n} 家公司")
     title = period_label or slug
     lines = [
         f"【海外联动】{title}",
-        (
-            f"{compare.get('team_count') or 0} 个部门"
-            f"对上 {counts.get('mentioned') or compare.get('hit_count') or 0} 个 CRM 档案，"
-            f"{counts.get('directions') or 0} 个行业。"
-        ),
+        f"{len(blocks)} 个部门，两边都谈过 {'、'.join(bits)}。",
         "",
     ]
-    for team, block in teams.items():
+    for team, people, companies in blocks:
         lines.append(team)
-        people = [h for h in (block.get("mentioned") or []) if h.get("crm_kind") == "person"]
-        companies = [h for h in (block.get("mentioned") or []) if h.get("crm_kind") != "person"]
         for h in people[:6]:
             lines.append(_one_hit_line(h, "人"))
         if len(people) > 6:
@@ -928,26 +991,6 @@ def render_notify_text(
             lines.append(_one_hit_line(h, "公司"))
         if len(companies) > 4:
             lines.append(f"公司 · 还有 {len(companies) - 4} 家")
-        for d in (block.get("directions") or [])[:3]:
-            names = "、".join(
-                str(s.get("crm_name") or "")
-                for s in (d.get("subjects") or [])[:3]
-                if s.get("crm_name")
-            )
-            line = "行业 · " + str(d.get("sector") or "")
-            if names:
-                line += " → " + names
-            lines.append(line)
-        gaps = [str(g.get("name") or "") for g in (block.get("missing") or []) if g.get("name")]
-        if gaps:
-            shown = "、".join(gaps[:3])
-            extra = f"，另有 {len(gaps) - 3} 个" if len(gaps) > 3 else ""
-            lines.append("还没有档案 · " + shown + extra)
-        for syn in (block.get("sync") or [])[:2]:
-            bit = "海外也在看 · " + str(syn.get("crm_name") or "")
-            if syn.get("fact"):
-                bit += " · " + str(syn.get("fact"))
-            lines.append(bit)
         lines.append("")
     lines.append(f"本期预览 /{slug}?preview=1")
     return _clip_lines(lines)
@@ -973,24 +1016,18 @@ def _has_signal(compare: dict[str, Any]) -> bool:
 def _fingerprint(compare: dict[str, Any]) -> str:
     import hashlib
 
-    body = {
-        "counts": compare.get("counts") or {},
-        "teams": {
-            team: {
-                "mentioned": [
-                    {
-                        "name": h.get("crm_name"),
-                        "our_side": sorted({str(p).strip() for p in (h.get("our_side") or []) if str(p).strip()}),
-                    }
-                    for h in (block.get("mentioned") or [])
-                ],
-                "directions": [d.get("sector") for d in (block.get("directions") or [])],
-                "missing": [g.get("name") for g in (block.get("missing") or [])],
-                "sync": [s.get("crm_name") for s in (block.get("sync") or [])],
+    teams_body: dict[str, Any] = {}
+    for team, block in (compare.get("teams") or {}).items():
+        mentioned = [
+            {
+                "name": h.get("crm_name"),
+                "our_side": sorted({str(p).strip() for p in (h.get("our_side") or []) if str(p).strip()}),
             }
-            for team, block in (compare.get("teams") or {}).items()
-        },
-    }
+            for h in _linked_mentioned(block)
+        ]
+        if mentioned:
+            teams_body[team] = {"mentioned": mentioned}
+    body = {"teams": teams_body}
     raw = json.dumps(body, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 

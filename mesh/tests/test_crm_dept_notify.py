@@ -182,7 +182,9 @@ def test_five_layers_direction_overseas_gap_and_sync():
     assert any(s["crm_name"] == "破壳创智" for s in biz["directions"][0]["subjects"])
     assert any("韩乾源" in str(s.get("crm_name")) for s in biz["sync"])
     text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
-    assert "人 · 韩乾源" in text and "行业 · " in text and "还没有档案" in text and "海外也在看" in text
+    assert "人 · 韩乾源" in text and "两边都谈过" in text
+    assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
+    assert "未见公司" not in text and "商业化" not in text
 
 
 def test_llm_watch_false_suppresses_direction():
@@ -402,6 +404,73 @@ def test_short_nickname_needs_chinese_name():
     out = mod.compare_issue_items(con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"})
     assert "编辑部" not in out["teams"] or not out["teams"]["编辑部"].get("mentioned")
     assert out["teams"]["商业化"]["mentioned"][0]["crm_name"] == "孙佳鹏"
+
+
+def test_feishu_only_lists_two_sided_contact():
+    con = _con()
+    con.execute("UPDATE crm_people SET last_touched='' WHERE notion_id='p1'")
+    con.execute(
+        """INSERT INTO crm_people(notion_id, display_name, last_touched, company_names)
+           VALUES ('p2','周明','2026-11-20','破壳创智')"""
+    )
+    con.execute(
+        """INSERT INTO crm_companies(notion_id, name, aliases, one_liner, sector, stage)
+           VALUES ('c2','腾讯','','','消费','')"""
+    )
+    con.execute(
+        """INSERT INTO crm_takes(notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, last_edited_time)
+           VALUES ('t-only','李四','李四','继续跟','拜访','2026-12-01','否','2026-12-01')"""
+    )
+    con.execute(
+        """INSERT INTO crm_people(notion_id, display_name, last_touched)
+           VALUES ('p3','李四','')"""
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked) VALUES
+           (1,1,'编辑部','["韩乾源","未见公司"]','见了韩乾源，也提到未见公司','weekly',0),
+           (2,1,'商业化','["破壳创智","腾讯"]','见了破壳创智，也提到腾讯，具身智能','weekly',0),
+           (3,1,'编辑部','["周明","李四"]','见了周明和李四','weekly',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    edit = out["teams"]["编辑部"]
+    assert {h["crm_name"] for h in edit["mentioned"]} >= {"韩乾源", "周明", "李四"}
+    assert edit["mentioned"][0]["touched"] is False or any(
+        h["crm_name"] == "韩乾源" and h["touched"] is False for h in edit["mentioned"]
+    )
+    text = mod.render_notify_text(out, slug="2026-12-03", period_label="12.03")
+    assert "周明" in text and "李四" in text and "破壳创智" in text
+    assert "韩乾源" not in text and "腾讯" not in text and "未见公司" not in text
+    assert "行业 · " not in text and "还没有档案" not in text and "海外也在看" not in text
+    assert "两边都谈过" in text
+
+
+def test_interaction_names_count_as_contact():
+    con = _con()
+    con.execute("UPDATE crm_people SET last_touched='' WHERE notion_id='p1'")
+    con.execute(
+        """CREATE TABLE crm_interactions(
+             id INTEGER PRIMARY KEY,
+             notion_id TEXT,
+             title TEXT,
+             people_names TEXT
+           )"""
+    )
+    con.execute(
+        "INSERT INTO crm_interactions(notion_id, title, people_names) VALUES ('i1','见面','韩乾源')"
+    )
+    con.execute(
+        """INSERT INTO items(id, issue_id, owner_team, entities, text, channel, blocked)
+           VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
+    )
+    out = mod.compare_issue_items(
+        con, 1, classify_watch=lambda text: {"watch": False, "conditions": [], "llm": "ok"}
+    )
+    hit = out["teams"]["编辑部"]["mentioned"][0]
+    assert hit["crm_name"] == "韩乾源" and hit["touched"] is True
+    text = mod.render_notify_text(out, slug="s", period_label="s")
+    assert "人 · 韩乾源" in text
 
 
 def test_our_side_is_recorded_not_matched():
