@@ -2044,6 +2044,63 @@ def _collapse_actions(notes: list[str]) -> list[str]:
     return kept
 
 
+_DOC_CACHE: dict[str, tuple[str, str]] = {}
+
+
+def _read_feishu_doc(token: str) -> tuple[str, str]:
+    if token in _DOC_CACHE:
+        return _DOC_CACHE[token]
+    title, content = "", ""
+    try:
+        from .agent.feishu_api import _api_json
+
+        meta = _api_json("GET", f"https://open.feishu.cn/open-apis/docx/v1/documents/{token}")
+        title = str(((meta.get("data") or {}).get("document") or {}).get("title") or "").strip()
+        raw = _api_json(
+            "GET", f"https://open.feishu.cn/open-apis/docx/v1/documents/{token}/raw_content"
+        )
+        content = str(((raw.get("data") or {}).get("content") or "")).strip()
+    except Exception:
+        title, content = "", ""
+    _DOC_CACHE[token] = (title, content)
+    return title, content
+
+
+def _doc_summaries(urls: list[str], focus: str) -> list[str]:
+    """只摘文档里和这条 CRM 记录对得上的句子。读不到或无关就不放。"""
+    words = [
+        word
+        for word in ("deck", "陆川", "Demo Day", "Tech Week", "闭门", "Mandy", "Jack", "采访", "引荐")
+        if word.lower() in (focus or "").lower()
+    ]
+    if not words:
+        return []
+    lines: list[str] = []
+    for url in urls:
+        found = re.search(r"/docx/([A-Za-z0-9]+)", url or "")
+        if not found:
+            continue
+        title, content = _read_feishu_doc(found.group(1))
+        if not content:
+            continue
+        picked: list[str] = []
+        for sentence in re.split(r"[。\n]", content):
+            sentence = re.sub(r"\s+", " ", sentence).strip()
+            if len(sentence) < 12:
+                continue
+            if not any(word.lower() in sentence.lower() for word in words):
+                continue
+            if sentence not in picked:
+                picked.append(sentence[:160])
+            if len(picked) >= 3:
+                break
+        if not picked:
+            continue
+        lines.append(f"[{title or '纪要'}]({url})")
+        lines.extend(picked)
+    return lines
+
+
 def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
     blocks = [block for block in (_value_block(hit) for hit in hits) if block]
     if not blocks:
@@ -2062,7 +2119,12 @@ def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
                 lines.append(f"思琪{day}：{text}。")
             else:
                 lines.append(f"思琪{day}的判断：{text}。")
-        lines.extend(block["urls"])
+        focus = "\n".join(str(fact.get("text") or "") for fact in block["facts"])
+        summarized = _doc_summaries(block["urls"], focus)
+        if summarized:
+            lines.extend(summarized)
+        else:
+            lines.extend(url for url in block["urls"] if "/docx/" not in url)
         lines.append("")
     return lines
 
