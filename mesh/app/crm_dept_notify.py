@@ -1387,7 +1387,7 @@ def _copy_for(hit: dict, team: str) -> dict[str, Any]:
     return merged
 
 
-def _brief_lines(hit: dict, team: str = "") -> list[str]:
+def _brief_lines(hit: dict, team: str = "", side: str = "both") -> list[str]:
     name = str(hit.get("crm_name") or "").strip()
     if not name:
         return []
@@ -1399,12 +1399,12 @@ def _brief_lines(hit: dict, team: str = "") -> list[str]:
     crm_head = f"{crm_who} {reviewed}".strip()
     who = str(copy.get("who") or _team_label(team) or "部门")
     own_head = f"你 {reviewed} 的记录".strip() if reviewed else "你的记录"
-    lines = [
+    audience = str(copy.get("audience") or who)
+    give = ("给 " if re.match(r"[A-Za-z]", audience) else "给") + audience
+    colleague = [
         name,
         str(copy.get("title_dept") or ""),
         "",
-        ("给 " if re.match(r"[A-Za-z]", str(copy.get("audience") or who)) else "给")
-        + str(copy.get("audience") or who),
         str(copy.get("dept_head") or "你这周"),
         str(copy.get("dept_this_week") or ""),
         "",
@@ -1412,6 +1412,22 @@ def _brief_lines(hit: dict, team: str = "") -> list[str]:
         str(copy.get("crm_for_dept") or ""),
     ]
     links = [str(u) for u in (copy.get("links") or []) if str(u).strip()]
+    if links:
+        colleague.extend(["", "链接", *links])
+    colleague.extend(["", "可以接上", str(copy.get("handoff_dept") or "")])
+    if side == "colleague":
+        return [line for line in colleague if line is not None]
+    lines = [
+        name,
+        str(copy.get("title_dept") or ""),
+        "",
+        give,
+        str(copy.get("dept_head") or "你这周"),
+        str(copy.get("dept_this_week") or ""),
+        "",
+        crm_head,
+        str(copy.get("crm_for_dept") or ""),
+    ]
     if links:
         lines.extend(["", "链接", *links])
     lines.extend([
@@ -1463,9 +1479,17 @@ def _count_phrase(people_n: int, company_n: int) -> str:
     return "、".join(bits)
 
 
-def _append_entries(lines: list[str], hits: list[dict], *, team: str, limit: int, more: str) -> None:
+def _append_entries(
+    lines: list[str],
+    hits: list[dict],
+    *,
+    team: str,
+    limit: int,
+    more: str,
+    side: str = "both",
+) -> None:
     for hit in hits[:limit]:
-        lines.extend(_brief_lines(hit, team))
+        lines.extend(_brief_lines(hit, team, side=side))
         lines.append("")
     if len(hits) > limit:
         lines.append(f"还有 {len(hits) - limit} {more}")
@@ -1495,6 +1519,67 @@ def render_notify_text(
         _append_entries(lines, companies, team=team, limit=6, more="家")
     lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
     return _clip_lines(lines, limit=14000)
+
+
+def render_colleague_text(
+    compare: dict[str, Any],
+    *,
+    team: str,
+    slug: str,
+    period_label: str = "",
+) -> str:
+    """同事实际收到的一条：只有本团队，没有给思琪的那一版。"""
+    blocks, _, _ = _linked_blocks(compare)
+    picked = [block for block in blocks if block[0] == team]
+    if not picked:
+        return ""
+    _, people, companies = picked[0]
+    title = period_label or slug
+    lines = [f"海外联动  {title}", team, ""]
+    _append_entries(lines, people, team=team, limit=8, more="人", side="colleague")
+    _append_entries(lines, companies, team=team, limit=6, more="家", side="colleague")
+    lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
+    return _clip_lines(lines, limit=8000)
+
+
+def render_colleague_card(
+    compare: dict[str, Any],
+    *,
+    team: str,
+    slug: str,
+    period_label: str = "",
+) -> dict[str, Any] | None:
+    text = render_colleague_text(compare, team=team, slug=slug, period_label=period_label)
+    if not text:
+        return None
+    blocks, _, _ = _linked_blocks(compare)
+    picked = [block for block in blocks if block[0] == team]
+    _, people, companies = picked[0]
+    elements: list[dict[str, Any]] = []
+    for hit in list(people[:8]) + list(companies[:6]):
+        entry = _brief_lines(hit, team, side="colleague")
+        if not entry:
+            continue
+        entry[0] = f"**{entry[0]}**"
+        elements.append({"tag": "hr"})
+        elements.append({"tag": "markdown", "content": "\n".join(entry).strip()})
+    elements.append({"tag": "hr"})
+    elements.append(
+        {
+            "tag": "markdown",
+            "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+        }
+    )
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "blue",
+            "title": {"tag": "plain_text", "content": "海外联动"},
+            "subtitle": {"tag": "plain_text", "content": team[:40]},
+        },
+        "body": {"elements": elements},
+    }
 
 
 def card_enabled() -> bool:

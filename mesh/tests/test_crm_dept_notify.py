@@ -488,6 +488,10 @@ def test_notify_layout_states_both_sides():
     assert card["header"]["title"]["content"] == "海外联动"
     body = "\n".join(el.get("content") or "" for el in card["body"]["elements"])
     assert "**Yu Su**" in body and "想约一次深访" in body and "https://example.com/yu" in body
+    colleague = mod.render_colleague_text(
+        compare, team="Global Partnership 团队", slug="2026-12-02", period_label="2026.12.2"
+    )
+    assert "给思琪" not in colleague and "Yu Su" in colleague and "https://example.com/yu" in colleague
 
 
 def test_company_mention_links_the_one_person_in_crm():
