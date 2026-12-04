@@ -498,6 +498,11 @@ def test_notify_layout_states_both_sides():
     )
     assert "建议" in plan and "下一步" in plan and "Yu Su" in plan
     assert "可以接上" not in plan and "两边都接触过" not in plan
+    laid = mod._lay_out_people(
+        "Henry Yin 6号在 LV 聚。Andrew Dai 1月10日见面。Yu Su 也是1月10日。",
+        ["Henry Yin", "Andrew Dai", "Yu Su"],
+    )
+    assert "\n\n**Andrew Dai**" in laid and "\n\n**Yu Su**" in laid
 
 
 def test_company_mention_links_the_one_person_in_crm():

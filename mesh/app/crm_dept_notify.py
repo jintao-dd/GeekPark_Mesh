@@ -1753,8 +1753,56 @@ def _plan_for(compare: dict[str, Any], team: str, hits: list[dict]) -> dict[str,
             for url in _find_urls(json.dumps(data, ensure_ascii=False)):
                 if url not in plan["links"]:
                     plan["links"].append(url)
+    plan["names"] = _plan_names(hits)
     cache[team] = plan
     return plan
+
+
+def _plan_names(hits: list[dict]) -> list[str]:
+    names: list[str] = []
+    for hit in hits:
+        for raw in (hit.get("crm_name"), hit.get("related_person")):
+            name = str(raw or "").strip()
+            if len(name) >= 2 and name not in names:
+                names.append(name)
+        matter = str(hit.get("dept_matter") or "")
+        marked = re.match(r"\s*([\u4e00-\u9fff]{2,6})\s*[：:]", matter)
+        if marked:
+            name = marked.group(1)
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def _lay_out_people(text: str, names: list[str]) -> str:
+    """多个人挤在一段里时，每个人单独成段。"""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    ordered = sorted({n.strip() for n in names if len(n.strip()) >= 2}, key=len, reverse=True)
+    marks: list[tuple[int, int, str]] = []
+    taken: list[tuple[int, int]] = []
+    for name in ordered:
+        for found in re.finditer(re.escape(name), raw):
+            if any(not (found.end() <= start or found.start() >= end) for start, end in taken):
+                continue
+            marks.append((found.start(), found.end(), name))
+            taken.append((found.start(), found.end()))
+    marks.sort()
+    if len(marks) < 2:
+        return raw
+    chunks: list[str] = []
+    head = raw[: marks[0][0]].strip(" \n；;，,。")
+    if head:
+        chunks.append(head)
+    for i, (start, end, name) in enumerate(marks):
+        nxt = marks[i + 1][0] if i + 1 < len(marks) else len(raw)
+        body = raw[end:nxt].strip(" \n：:，,。；;、")
+        block = f"**{name}**"
+        if body:
+            block += "\n" + body
+        chunks.append(block)
+    return "\n\n".join(chunks)
 
 
 def _address_team(team: str) -> str:
@@ -1766,20 +1814,21 @@ def _address_team(team: str) -> str:
 
 def _plan_lines(team: str, plan: dict[str, Any]) -> list[str]:
     title = str(plan.get("title") or team).strip()
+    names = [str(n) for n in (plan.get("names") or []) if str(n).strip()]
     lines = [
         _address_team(team),
         title,
         "",
-        str(plan.get("doing") or "").strip(),
+        _lay_out_people(str(plan.get("doing") or ""), names),
         "",
-        str(plan.get("contacts") or "").strip(),
+        _lay_out_people(str(plan.get("contacts") or ""), names),
         "",
         "建议",
-        str(plan.get("advice") or "").strip(),
+        _lay_out_people(str(plan.get("advice") or ""), names),
         "",
         "下一步",
-        str(plan.get("next_dept") or "").strip(),
-        str(plan.get("next_crm") or "").strip(),
+        _lay_out_people(str(plan.get("next_dept") or ""), names),
+        _lay_out_people(str(plan.get("next_crm") or ""), names),
     ]
     links = [str(u) for u in (plan.get("links") or []) if str(u).strip()]
     if links:
