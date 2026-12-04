@@ -1646,13 +1646,11 @@ def _plan_materials(team: str, hits: list[dict]) -> str:
         lines = [
             f"对象：{name}",
             f"对接人：{related or name}",
-            f"国内材料：{hit.get('dept_matter') or hit.get('quote') or ''}",
+            f"国内材料：{str(hit.get('dept_matter') or hit.get('quote') or '')[:240]}",
             f"复盘日期：{(progress or {}).get('reviewed') or ''}",
-            f"判断：{(progress or {}).get('verdict') or ''}",
-            "记录：",
-            "\n".join(_salient_lines(str((progress or {}).get("body") or ""))),
+            f"判断：{str((progress or {}).get('verdict') or '')[:320]}",
             "链接：",
-            "\n".join(_hit_urls(hit)),
+            "\n".join(_hit_urls(hit)[:4]),
         ]
         chunks.append("\n".join(lines))
     return "\n\n".join(chunks)[:5000]
