@@ -1937,7 +1937,7 @@ def _valuable_notes(records: list[dict]) -> list[str]:
         verdict = str(row.get("verdict") or "").strip()
         clauses = [p.strip(" ·") for p in re.split(r"[。\n；;]", verdict) if p.strip()]
         if verdict and len(verdict) <= 80 and re.search(
-            r"介绍给|邀请|引荐|已见完|嘉宾|已发布|保持关注|不合适|尚未|待完成", verdict
+            r"介绍给|邀请|引荐|采访|已见完|嘉宾|已发布|保持关注|不合适|尚未|待完成", verdict
         ):
             add(verdict)
         else:
@@ -1989,6 +1989,7 @@ def _plain_action(line: str) -> str:
     text = re.sub(r"^(Next steps?|下一步)\s*[：:]\s*", "", text, flags=re.I)
     text = re.sub(r"^[\d./\-（）()当前]+\s*[·:：]\s*", "", text)
     text = re.sub(r"[🔲🔄✅]\s*", "", text)
+    text = re.sub(r"\s*·\s*(尚未|待完成|待跟进|待发布).*$", "", text)
     text = re.sub(r"\s+", " ", text).strip(" ·，,。")
     return text
 
