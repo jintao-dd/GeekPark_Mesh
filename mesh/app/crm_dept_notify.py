@@ -1694,23 +1694,57 @@ def _fallback_plan(team: str, hits: list[dict]) -> dict[str, Any]:
     }
 
 
+def _plan_usable(data: Any) -> bool:
+    return isinstance(data, dict) and bool(str(data.get("doing") or "").strip()) and bool(str(data.get("advice") or "").strip())
+
+
+def _plan_from_project_model(user: str) -> dict:
+    """指定模型不可用时，用项目里正在用的模型写策划。"""
+    key = (os.environ.get("MESH_LLM_API_KEY") or "").strip()
+    model = (os.environ.get("MESH_LLM_MODEL") or "").strip()
+    base = (os.environ.get("MESH_LLM_BASE_URL") or "").strip()
+    if not (key and model and base):
+        return {}
+    from .llm import parse_json
+    from .providers.openai_compat_provider import OpenAICompatProvider
+
+    provider = OpenAICompatProvider()
+    provider.key = key
+    provider.model = model
+    provider.base = base
+    provider.force_disable_thinking = True
+    try:
+        detail = provider.complete_detail(_PLAN_SYSTEM, user, max_tokens=900, task="semantic")
+    except Exception:
+        _log.warning("crm dept plan project model failed", exc_info=True)
+        return {}
+    text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
+    if not text or "restricted" in text.lower():
+        return {}
+    try:
+        data = parse_json(text)
+    except Exception:
+        _log.warning("crm dept plan project model json failed")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _plan_for(compare: dict[str, Any], team: str, hits: list[dict]) -> dict[str, Any]:
     cache = compare.setdefault("_plans", {})
     if isinstance(cache.get(team), dict):
         return cache[team]
     plan = _fallback_plan(team, hits)
     if copy_llm_enabled() and hits:
+        user = _plan_materials(team, hits)
+        data: dict = {}
         try:
-            data = _direction_call(
-                _PLAN_SYSTEM,
-                _plan_materials(team, hits),
-                max_tokens=900,
-                retry_thinking=False,
-            )
+            data = _direction_call(_PLAN_SYSTEM, user, max_tokens=900, retry_thinking=False)
         except Exception:
             _log.warning("crm dept plan llm failed", exc_info=True)
             data = {}
-        if isinstance(data, dict) and str(data.get("doing") or "").strip() and str(data.get("advice") or "").strip():
+        if not _plan_usable(data):
+            data = _plan_from_project_model(user)
+        if _plan_usable(data):
             for key in ("title", "doing", "contacts", "advice", "next_dept", "next_crm"):
                 val = str(data.get(key) or "").strip()
                 if val:
