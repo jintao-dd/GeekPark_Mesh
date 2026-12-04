@@ -1714,7 +1714,7 @@ def _plan_from_project_model(user: str) -> dict:
     provider.base = base
     provider.force_disable_thinking = True
     try:
-        detail = provider.complete_detail(_PLAN_SYSTEM, user, max_tokens=900, task="semantic")
+        detail = provider.complete_detail(_PLAN_SYSTEM, user, max_tokens=1600, task="semantic")
     except Exception:
         _log.warning("crm dept plan project model failed", exc_info=True)
         return {}
@@ -1738,7 +1738,7 @@ def _plan_for(compare: dict[str, Any], team: str, hits: list[dict]) -> dict[str,
         user = _plan_materials(team, hits)
         data: dict = {}
         try:
-            data = _direction_call(_PLAN_SYSTEM, user, max_tokens=900, retry_thinking=False)
+            data = _direction_call(_PLAN_SYSTEM, user, max_tokens=1600, retry_thinking=False)
         except Exception:
             _log.warning("crm dept plan llm failed", exc_info=True)
             data = {}
