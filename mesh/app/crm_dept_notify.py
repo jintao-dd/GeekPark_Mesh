@@ -707,7 +707,7 @@ def _take_candidates(con, hit: dict) -> list[dict]:
     else:
         where = _ci("name") + " OR " + _ci("scenario") + " OR " + _ci("verdict")
         params = (_like(name), _like(name), _like(name))
-    order = " ORDER BY COALESCE(last_reviewed, '') DESC LIMIT 8"
+    order = " ORDER BY COALESCE(last_reviewed, '') DESC LIMIT 20"
     full = (
         "SELECT notion_id, name, person_names, verdict, scenario, last_reviewed, is_prospect, owner "
         "FROM crm_takes WHERE " + where + order
@@ -722,36 +722,43 @@ def _take_candidates(con, hit: dict) -> list[dict]:
         return _rows(con, base, params)
 
 
+def _take_record(con, take: dict) -> dict:
+    body = ""
+    nid = str(take.get("notion_id") or "").strip()
+    if nid:
+        try:
+            from .notion_crm import page_timeline_text
+
+            body = _plain_progress(page_timeline_text(con, nid, max_chars=12000), 8000)
+        except Exception:
+            body = ""
+    prospect = str(take.get("is_prospect") or "").strip()
+    return {
+        "owner": str(take.get("owner") or "").strip(),
+        "verdict": str(take.get("verdict") or "").strip(),
+        "scenario": str(take.get("scenario") or "").strip(),
+        "reviewed": str(take.get("last_reviewed") or "")[:10],
+        "body": body,
+        "prospect": prospect.lower() not in ("", "0", "false", "no", "否"),
+    }
+
+
 def _take_progress(con, hit: dict) -> dict:
-    """思琪这边的对接进展：判断、场景，以及 Take 正文。"""
+    """这个人在 CRM 里对得上的全部 Takes：判断、场景和正文。"""
     name = str(hit.get("crm_name") or "").strip()
     if len(name) < 2:
         return {}
+    records: list[dict] = []
     for take in _take_candidates(con, hit):
         pieces: list[str] = []
         for key in ("name", "person_names", "scenario"):
             pieces.extend(_name_pieces(str(take.get(key) or "")))
         if name.casefold() not in {p.casefold() for p in pieces}:
             continue
-        body = ""
-        nid = str(take.get("notion_id") or "").strip()
-        if nid:
-            try:
-                from .notion_crm import page_timeline_text
-
-                body = _plain_progress(page_timeline_text(con, nid, max_chars=2400), 2000)
-            except Exception:
-                body = ""
-        prospect = str(take.get("is_prospect") or "").strip()
-        return {
-            "owner": str(take.get("owner") or "").strip(),
-            "verdict": str(take.get("verdict") or "").strip(),
-            "scenario": str(take.get("scenario") or "").strip(),
-            "reviewed": str(take.get("last_reviewed") or "")[:10],
-            "body": body,
-            "prospect": prospect.lower() not in ("", "0", "false", "no", "否"),
-        }
-    return {}
+        records.append(_take_record(con, take))
+    if not records:
+        return {}
+    return {**records[0], "records": records}
 
 
 def _overseas_text(progress: dict) -> str:
@@ -1261,29 +1268,26 @@ def _link_company_to_one_person(con, mentioned: list[dict]) -> None:
         hit["touched"] = True
 
 
-def _salient_lines(body: str) -> list[str]:
-    """表格、旧判断、英文备忘收成句子，链接留在原句里。"""
+def _record_lines(body: str) -> list[str]:
+    """Take 正文全部留下。表格改成一行一条，方便读。"""
     out: list[str] = []
     for raw in (body or "").splitlines():
         line = raw.strip()
-        if not line or line in {"---"} or line.lower() == "跟进记录 log":
+        if not line or line == "---" or line.lower() == "跟进记录 log":
+            continue
+        if set(line) <= set("-|: "):
             continue
         if line.startswith("|"):
             cells = [c.strip() for c in line.strip("|").split("|")]
             cells = [c for c in cells if c and not re.fullmatch(r"[-: ]+", c)]
-            if not cells or any(c in {"日期", "当时的 next step", "上一条完成了吗", "新的 next step / 状态"} for c in cells):
+            if not cells or any(
+                c in {"日期", "当时的 next step", "上一条完成了吗", "新的 next step / 状态"}
+                for c in cells
+            ):
                 continue
-            line = "，".join(cells[:4])
-        keep = bool(re.search(r"https?://", line) or re.search(r"[\u4e00-\u9fff]", line))
-        keep = keep or bool(re.search(r"next step|superseded", line, re.I))
-        if not keep:
-            continue
-        if len(line) > 220 and not re.search(r"https?://", line):
-            line = line[:219].rstrip() + "…"
-        if line not in out:
+            line = " · ".join(cells)
+        if line and line not in out:
             out.append(line)
-        if len(out) >= 8:
-            break
     return out
 
 
@@ -1319,7 +1323,7 @@ def _fallback_copy(hit: dict, team: str) -> dict[str, Any]:
         val = str((progress or {}).get(key) or "").strip()
         if val and val not in crm_bits:
             crm_bits.append(val)
-    for line in _salient_lines(str((progress or {}).get("body") or "")):
+    for line in _record_lines(str((progress or {}).get("body") or "")):
         if line not in crm_bits:
             crm_bits.append(line)
     crm_text = "\n".join(crm_bits).strip()
@@ -1889,15 +1893,26 @@ def _use_line(sentence: str) -> str:
     return ""
 
 
+def _progress_records(progress: dict) -> list[dict]:
+    records = progress.get("records")
+    if isinstance(records, list) and records:
+        return [row for row in records if isinstance(row, dict)]
+    if any(str(progress.get(key) or "").strip() for key in ("verdict", "body", "scenario")):
+        return [progress]
+    return []
+
+
 def _value_block(hit: dict) -> dict[str, Any] | None:
-    """只留 CRM 比部门原文多出来的信息。没有增量的人不进卡片。"""
+    """这个人在 CRM 里的记录整份放上。只有「待约见面」这类空记录的不进卡片。"""
     progress = hit.get("progress") if isinstance(hit.get("progress"), dict) else {}
-    verdict = str((progress or {}).get("verdict") or "").strip()
+    records = _progress_records(progress or {})
     urls = _hit_urls(hit)
-    if _crm_is_thin(verdict, urls):
+    blob = "\n".join(
+        str(row.get("verdict") or "") + "\n" + str(row.get("body") or "") for row in records
+    )
+    if _crm_is_thin(blob, urls) and not any(_record_lines(str(row.get("body") or "")) for row in records):
         return None
-    sentence = _crm_sentence(verdict)
-    if not sentence and not urls:
+    if not records and not urls:
         return None
     crm_name = str(hit.get("crm_name") or "").strip()
     related = str(hit.get("related_person") or "").strip()
@@ -1911,15 +1926,23 @@ def _value_block(hit: dict) -> dict[str, Any] | None:
         title = f"{cn} · {crm_name}"
     else:
         title = crm_name
-    reviewed = _short_day(str((progress or {}).get("reviewed") or ""))
-    crm = ""
-    if sentence:
-        crm = (f"思琪{reviewed}：" if reviewed else "CRM：") + sentence
+    notes: list[str] = []
+    for row in records:
+        reviewed = _short_day(str(row.get("reviewed") or ""))
+        head = f"思琪{reviewed}" if reviewed else "CRM"
+        notes.append(head)
+        verdict = str(row.get("verdict") or "").strip()
+        scenario = str(row.get("scenario") or "").strip()
+        if verdict:
+            notes.append(verdict)
+        if scenario and scenario not in {"观察", "访谈内容"} and scenario not in verdict:
+            notes.append(scenario)
+        notes.extend(_record_lines(str(row.get("body") or "")))
+        notes.append("")
     return {
         "title": title,
         "dept": _dept_clause(hit),
-        "crm": crm,
-        "use": _use_line(sentence),
+        "notes": [line for line in notes if line is not None],
         "urls": urls,
     }
 
@@ -1933,10 +1956,7 @@ def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
         lines.append(f"**{block['title']}**")
         if block["dept"]:
             lines.append("你们这周：" + block["dept"])
-        if block["crm"]:
-            lines.append(block["crm"])
-        if block["use"]:
-            lines.append(block["use"])
+        lines.extend(block["notes"])
         lines.extend(block["urls"])
         lines.append("")
     return lines
@@ -1955,14 +1975,14 @@ def render_plan_text(
     if not picked:
         return ""
     _, people, companies = picked[0]
-    hits = list(people[:8]) + list(companies[:6])
+    hits = list(people) + list(companies)
     lines = _value_plan_lines(team, hits)
     if not lines:
         return ""
     text = [f"海外联动  {period_label or slug}", ""]
     text.extend(lines)
     text.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
-    return _clip_lines(text, limit=4000)
+    return _clip_lines(text, limit=30000)
 
 
 def render_plan_card(
@@ -1977,10 +1997,26 @@ def render_plan_card(
     if not picked:
         return None
     _, people, companies = picked[0]
-    lines = _value_plan_lines(team, list(people[:8]) + list(companies[:6]))
+    lines = _value_plan_lines(team, list(people) + list(companies))
     if not lines:
         return None
-    body = "\n".join(lines[3:]).strip()
+    chunks: list[str] = []
+    current: list[str] = []
+    for line in lines[3:]:
+        if line.startswith("**") and current:
+            chunks.append("\n".join(current).strip())
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append("\n".join(current).strip())
+    elements = [{"tag": "markdown", "content": chunk} for chunk in chunks if chunk]
+    elements.append(
+        {
+            "tag": "markdown",
+            "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+        }
+    )
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},
@@ -1989,15 +2025,7 @@ def render_plan_card(
             "title": {"tag": "plain_text", "content": _address_team(team)[:40]},
             "subtitle": {"tag": "plain_text", "content": "CRM 能补上的"},
         },
-        "body": {
-            "elements": [
-                {"tag": "markdown", "content": body},
-                {
-                    "tag": "markdown",
-                    "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
-                },
-            ]
-        },
+        "body": {"elements": elements},
     }
 
 
