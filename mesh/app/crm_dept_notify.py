@@ -1769,7 +1769,7 @@ def _plan_names(hits: list[dict]) -> list[str]:
         marked = re.match(r"\s*([\u4e00-\u9fff]{2,6})\s*[：:]", matter)
         if marked:
             name = marked.group(1)
-            if name not in names:
+            if name not in names and name not in {"待办", "目前", "另外", "同时", "国内"}:
                 names.append(name)
     return names
 
