@@ -14,6 +14,7 @@ def _no_live_direction_llm(monkeypatch):
     monkeypatch.setenv("MESH_CRM_DEPT_DIRECTION_LLM", "0")
     monkeypatch.setenv("MESH_CRM_DEPT_COPY_LLM", "0")
     monkeypatch.setenv("MESH_CRM_DEPT_CARD", "0")
+    monkeypatch.setenv("MESH_CRM_DEPT_DOC_POLISH", "0")
 
 
 def _con():
@@ -565,6 +566,52 @@ def test_doc_summary_keeps_title_and_matching_sentence(monkeypatch):
     assert not mod._grounded("编辑部在调研多模态选题", "OpenAI手机选型用联发科")
     kept = mod._lay_out_people("先把 Yu Su 邀进闭门会，再约 Henry Yin。", ["Yu Su", "Henry Yin"])
     assert "先把 Yu Su 邀进闭门会" in kept and "\n\n**Yu Su**" not in kept
+
+
+def test_doc_polish_rejects_facts_that_are_not_in_the_note(monkeypatch):
+    assert "不是已经发出" in mod._DOC_POLISH_SYSTEM
+    assert "不要加人" in mod._DOC_POLISH_SYSTEM
+    assert "不要用文档标题上的日期" in mod._DOC_POLISH_SYSTEM
+    item = {
+        "title": "8.24 Sunnyvale",
+        "speaker": "Bodi",
+        "clause": "我把 deck 发给你",
+        "prior": "问（Lilyann）：也可以给我发一下你们的 deck",
+    }
+    assert mod._sentence_from_slots(
+        item, {"who": "Bodi", "to": "Lilyann", "act": "promise_send", "what": "deck", "when": ""}
+    ) == "Bodi答应把deck发给思琪"
+    assert mod._sentence_from_slots(
+        item, {"who": "张鹏", "to": "思琪", "act": "promise_send", "what": "deck", "when": ""}
+    ) == ""
+    assert mod._sentence_from_slots(
+        item, {"who": "Bodi", "to": "思琪", "act": "promise_send", "what": "合同", "when": ""}
+    ) == ""
+    event = {
+        "title": "8.24 Sunnyvale",
+        "speaker": "Lilyann",
+        "clause": "他们下一场应该是在 10 月的 Tech Week",
+        "prior": "",
+    }
+    assert mod._sentence_from_slots(
+        event, {"who": "思琪", "to": "", "act": "next_event", "what": "Tech Week", "when": "下周三"}
+    ) == ""
+    assert mod._sentence_from_slots(
+        event, {"who": "思琪", "to": "", "act": "next_event", "what": "Tech Week", "when": "10 月"}
+    ) == "当时说到，下一场是10 月的Tech Week"
+    monkeypatch.setenv("MESH_CRM_DEPT_DOC_POLISH", "1")
+    monkeypatch.setattr(
+        mod,
+        "_polish_slots",
+        lambda item: {"who": "张鹏", "to": "思琪", "act": "promise_send", "what": "deck", "when": ""},
+    )
+    fallen = mod._polished_clause(
+        "8.24",
+        "答（Bodi）：我把 deck 发给你",
+        "我把 deck 发给你",
+        "问（Lilyann）：发一下你们的 deck",
+    )
+    assert fallen == "Bodi说：我把 deck 发给你"
 
 
 def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):

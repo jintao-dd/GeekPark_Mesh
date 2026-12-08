@@ -95,6 +95,23 @@ _PLAN_SYSTEM = """你是硅谷 CRM，给国内一个部门写一页策划。这�
 {"title":"这件事的题目","doing":"国内这周在做的事","contacts":"能用的人，以及现在到哪一步","advice":"建议怎么做","next_dept":"国内下一步","next_crm":"思琪下一步","links":[]}"""
 
 
+_DOC_POLISH_SYSTEM = """你在把会议纪要里的一句原话收成四个空。卡片上的句子由程序来写，你不要写句子，不要写解释。
+
+只许使用这四行材料：文档标题、说话人、原话、上一句。材料里没有的人、时间、结果，对应的空留空字符串。
+
+act 只能是这三个词里的一个。对不上就留空：
+- promise_send：原话是在答应把一样东西发给别人。「行」「没问题」「发给你」只表示答应，不是已经发出，也不是已经收到。
+- promise_contact：原话是打算去联系某个人或团队。「去联系」「联系一下」「引荐」只表示打算，不是已经联系上。
+- next_event：原话是在说下一场的时间或场合。这是当时说的安排，不是这周新定的。
+
+who 填说话人。材料里写的是 Lilyann，就填思琪。其他人照材料里的名字写，不要换人，不要加人。
+to 只有 promise_send 才填，而且必须是上一句或原话里出现的听的人。没有就留空。Lilyann 填思琪。不要把说话人自己填进 to。
+what 从原话里照抄那个对象，用原词，不要换成别的东西，不要加「已经」。
+when 只有 next_event 才填，而且必须是原话里已经写着的时间，照抄。原话里没有时间就留空。不要用文档标题上的日期充当下一场的时间。
+
+只输出 JSON：{"who":"","to":"","act":"","what":"","when":""}"""
+
+
 def enabled() -> bool:
     raw = (os.environ.get("MESH_CRM_DEPT_NOTIFY") or "1").strip().lower()
     return raw not in ("0", "false", "no", "off")
@@ -107,6 +124,11 @@ def copy_llm_enabled() -> bool:
 
 def direction_llm_enabled() -> bool:
     raw = (os.environ.get("MESH_CRM_DEPT_DIRECTION_LLM") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def doc_polish_enabled() -> bool:
+    raw = (os.environ.get("MESH_CRM_DEPT_DOC_POLISH") or "1").strip().lower()
     return raw not in ("0", "false", "no", "off")
 
 
@@ -2158,6 +2180,160 @@ def _commitment_clause(sentence: str) -> str:
     return clause
 
 
+def _note_speaker(sentence: str) -> str:
+    found = re.search(r"(?:问|答)（([^）]{1,20})）", sentence or "")
+    return found.group(1).strip() if found else ""
+
+
+def _show_person(name: str) -> str:
+    text = (name or "").strip()
+    if text in {"Lilyann", "思琪"}:
+        return "思琪"
+    return text
+
+
+def _note_people(item: dict) -> set[str]:
+    names = set()
+    speaker = str(item.get("speaker") or "").strip()
+    if speaker:
+        names.add(speaker)
+    blob = "\n".join(str(item.get(key) or "") for key in ("clause", "prior", "speaker"))
+    for found in re.finditer(r"(?:问|答)（([^）]{1,20})）", blob):
+        names.add(found.group(1).strip())
+    if "Lilyann" in names or "思琪" in names:
+        names.update({"Lilyann", "思琪"})
+    return {name for name in names if name}
+
+
+def _acts_for_clause(clause: str) -> set[str]:
+    acts = set()
+    if re.search(r"发给|给你", clause or ""):
+        acts.add("promise_send")
+    if re.search(r"联系|引荐", clause or ""):
+        acts.add("promise_contact")
+    if re.search(r"下一场|Tech Week|Demo Day", clause or "", re.I):
+        acts.add("next_event")
+    return acts
+
+
+def _slot_text(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _in_source(piece: str, source: str) -> bool:
+    token = re.sub(r"\s+", "", piece or "").lower()
+    blob = re.sub(r"\s+", "", source or "").lower()
+    return len(token) >= 2 and token in blob
+
+
+def _sentence_from_slots(item: dict, slots: dict) -> str:
+    """只接受对得上原话的空。对不上就返回空，调用方退回原话。"""
+    if not isinstance(slots, dict):
+        return ""
+    clause = str(item.get("clause") or "").strip()
+    who = _slot_text(slots.get("who"))
+    to = _slot_text(slots.get("to"))
+    act = _slot_text(slots.get("act"))
+    what = _slot_text(slots.get("what"))
+    when = _slot_text(slots.get("when"))
+    people = _note_people(item)
+    allowed = _acts_for_clause(clause)
+    if act not in allowed:
+        return ""
+    if who and who not in people:
+        return ""
+    if to and (to not in people or _show_person(to) == _show_person(who)):
+        return ""
+    if not what or len(what) > 24 or not _in_source(what, clause):
+        return ""
+    if when and (len(when) > 16 or not _in_source(when, clause)):
+        return ""
+    if act == "promise_send":
+        if not who:
+            return ""
+        if to:
+            return f"{_show_person(who)}答应把{what}发给{_show_person(to)}"
+        return f"{_show_person(who)}答应发送{what}"
+    if act == "promise_contact":
+        if not who:
+            return ""
+        return f"{_show_person(who)}打算联系{what}"
+    if act != "next_event":
+        return ""
+    if when and _in_source(what, when):
+        return f"当时说到，下一场是{when}"
+    if when:
+        return f"当时说到，下一场是{when}的{what}"
+    return f"当时说到，下一场是{what}"
+
+
+def _polish_from_project_model(user: str) -> dict:
+    key = (os.environ.get("MESH_LLM_API_KEY") or "").strip()
+    model = (os.environ.get("MESH_LLM_MODEL") or "").strip()
+    base = (os.environ.get("MESH_LLM_BASE_URL") or "").strip()
+    if not (key and model and base):
+        return {}
+    from .llm import parse_json
+    from .providers.openai_compat_provider import OpenAICompatProvider
+
+    provider = OpenAICompatProvider()
+    provider.key = key
+    provider.model = model
+    provider.base = base
+    provider.force_disable_thinking = True
+    try:
+        detail = provider.complete_detail(_DOC_POLISH_SYSTEM, user, max_tokens=300, task="semantic")
+    except Exception:
+        _log.warning("crm dept doc polish project model failed", exc_info=True)
+        return {}
+    text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
+    if not text or "restricted" in text.lower():
+        return {}
+    try:
+        data = parse_json(text)
+    except Exception:
+        _log.warning("crm dept doc polish project model json failed")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _polish_slots(item: dict) -> dict:
+    if not doc_polish_enabled():
+        return {}
+    user = "\n".join(
+        [
+            f"文档标题：{str(item.get('title') or '').strip() or '没有'}",
+            f"说话人：{str(item.get('speaker') or '').strip() or '材料里没有写'}",
+            f"原话：{str(item.get('clause') or '').strip()}",
+            f"上一句：{str(item.get('prior') or '').strip() or '没有'}",
+        ]
+    )
+    data: dict = {}
+    try:
+        data = _direction_call(_DOC_POLISH_SYSTEM, user, max_tokens=300, retry_thinking=False)
+    except Exception:
+        _log.warning("crm dept doc polish direction model failed", exc_info=True)
+        data = {}
+    if not data:
+        data = _polish_from_project_model(user)
+    return data if isinstance(data, dict) else {}
+
+
+def _polished_clause(title: str, sentence: str, clause: str, prior: str) -> str:
+    """纪要改成一句人话。模型填空失败，或填了材料里没有的内容，就退回原话。"""
+    speaker = _note_speaker(sentence)
+    if not doc_polish_enabled():
+        return clause
+    item = {"title": title, "speaker": speaker, "clause": clause, "prior": prior}
+    line = _sentence_from_slots(item, _polish_slots(item))
+    if line:
+        return line
+    shown = _show_person(speaker)
+    if shown:
+        return f"{shown}说：{clause}"
+    return clause
+
+
 def _doc_summaries(urls: list[str], focus: str) -> list[str]:
     """文档标题加一句和这件事有关的摘要。读不到或对不上就不放。"""
     words = [
@@ -2195,7 +2371,17 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
             clause = _commitment_clause(best)
             if not clause or not _grounded(clause, content) or clause in picked:
                 continue
-            picked.append(clause)
+            prior = ""
+            if best in sentences:
+                index = sentences.index(best)
+                if index > 0:
+                    prev = sentences[index - 1]
+                    if _note_speaker(prev) and word.lower() in prev.lower():
+                        prior = prev[:120]
+            line = _polished_clause(title, best, clause, prior)
+            if not line or line in picked:
+                continue
+            picked.append(line)
             if len(picked) >= 3:
                 break
         if not picked:
