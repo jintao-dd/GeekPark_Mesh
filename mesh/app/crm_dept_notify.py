@@ -1845,13 +1845,31 @@ def _plan_lines(team: str, plan: dict[str, Any]) -> list[str]:
     return [line for line in lines if line is not None]
 
 
+def _one_dept_sentence(matter: str) -> str:
+    """部门这周只留一句。有见面时间就留带时间的那句。"""
+    raw = re.sub(r"\s+", " ", matter or "").strip()
+    parts = [part.strip(" ，,、") for part in re.split(r"[。！？；;]", raw) if part.strip()]
+    if not parts:
+        return ""
+    chosen = parts[0]
+    if len(raw) > 36:
+        dated = [part for part in parts if re.search(r"\d+\s*[号月日]", part)]
+        if dated:
+            chosen = dated[0]
+    if len(chosen) > 28:
+        head = re.split(r"[，,]", chosen, maxsplit=1)[0].strip()
+        if len(head) >= 6:
+            chosen = head
+    return chosen[:42]
+
+
 def _dept_clause(hit: dict) -> str:
     matter = str(hit.get("dept_matter") or hit.get("quote") or "").strip()
     matter = re.sub(r"^在谈.+?。", "", matter).strip()
     marked = re.match(r"^[^：:\n]{1,24}[：:]\s*(.+)$", matter)
     if marked:
         matter = marked.group(1).strip()
-    return matter[:160]
+    return _one_dept_sentence(matter)
 
 
 def _crm_sentence(verdict: str) -> str:
@@ -1951,7 +1969,23 @@ def _fact_kind(line: str) -> str:
         return "open"
     if re.search(r"领投|想对接|重点引子", line or ""):
         return "background"
+    if re.search(r"Next step|下一步|(?:^|\s)\d+\s*[)）]", line or "", re.I):
+        return "next"
     return "judgment"
+
+
+def _step_pieces(text: str) -> list[str]:
+    """同一条 Next steps 里的 1)、2) 拆开。每一条都还是原文。"""
+    if not re.search(r"\d+\s*[)）]", text or ""):
+        return [text] if text else []
+    kept: list[str] = []
+    for part in re.split(r"\d+\s*[)）]", text):
+        part = re.sub(r"（[^）]{0,8}）", "", part)
+        part = re.sub(r"^(Next steps?|下一步|两项)\s*[：:]*", "", part, flags=re.I)
+        part = part.strip(" ：:，,。；;、")
+        if len(re.findall(r"[\u4e00-\u9fff]", part)) >= 4:
+            kept.append(part)
+    return kept or ([text] if text else [])
 
 
 def _valuable_notes(records: list[dict]) -> list[dict]:
@@ -1960,7 +1994,11 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
     seen: set[str] = set()
 
     def add(line: str, day: str, source: str) -> None:
-        text = _plain_action(line)
+        base = _plain_action(line)
+        for text in _step_pieces(base):
+            _add_note(text, line, day, source)
+
+    def _add_note(text: str, line: str, day: str, source: str) -> None:
         if len(text) < 4 or _STALE.search(text):
             return
         if not re.search(r"[\u4e00-\u9fff]", text):
@@ -1970,14 +2008,17 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
         if not _grounded(text, source):
             return
         key = _action_key(text)
-        kind = _fact_kind(line + text)
+        kind = _fact_kind(line + "\n" + text)
         if key in seen:
             prev = next(item for item in notes if item["key"] == key)
             opens = kind == "open" or prev["kind"] == "open"
             longer = len(text) > len(prev["text"]) and (kind == "open" or prev["kind"] != "open")
             if (kind == "open" and prev["kind"] != "open") or longer:
                 prev["text"] = text[:180]
-                prev["kind"] = "open" if opens else prev["kind"]
+                if opens:
+                    prev["kind"] = "open"
+                elif kind == "next":
+                    prev["kind"] = "next"
                 prev["day"] = _fact_day(line, day)
             return
         seen.add(key)
@@ -2005,7 +2046,7 @@ def _valuable_notes(records: list[dict]) -> list[dict]:
         notes = [
             note
             for note in notes
-            if note["kind"] == "open" or len(re.findall(r"[\u4e00-\u9fff]", note["text"])) >= 8
+            if note["kind"] in {"open", "next"} or len(re.findall(r"[\u4e00-\u9fff]", note["text"])) >= 8
         ]
     return notes
 
@@ -2093,6 +2134,25 @@ def _read_feishu_doc(token: str) -> tuple[str, str]:
     return title, content
 
 
+def _commitment_clause(sentence: str) -> str:
+    """纪要里只留承诺那半句，前后铺垫不要。"""
+    found = re.search(
+        r"(我把[^，。；\n]{0,30}发给[^，。；\n]{0,16}"
+        r"|我去联系[^，。；\n]{0,36}"
+        r"|去联系一下[^，。；\n]{0,36}"
+        r"|下一场[^，。；\n]{0,28}"
+        r"|答应[^，。；\n]{0,28}发给[^，。；\n]{0,12}"
+        r"|[^，。；\n]{2,18}引荐[^，。；\n]{0,16})",
+        sentence or "",
+    )
+    if not found:
+        return ""
+    clause = found.group(0).strip(" ，,。；;、")
+    if len(re.findall(r"[\u4e00-\u9fff]", clause)) < 4 and "deck" not in clause.lower():
+        return ""
+    return clause
+
+
 def _doc_summaries(urls: list[str], focus: str) -> list[str]:
     """文档标题加一句和这件事有关的摘要。读不到或对不上就不放。"""
     words = [
@@ -2114,7 +2174,7 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
         sentences = []
         for sentence in re.split(r"[。\n]", content):
             sentence = re.sub(r"\s+", " ", sentence).strip()
-            if len(sentence) >= 12:
+            if len(sentence) >= 8:
                 sentences.append(sentence)
         for word in words:
             matched = [sentence for sentence in sentences if word.lower() in sentence.lower()]
@@ -2127,9 +2187,10 @@ def _doc_summaries(urls: list[str], focus: str) -> list[str]:
                     len(sentence),
                 ),
             )
-            short = best[:120]
-            if short not in picked:
-                picked.append(short)
+            clause = _commitment_clause(best)
+            if not clause or not _grounded(clause, content) or clause in picked:
+                continue
+            picked.append(clause)
             if len(picked) >= 3:
                 break
         if not picked:
@@ -2154,6 +2215,8 @@ def _value_plan_lines(team: str, hits: list[dict]) -> list[str]:
             text = str(fact.get("text") or "").rstrip("。")
             if fact.get("kind") == "open":
                 lines.append(f"思琪{day}还没做完：{text}。")
+            elif fact.get("kind") == "next":
+                lines.append(f"思琪{day}的下一步：{text}。")
             elif fact.get("kind") == "background":
                 lines.append(f"思琪{day}：{text}。")
             else:

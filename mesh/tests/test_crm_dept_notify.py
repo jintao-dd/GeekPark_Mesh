@@ -567,6 +567,37 @@ def test_doc_summary_keeps_title_and_matching_sentence(monkeypatch):
     assert "先把 Yu Su 邀进闭门会" in kept and "\n\n**Yu Su**" not in kept
 
 
+def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):
+    assert mod._dept_clause(
+        {"dept_matter": "CES 期间会去 LV，后去深圳；目前约定 6 号或 7 号晚上在 LV 聚。后面还有很长的背景。"}
+    ) == "目前约定 6 号或 7 号晚上在 LV 聚"
+    assert mod._dept_clause(
+        {"dept_matter": "OpenAI手机选型用联发科，高通与联发科为SKU定制芯片；内部预期回落。"}
+    ) == "OpenAI手机选型用联发科"
+    notes = mod._valuable_notes(
+        [
+            {
+                "verdict": "",
+                "reviewed": "2026-09-22",
+                "body": "Next steps（两项）：1) 安排本月 28 号在北京和我们创始人见一面。2) 引荐他给硬谷101。",
+            }
+        ]
+    )
+    text = " ".join(note["text"] for note in notes)
+    assert "北京" in text and "硬谷" in text and "两项" not in text
+    assert notes and all(note["kind"] == "next" for note in notes)
+    monkeypatch.setattr(
+        mod,
+        "_read_feishu_doc",
+        lambda token: (
+            "8.24 见面",
+            "答（Bodi）：明白明白，行，那没问题，我把 deck 发给你。",
+        ),
+    )
+    summary = "\n".join(mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck"))
+    assert "我把 deck 发给你" in summary and "明白明白" not in summary
+
+
 def test_company_mention_links_the_one_person_in_crm():
     con = _con()
     con.execute("UPDATE crm_people SET company_names='破壳创智' WHERE notion_id='p1'")
