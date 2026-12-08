@@ -1859,6 +1859,16 @@ def handle_feishu_event(
     if event_type in ("card.action.trigger", "card.action.trigger_v1"):
         # 点了「发送追问」但输入为空：_parse_card_action 返回 None
         raw_action = event.get("action") if isinstance(event, dict) else {}
+        review_value = raw_action.get("value") if isinstance(raw_action, dict) else {}
+        if isinstance(review_value, str):
+            try:
+                review_value = json.loads(review_value)
+            except Exception:
+                review_value = {}
+        if isinstance(review_value, dict) and str(review_value.get("kind") or "") == "crm_dept_review":
+            from ..crm_dept_notify import handle_review_action
+
+            return handle_review_action(event if isinstance(event, dict) else {})
         btn_name = ""
         if isinstance(raw_action, dict):
             btn_name = str(raw_action.get("name") or "").strip()

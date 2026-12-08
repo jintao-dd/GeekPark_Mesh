@@ -659,6 +659,42 @@ def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):
     assert len(beijing) == 1 and beijing[0]["kind"] == "open"
 
 
+def test_review_save_and_approve_without_owner(monkeypatch):
+    con = _con()
+    sent = []
+    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(kw) or {"ok": True})
+    body = "给编辑部\n\n**韩乾源**\n原来的话。\n\n**李四**\n另一段。"
+    mod.save_review(con, "2026-12-02", "编辑部", body, "draft")
+    saved = mod.handle_review_action(
+        {
+            "operator": {"open_id": "ou_test"},
+            "action": {
+                "value": {"kind": "crm_dept_review", "act": "save", "slug": "2026-12-02", "team": "编辑部"},
+                "form_value": {"p0": "**韩乾源**\n改过的话。", "p1": "**李四**\n另一段。"},
+            },
+        },
+        con,
+    )
+    stored = mod.load_review(con, "2026-12-02", "编辑部")["body"]
+    assert "改过的话" in stored and "原来的话" not in stored
+    assert "通过并发送" in str(saved["card"])
+    approved = mod.handle_review_action(
+        {
+            "operator": {"open_id": "ou_test"},
+            "action": {
+                "value": {"kind": "crm_dept_review", "act": "approve", "slug": "2026-12-02", "team": "编辑部"},
+            },
+        },
+        con,
+    )
+    assert approved["toast"]["content"].startswith("已通过")
+    assert sent == []
+    assert mod.load_review(con, "2026-12-02", "编辑部")["status"] == "approved"
+    editing = mod.render_review_card(team="编辑部", slug="2026-12-02", body=stored, mode="edit")
+    assert "p0" in str(editing) and "p1" in str(editing)
+    assert "通过并发送" not in str(editing)
+
+
 def test_company_mention_links_the_one_person_in_crm():
     con = _con()
     con.execute("UPDATE crm_people SET company_names='破壳创智' WHERE notion_id='p1'")

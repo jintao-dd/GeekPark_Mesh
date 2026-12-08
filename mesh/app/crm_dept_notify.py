@@ -2455,6 +2455,279 @@ def render_plan_text(
     return _clip_lines(text, limit=30000)
 
 
+def _review_parts(body: str) -> tuple[str, list[str]]:
+    """开头说明不动，每个人一块可以改。预览链接不进编辑框。"""
+    intro: list[str] = []
+    people: list[list[str]] = []
+    for line in (body or "").splitlines():
+        if line.startswith("http://") or line.startswith("https://"):
+            continue
+        if line.startswith("**"):
+            people.append([line])
+        elif people:
+            people[-1].append(line)
+        else:
+            intro.append(line)
+    chunks = ["\n".join(block).strip() for block in people]
+    return "\n".join(intro).strip(), [chunk for chunk in chunks if chunk]
+
+
+def _compose_review_body(intro: str, chunks: list[str], slug: str) -> str:
+    lines: list[str] = []
+    if intro.strip():
+        lines.extend([intro.strip(), ""])
+    for chunk in chunks:
+        text = chunk.strip()
+        if text:
+            lines.extend([text, ""])
+    lines.append(f"https://mesh.geekpark.ai/{slug}?preview=1")
+    return "\n".join(lines).strip()
+
+
+def _review_button(label: str, act: str, slug: str, team: str, *, typ: str = "default") -> dict[str, Any]:
+    return {
+        "tag": "button",
+        "name": f"crm_dept_{act}",
+        "text": {"tag": "plain_text", "content": label},
+        "type": typ,
+        "width": "default",
+        "behaviors": [
+            {
+                "type": "callback",
+                "value": {
+                    "kind": "crm_dept_review",
+                    "act": act,
+                    "slug": slug,
+                    "team": team,
+                },
+            }
+        ],
+    }
+
+
+def _ensure_review_table(con) -> None:
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS crm_dept_review(
+             issue_slug TEXT NOT NULL,
+             team TEXT NOT NULL,
+             body TEXT NOT NULL,
+             status TEXT NOT NULL,
+             updated_by TEXT,
+             updated_at TEXT,
+             PRIMARY KEY (issue_slug, team)
+           )"""
+    )
+
+
+def load_review(con, slug: str, team: str) -> dict[str, str]:
+    _ensure_review_table(con)
+    row = con.execute(
+        "SELECT body, status, updated_by, updated_at FROM crm_dept_review WHERE issue_slug=? AND team=?",
+        (slug, team),
+    ).fetchone()
+    if not row:
+        return {}
+    item = dict(row)
+    return {key: str(item.get(key) or "") for key in ("body", "status", "updated_by", "updated_at")}
+
+
+def save_review(con, slug: str, team: str, body: str, status: str, by: str = "") -> None:
+    _ensure_review_table(con)
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    con.execute("DELETE FROM crm_dept_review WHERE issue_slug=? AND team=?", (slug, team))
+    con.execute(
+        """INSERT INTO crm_dept_review(issue_slug, team, body, status, updated_by, updated_at)
+           VALUES (?,?,?,?,?,?)""",
+        (slug, team, body, status, by, now),
+    )
+
+
+def owner_open_id(team: str) -> str:
+    """部门负责人还没有名单。没有 open_id 就不外发。"""
+    return ""
+
+
+def render_review_card(
+    *,
+    team: str,
+    slug: str,
+    body: str,
+    status: str = "draft",
+    mode: str = "read",
+) -> dict[str, Any]:
+    """群里看的卡。通过之前不发给负责人。修改时每个人一块输入框。"""
+    intro, chunks = _review_parts(body)
+    approved = status == "approved"
+    elements: list[dict[str, Any]] = []
+    if mode == "edit":
+        elements.append(
+            {
+                "tag": "markdown",
+                "content": "每个人一块。改完点保存。保存之后还要再点通过，才会发给负责人。",
+            }
+        )
+        save = _review_button("保存", "save", slug, team, typ="primary")
+        save["form_action_type"] = "submit"
+        cancel = _review_button("取消", "cancel", slug, team)
+        fields: list[dict[str, Any]] = []
+        for index, chunk in enumerate(chunks):
+            label = chunk.splitlines()[0].strip("* ") if chunk.splitlines() else f"第{index + 1}段"
+            fields.append({"tag": "markdown", "content": f"**{label}**"})
+            fields.append(
+                {
+                    "tag": "input",
+                    "name": f"p{index}",
+                    "default_value": chunk[:1000],
+                    "max_length": 1000,
+                    "width": "fill",
+                    "placeholder": {"tag": "plain_text", "content": label[:40] or "这一段"},
+                }
+            )
+        fields.append(save)
+        elements.append({"tag": "form", "name": "crm_dept_edit", "elements": fields})
+        elements.append(cancel)
+    else:
+        if intro:
+            elements.append({"tag": "markdown", "content": intro})
+        for chunk in chunks:
+            elements.append({"tag": "markdown", "content": chunk})
+        elements.append(
+            {
+                "tag": "markdown",
+                "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+            }
+        )
+        if approved:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": "已通过。这个部门还没有负责人，所以没有外发。",
+                }
+            )
+            again = _review_button("再改一下", "edit", slug, team)
+            elements.append(again)
+        else:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": "点修改可以改字。点通过后才会发给这个部门的负责人。",
+                }
+            )
+            edit = _review_button("修改内容", "edit", slug, team)
+            approve = _review_button("通过并发送", "approve", slug, team, typ="primary")
+            elements.append(
+                {
+                    "tag": "column_set",
+                    "flex_mode": "none",
+                    "horizontal_spacing": "8px",
+                    "columns": [
+                        {"tag": "column", "width": "auto", "elements": [edit]},
+                        {"tag": "column", "width": "auto", "elements": [approve]},
+                    ],
+                }
+            )
+    subtitle = "已通过，未外发" if approved and mode == "read" else "待审核"
+    if mode == "edit":
+        subtitle = "正在修改"
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "green" if approved and mode == "read" else "blue",
+            "title": {"tag": "plain_text", "content": _address_team(team)[:40]},
+            "subtitle": {"tag": "plain_text", "content": subtitle},
+        },
+        "body": {"elements": elements},
+    }
+
+
+def _review_response(toast: str, card: dict[str, Any], *, ok: bool = True, level: str = "success") -> dict[str, Any]:
+    return {
+        "toast": {"type": level if ok else "error", "content": toast},
+        "card": {"type": "raw", "data": card},
+        "ok": ok,
+        "source": "card_action",
+    }
+
+
+def handle_review_action(event: dict[str, Any], con=None) -> dict[str, Any]:
+    """群里的通过 / 修改。没有负责人就不外发。"""
+    action = event.get("action") if isinstance(event.get("action"), dict) else {}
+    value = action.get("value") if isinstance(action, dict) else {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception:
+            value = {}
+    if not isinstance(value, dict):
+        value = {}
+    form = action.get("form_value") if isinstance(action.get("form_value"), dict) else {}
+    operator = event.get("operator") if isinstance(event.get("operator"), dict) else {}
+    by = str(operator.get("open_id") or "").strip()
+    act = str(value.get("act") or "").strip()
+    slug = str(value.get("slug") or "").strip()
+    team = str(value.get("team") or "").strip()
+    if not slug or not team:
+        return {"toast": {"type": "error", "content": "这张卡缺了部门信息"}, "ok": False, "source": "card_action"}
+
+    own = con is None
+    if own:
+        from . import db as dbmod
+
+        con = dbmod.connect()
+    try:
+        saved = load_review(con, slug, team)
+        body = saved.get("body") or ""
+        status = saved.get("status") or "draft"
+        if not body:
+            return {
+                "toast": {"type": "error", "content": "没找到这张卡的原稿"},
+                "ok": False,
+                "source": "card_action",
+            }
+        if act == "edit":
+            card = render_review_card(team=team, slug=slug, body=body, status=status, mode="edit")
+            return _review_response("可以改了", card, level="info")
+        if act == "cancel":
+            card = render_review_card(team=team, slug=slug, body=body, status=status, mode="read")
+            return _review_response("已取消", card, level="info")
+        if act == "save":
+            intro, chunks = _review_parts(body)
+            updated: list[str] = []
+            for index, chunk in enumerate(chunks):
+                field = f"p{index}"
+                if field in form:
+                    updated.append(str(form.get(field) or "").strip())
+                else:
+                    updated.append(chunk)
+            updated = [chunk for chunk in updated if chunk]
+            if not updated:
+                card = render_review_card(team=team, slug=slug, body=body, status=status, mode="edit")
+                return _review_response("内容是空的，没有保存", card, ok=False)
+            body = _compose_review_body(intro, updated, slug)
+            save_review(con, slug, team, body, "draft", by)
+            if own:
+                con.commit()
+            card = render_review_card(team=team, slug=slug, body=body, status="draft", mode="read")
+            return _review_response("已保存，还没有外发", card)
+        if act == "approve":
+            owner = owner_open_id(team)
+            save_review(con, slug, team, body, "approved", by)
+            if own:
+                con.commit()
+            if owner:
+                send_feishu_text(open_id=owner, text=body)
+                card = render_review_card(team=team, slug=slug, body=body, status="approved", mode="read")
+                return _review_response("已发给负责人", card)
+            card = render_review_card(team=team, slug=slug, body=body, status="approved", mode="read")
+            return _review_response("已通过。这个部门还没有负责人，所以没有外发", card, level="info")
+        card = render_review_card(team=team, slug=slug, body=body, status=status, mode="read")
+        return _review_response("没有这个操作", card, ok=False)
+    finally:
+        if own:
+            con.close()
+
+
 def render_plan_card(
     compare: dict[str, Any],
     *,
