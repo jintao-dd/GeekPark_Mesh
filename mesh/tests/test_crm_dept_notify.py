@@ -596,6 +596,17 @@ def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):
     )
     summary = "\n".join(mod._doc_summaries(["https://geek.feishu.cn/docx/abc"], "等deck"))
     assert "我把 deck 发给你" in summary and "明白明白" not in summary
+    merged = mod._valuable_notes(
+        [
+            {
+                "verdict": "",
+                "reviewed": "2026-09-22",
+                "body": "Next steps：1) 安排本月 28 号在北京和我们创始人见一面。\n9/28 在北京安排他与我们创始人见一面 · 尚未",
+            }
+        ]
+    )
+    beijing = [note for note in merged if "北京" in note["text"]]
+    assert len(beijing) == 1 and beijing[0]["kind"] == "open"
 
 
 def test_company_mention_links_the_one_person_in_crm():

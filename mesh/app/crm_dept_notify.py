@@ -1852,15 +1852,16 @@ def _one_dept_sentence(matter: str) -> str:
     if not parts:
         return ""
     chosen = parts[0]
-    if len(raw) > 36:
+    if len(parts) > 1:
         dated = [part for part in parts if re.search(r"\d+\s*[号月日]", part)]
         if dated:
             chosen = dated[0]
-    if len(chosen) > 28:
+    limit = 28 if len(parts) > 1 else 48
+    if len(chosen) > limit:
         head = re.split(r"[，,]", chosen, maxsplit=1)[0].strip()
         if len(head) >= 6:
             chosen = head
-    return chosen[:42]
+    return chosen[:48]
 
 
 def _dept_clause(hit: dict) -> str:
@@ -1929,6 +1930,10 @@ _STALE = re.compile(r"superseded|上一条 Verdict|Take created|was, since", re.
 
 def _action_key(line: str) -> str:
     text = line or ""
+    if "创始人" in text and "北京" in text:
+        return "北京创始人"
+    if re.search(r"引荐", text) and re.search(r"硬谷|硅谷\s*101|Valley\s*101", text, re.I):
+        return "引荐valley101"
     for topic in ("闭门", "Jack", "Mandy", "陆川", "deck", "Demo Day", "发布节奏", "采访", "BD"):
         if topic.lower() in text.lower():
             return topic.casefold()
