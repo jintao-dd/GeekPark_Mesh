@@ -2189,6 +2189,8 @@ def _show_person(name: str) -> str:
     text = (name or "").strip()
     if text in {"Lilyann", "思琪"}:
         return "思琪"
+    if re.search(r"[A-Za-z]$", text):
+        return text + " "
     return text
 
 
@@ -2226,12 +2228,20 @@ def _in_source(piece: str, source: str) -> bool:
     return len(token) >= 2 and token in blob
 
 
+def _fit(prefix: str, what: str, suffix: str) -> str:
+    if re.search(r"[A-Za-z]", what):
+        text = f"{prefix} {what} {suffix}"
+    else:
+        text = f"{prefix}{what}{suffix}"
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _sentence_from_slots(item: dict, slots: dict) -> str:
     """只接受对得上原话的空。对不上就返回空，调用方退回原话。"""
     if not isinstance(slots, dict):
         return ""
     clause = str(item.get("clause") or "").strip()
-    who = _slot_text(slots.get("who"))
+    who = _slot_text(slots.get("who")) or str(item.get("speaker") or "").strip()
     to = _slot_text(slots.get("to"))
     act = _slot_text(slots.get("act"))
     what = _slot_text(slots.get("what"))
@@ -2252,19 +2262,19 @@ def _sentence_from_slots(item: dict, slots: dict) -> str:
         if not who:
             return ""
         if to:
-            return f"{_show_person(who)}答应把{what}发给{_show_person(to)}"
-        return f"{_show_person(who)}答应发送{what}"
+            return _fit(f"{_show_person(who)}答应把", what, f"发给{_show_person(to)}")
+        return _fit(f"{_show_person(who)}答应发送", what, "")
     if act == "promise_contact":
         if not who:
             return ""
-        return f"{_show_person(who)}打算联系{what}"
+        return _fit(f"{_show_person(who)}打算联系", what, "")
     if act != "next_event":
         return ""
     if when and _in_source(what, when):
         return f"当时说到，下一场是{when}"
     if when:
-        return f"当时说到，下一场是{when}的{what}"
-    return f"当时说到，下一场是{what}"
+        return _fit(f"当时说到，下一场是 {when}的", what, "")
+    return _fit("当时说到，下一场是", what, "")
 
 
 def _polish_from_project_model(user: str) -> dict:

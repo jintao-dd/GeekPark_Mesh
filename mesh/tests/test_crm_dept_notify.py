@@ -580,7 +580,10 @@ def test_doc_polish_rejects_facts_that_are_not_in_the_note(monkeypatch):
     }
     assert mod._sentence_from_slots(
         item, {"who": "Bodi", "to": "Lilyann", "act": "promise_send", "what": "deck", "when": ""}
-    ) == "Bodi答应把deck发给思琪"
+    ) == "Bodi 答应把 deck 发给思琪"
+    assert mod._sentence_from_slots(
+        item, {"who": "", "to": "Lilyann", "act": "promise_send", "what": "deck", "when": ""}
+    ) == "Bodi 答应把 deck 发给思琪"
     assert mod._sentence_from_slots(
         item, {"who": "张鹏", "to": "思琪", "act": "promise_send", "what": "deck", "when": ""}
     ) == ""
@@ -598,7 +601,7 @@ def test_doc_polish_rejects_facts_that_are_not_in_the_note(monkeypatch):
     ) == ""
     assert mod._sentence_from_slots(
         event, {"who": "思琪", "to": "", "act": "next_event", "what": "Tech Week", "when": "10 月"}
-    ) == "当时说到，下一场是10 月的Tech Week"
+    ) == "当时说到，下一场是 10 月的 Tech Week"
     monkeypatch.setenv("MESH_CRM_DEPT_DOC_POLISH", "1")
     monkeypatch.setattr(
         mod,
@@ -611,7 +614,7 @@ def test_doc_polish_rejects_facts_that_are_not_in_the_note(monkeypatch):
         "我把 deck 发给你",
         "问（Lilyann）：发一下你们的 deck",
     )
-    assert fallen == "Bodi说：我把 deck 发给你"
+    assert fallen == "Bodi 说：我把 deck 发给你"
 
 
 def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):
