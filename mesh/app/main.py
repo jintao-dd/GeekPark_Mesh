@@ -89,8 +89,9 @@ async def _html_or_json_error(request: Request, status_code: int, detail):
         return JSONResponse({"detail": detail or "error"}, status_code=status_code)
 
     if status_code == 401:
+        # request.url.query 里已有 %XX；再 quote 时必须保留 %，否则登录回跳会双重编码。
         return RedirectResponse(
-            f"/login?next={quote(next_path, safe='/?=&')}",
+            f"/login?next={quote(next_path, safe='/?=&%')}",
             status_code=302,
         )
 
@@ -1144,15 +1145,36 @@ async def api_feishu_bot_event(request: Request):
     return out
 
 
-@app.get("/admin/crm-dept/{slug}/review/{team}")
-def admin_crm_dept_review_page(request: Request, slug: str, team: str):
+def _crm_review_team(team: str = "", team_path: str = "") -> str:
+    return (team or team_path or "").strip()
+
+
+@app.get("/admin/crm-dept/{slug}/review")
+@app.get("/admin/crm-dept/{slug}/review/{team_path}")
+def admin_crm_dept_review_page(
+    request: Request,
+    slug: str,
+    team: str = "",
+    team_path: str = "",
+):
     """CRM 部门卡修改页：对照出处，改即将发出去的正文。"""
     auth.require(request, "editor")
     from . import crm_dept_notify as crm
+    from urllib.parse import quote
+
+    picked = _crm_review_team(team=team, team_path=team_path)
+    if not picked:
+        raise HTTPException(400, "缺少 team")
+    # 旧路径链到查询参数，避免飞书 / 登录回跳弄坏中文路径。
+    if team_path and not team:
+        return RedirectResponse(
+            f"/admin/crm-dept/{quote(slug, safe='')}/review?team={quote(picked, safe='')}",
+            status_code=302,
+        )
 
     con = db.connect()
     try:
-        data = crm.build_review_workspace(con, slug, team)
+        data = crm.build_review_workspace(con, slug, picked)
         if data.get("ok"):
             con.commit()
         else:
@@ -1178,14 +1200,17 @@ def admin_crm_dept_review_page(request: Request, slug: str, team: str):
     )
 
 
-@app.get("/api/admin/crm-dept/{slug}/review/{team}")
-def api_admin_crm_dept_review_get(request: Request, slug: str, team: str):
+@app.get("/api/admin/crm-dept/{slug}/review")
+def api_admin_crm_dept_review_get(request: Request, slug: str, team: str = ""):
     auth.require(request, "editor")
     from . import crm_dept_notify as crm
 
+    picked = (team or "").strip()
+    if not picked:
+        raise HTTPException(400, "缺少 team")
     con = db.connect()
     try:
-        data = crm.build_review_workspace(con, slug, team)
+        data = crm.build_review_workspace(con, slug, picked)
         if data.get("ok"):
             con.commit()
         else:
@@ -1195,8 +1220,8 @@ def api_admin_crm_dept_review_get(request: Request, slug: str, team: str):
         con.close()
 
 
-@app.post("/api/admin/crm-dept/{slug}/review/{team}")
-async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str):
+@app.post("/api/admin/crm-dept/{slug}/review")
+async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str = ""):
     u = auth.require(request, "editor")
     from . import crm_dept_notify as crm
 
@@ -1204,6 +1229,9 @@ async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str)
         payload = await request.json()
     except Exception:
         payload = {}
+    picked = (team or str((payload or {}).get("team") or "")).strip()
+    if not picked:
+        raise HTTPException(400, "缺少 team")
     people = payload.get("people") if isinstance(payload, dict) else None
     if not isinstance(people, list):
         raise HTTPException(400, "people_required")
@@ -1212,7 +1240,7 @@ async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str)
         out = crm.save_review_people(
             con,
             slug,
-            team,
+            picked,
             [str(x) for x in people],
             by=str((u or {}).get("open_id") or (u or {}).get("d") or ""),
         )
@@ -1225,17 +1253,20 @@ async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str)
         con.close()
 
 
-@app.post("/api/admin/crm-dept/{slug}/review/{team}/approve")
-def api_admin_crm_dept_review_approve(request: Request, slug: str, team: str):
+@app.post("/api/admin/crm-dept/{slug}/review/approve")
+def api_admin_crm_dept_review_approve(request: Request, slug: str, team: str = ""):
     u = auth.require(request, "editor")
     from . import crm_dept_notify as crm
 
+    picked = (team or "").strip()
+    if not picked:
+        raise HTTPException(400, "缺少 team")
     con = db.connect()
     try:
         out = crm.approve_review(
             con,
             slug,
-            team,
+            picked,
             by=str((u or {}).get("open_id") or (u or {}).get("d") or ""),
         )
         if out.get("ok"):

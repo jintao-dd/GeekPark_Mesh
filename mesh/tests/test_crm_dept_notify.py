@@ -678,7 +678,8 @@ def test_review_save_and_approve_without_owner(monkeypatch):
     card = mod.render_review_card(team="编辑部", slug="2026-12-02", body=stored, status="draft")
     assert "通过并发送" in str(card)
     assert "open_url" in str(card)
-    assert "/admin/crm-dept/2026-12-02/review/" in mod.review_page_url("2026-12-02", "编辑部")
+    url = mod.review_page_url("2026-12-02", "编辑部")
+    assert "/admin/crm-dept/2026-12-02/review?" in url and "team=" in url
     approved = mod.approve_review(con, "2026-12-02", "编辑部", by="ou_test")
     assert approved["ok"] is True and approved["sent"] is False
     assert sent == []

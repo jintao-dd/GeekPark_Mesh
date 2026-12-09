@@ -2488,7 +2488,11 @@ def review_page_url(slug: str, team: str) -> str:
     from urllib.parse import quote
 
     base = (os.environ.get("MESH_BASE_URL") or "https://mesh.geekpark.ai").rstrip("/")
-    return f"{base}/admin/crm-dept/{quote(str(slug or ''), safe='')}/review/{quote(str(team or ''), safe='')}"
+    # team 用查询参数，避免路径里的中文和空格在飞书 / 登录回跳时被弄坏。
+    return (
+        f"{base}/admin/crm-dept/{quote(str(slug or ''), safe='')}/review"
+        f"?team={quote(str(team or ''), safe='')}"
+    )
 
 
 def _review_button(label: str, act: str, slug: str, team: str, *, typ: str = "default") -> dict[str, Any]:
@@ -2584,7 +2588,12 @@ def build_review_workspace(con, slug: str, team: str) -> dict[str, Any]:
     saved = load_review(con, slug, team)
     body = saved.get("body") or ""
     status = saved.get("status") or "draft"
-    compare = compare_issue_items(con, int(row["id"]))
+    # 修改页只读已有对照，不跑方向判断模型，避免打开页面卡住。
+    compare = compare_issue_items(
+        con,
+        int(row["id"]),
+        classify_watch=lambda _text: {"watch": False, "conditions": [], "llm": "skip"},
+    )
     if not body.strip():
         body = render_plan_text(
             compare,

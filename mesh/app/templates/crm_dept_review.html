@@ -192,8 +192,9 @@
     const btn = ev.currentTarget;
     btn.classList.add("is-busy");
     try {
-      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review/${encodeURIComponent(team)}`, {
+      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review?team=${encodeURIComponent(team)}`, {
         people: peoplePayload(),
+        team: team,
       });
       statusPill.textContent = data.status === "approved" ? "已通过，未外发" : "待审核";
       statusPill.className = "status " + (data.status === "approved" ? "ok" : "pend");
@@ -210,10 +211,13 @@
     const btn = ev.currentTarget;
     btn.classList.add("is-busy");
     try {
-      await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review/${encodeURIComponent(team)}`, {
+      await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review?team=${encodeURIComponent(team)}`, {
         people: peoplePayload(),
+        team: team,
       });
-      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review/${encodeURIComponent(team)}/approve`, {});
+      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review/approve?team=${encodeURIComponent(team)}`, {
+        team: team,
+      });
       statusPill.textContent = data.sent ? "已发给负责人" : "已通过，未外发";
       statusPill.className = "status ok";
       toast(data.sent ? "已发给负责人" : "已通过。还没有负责人，所以没有外发");
