@@ -1144,6 +1144,109 @@ async def api_feishu_bot_event(request: Request):
     return out
 
 
+@app.get("/admin/crm-dept/{slug}/review/{team}")
+def admin_crm_dept_review_page(request: Request, slug: str, team: str):
+    """CRM 部门卡修改页：对照出处，改即将发出去的正文。"""
+    auth.require(request, "editor")
+    from . import crm_dept_notify as crm
+
+    con = db.connect()
+    try:
+        data = crm.build_review_workspace(con, slug, team)
+        if data.get("ok"):
+            con.commit()
+        else:
+            con.rollback()
+    finally:
+        con.close()
+    if not data.get("ok"):
+        raise HTTPException(404, data.get("error") or "review_not_found")
+    return templates.TemplateResponse(
+        "crm_dept_review.html",
+        ctx(
+            request,
+            nav="issues",
+            slug=data["slug"],
+            team=data["team"],
+            period_label=data.get("period_label") or "",
+            status=data.get("status") or "draft",
+            updated_at=data.get("updated_at") or "",
+            people=data.get("people") or [],
+            sources=data.get("sources") or [],
+            preview_url=data.get("preview_url") or f"/{slug}?preview=1",
+        ),
+    )
+
+
+@app.get("/api/admin/crm-dept/{slug}/review/{team}")
+def api_admin_crm_dept_review_get(request: Request, slug: str, team: str):
+    auth.require(request, "editor")
+    from . import crm_dept_notify as crm
+
+    con = db.connect()
+    try:
+        data = crm.build_review_workspace(con, slug, team)
+        if data.get("ok"):
+            con.commit()
+        else:
+            con.rollback()
+        return data
+    finally:
+        con.close()
+
+
+@app.post("/api/admin/crm-dept/{slug}/review/{team}")
+async def api_admin_crm_dept_review_save(request: Request, slug: str, team: str):
+    u = auth.require(request, "editor")
+    from . import crm_dept_notify as crm
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    people = payload.get("people") if isinstance(payload, dict) else None
+    if not isinstance(people, list):
+        raise HTTPException(400, "people_required")
+    con = db.connect()
+    try:
+        out = crm.save_review_people(
+            con,
+            slug,
+            team,
+            [str(x) for x in people],
+            by=str((u or {}).get("open_id") or (u or {}).get("d") or ""),
+        )
+        if out.get("ok"):
+            con.commit()
+        else:
+            con.rollback()
+        return out
+    finally:
+        con.close()
+
+
+@app.post("/api/admin/crm-dept/{slug}/review/{team}/approve")
+def api_admin_crm_dept_review_approve(request: Request, slug: str, team: str):
+    u = auth.require(request, "editor")
+    from . import crm_dept_notify as crm
+
+    con = db.connect()
+    try:
+        out = crm.approve_review(
+            con,
+            slug,
+            team,
+            by=str((u or {}).get("open_id") or (u or {}).get("d") or ""),
+        )
+        if out.get("ok"):
+            con.commit()
+        else:
+            con.rollback()
+        return out
+    finally:
+        con.close()
+
+
 @app.post("/api/ask/new_session")
 def api_ask_new_session(request: Request):
     """开启新对话：客户端保存返回的 session_id 到 localStorage。"""
@@ -3523,6 +3626,22 @@ def publish(request: Request, slug: str, confirm: str = Form("")):
     issue_id_pub = r["id"]
     con.close()
 
+    import threading
+
+    def _cross_published():
+        try:
+            with db.write_lock():
+                c3 = db.connect()
+                try:
+                    from . import group_link
+                    group_link.cross_published_issue(c3, issue_id_pub)
+                finally:
+                    c3.close()
+        except Exception as e:
+            print(f"[mesh] group-link cross failed for {slug}: {e}", flush=True)
+
+    threading.Thread(target=_cross_published, name=f"group-link-cross-{slug}", daemon=True).start()
+
     def _async_chunks():
         try:
             with db.write_lock():
@@ -3537,7 +3656,6 @@ def publish(request: Request, slug: str, confirm: str = Form("")):
         except Exception as e:
             print(f"[mesh] async chunk reindex failed for {slug}: {e}", flush=True)
 
-    import threading
     threading.Thread(target=_async_chunks, name=f"chunk-reindex-{slug}", daemon=True).start()
 
     embed_info: dict = {"persisted": True, "queued": False, "skipped": True}
@@ -4834,55 +4952,20 @@ def api_admin_group_link(request: Request, limit: int = 30):
 
 
 @app.get("/admin/group-link", response_class=HTMLResponse)
-def admin_group_link(request: Request, limit: int = 40):
-    """群→CRM 联动候选（只读）。不发飞书，不触发 Preview/Ask/Embed/Publish。"""
+def admin_group_link(request: Request):
+    """两天群录（只读）。不发飞书，不新判，不触发 Preview/Ask/Embed/Publish。"""
     auth.require(request, "owner")
-    import html as html_mod
-
     from . import group_link
 
     con = db.connect()
     try:
-        rows = group_link.list_recent(con, limit=max(1, min(int(limit or 40), 100)))
+        snap = group_link.review_snapshot(con)
     finally:
         con.close()
-    blocks = []
-    for r in rows:
-        cands = r.get("candidates") or []
-        cand_html = "".join(
-            "<li><b>{}</b> {}<br><span style='color:#555'>{}</span><br><span style='color:#777'>{}</span></li>".format(
-                html_mod.escape(str(c.get("crm_name") or "")),
-                html_mod.escape(str(c.get("crm_kind") or "")),
-                html_mod.escape(str(c.get("why") or "")),
-                html_mod.escape(str(c.get("fact") or "")),
-            )
-            for c in cands
-        ) or "<li>无候选</li>"
-        blocks.append(
-            """<article style="border-top:1px solid #ddd;padding:12px 0">
-            <div><b>{status}</b> · {kind} · {who} · {when}</div>
-            <div style="margin:6px 0">{quote}</div>
-            <div style="color:#666">{reason} {note}</div>
-            <ul>{cands}</ul>
-            </article>""".format(
-                status=html_mod.escape(str(r.get("status") or "")),
-                kind=html_mod.escape(str(r.get("kind") or "")),
-                who=html_mod.escape(str(r.get("speaker_name") or "")),
-                when=html_mod.escape(str(r.get("created_at") or "")),
-                quote=html_mod.escape(str(r.get("quote") or r.get("surface") or "")),
-                reason=html_mod.escape(str(r.get("reason") or "")),
-                note=html_mod.escape(str(r.get("context_note") or "")),
-                cands=cand_html,
-            )
-        )
-    body = "".join(blocks) or "<p>还没有判定。在「Mesh 硅谷版小报开发同步」发一条找人或点名的消息后再刷新。</p>"
-    page = f"""<!doctype html><meta charset="utf-8"><title>群联动候选</title>
-    <body style="font-family:sans-serif;max-width:760px;margin:24px auto;padding:0 16px">
-    <h1>群联动候选</h1>
-    <p>只记录，不发飞书。白名单群：Mesh 硅谷版小报开发同步。</p>
-    {body}
-    </body>"""
-    return HTMLResponse(page)
+    return templates.TemplateResponse(
+        "group_link.html",
+        ctx(request, **snap),
+    )
 
 
 @app.post("/api/admin/group-messages/backfill")

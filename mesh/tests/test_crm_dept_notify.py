@@ -665,34 +665,24 @@ def test_review_save_and_approve_without_owner(monkeypatch):
     monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(kw) or {"ok": True})
     body = "给编辑部\n\n**韩乾源**\n原来的话。\n\n**李四**\n另一段。"
     mod.save_review(con, "2026-12-02", "编辑部", body, "draft")
-    saved = mod.handle_review_action(
-        {
-            "operator": {"open_id": "ou_test"},
-            "action": {
-                "value": {"kind": "crm_dept_review", "act": "save", "slug": "2026-12-02", "team": "编辑部"},
-                "form_value": {"p0": "**韩乾源**\n改过的话。", "p1": "**李四**\n另一段。"},
-            },
-        },
+    saved = mod.save_review_people(
         con,
+        "2026-12-02",
+        "编辑部",
+        ["**韩乾源**\n改过的话。", "**李四**\n另一段。"],
+        by="ou_test",
     )
+    assert saved["ok"] is True
     stored = mod.load_review(con, "2026-12-02", "编辑部")["body"]
     assert "改过的话" in stored and "原来的话" not in stored
-    assert "通过并发送" in str(saved["card"])
-    approved = mod.handle_review_action(
-        {
-            "operator": {"open_id": "ou_test"},
-            "action": {
-                "value": {"kind": "crm_dept_review", "act": "approve", "slug": "2026-12-02", "team": "编辑部"},
-            },
-        },
-        con,
-    )
-    assert approved["toast"]["content"].startswith("已通过")
+    card = mod.render_review_card(team="编辑部", slug="2026-12-02", body=stored, status="draft")
+    assert "通过并发送" in str(card)
+    assert "open_url" in str(card)
+    assert "/admin/crm-dept/2026-12-02/review/" in mod.review_page_url("2026-12-02", "编辑部")
+    approved = mod.approve_review(con, "2026-12-02", "编辑部", by="ou_test")
+    assert approved["ok"] is True and approved["sent"] is False
     assert sent == []
     assert mod.load_review(con, "2026-12-02", "编辑部")["status"] == "approved"
-    editing = mod.render_review_card(team="编辑部", slug="2026-12-02", body=stored, mode="edit")
-    assert "p0" in str(editing) and "p1" in str(editing)
-    assert "通过并发送" not in str(editing)
 
 
 def test_company_mention_links_the_one_person_in_crm():
