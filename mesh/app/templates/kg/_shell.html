@@ -1,0 +1,96 @@
+{# Knowledge Graph admin shell. Expects: kg_nav, kg_title, kg_crumb #}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}{{ kg_title or '知识图谱' }} · Mesh{% endblock %}</title>
+<link rel="icon" href="/static/assets/mesh_logo.png">
+<link rel="stylesheet" href="/static/kg.css?v=kg-1">
+{% block head %}{% endblock %}
+</head>
+<body class="kg-app">
+<div class="kg-shell">
+  <aside class="kg-side" id="kgSide" aria-label="知识图谱导航">
+    <a class="kg-brand" href="/admin/kg">
+      <img src="/static/assets/mesh_logo.png" alt="">
+      <span class="meta"><b>Mesh KG</b><span>知识图谱</span></span>
+    </a>
+    <nav class="kg-nav">
+      <div class="kg-nav-group">知识资产</div>
+      <a href="/admin/kg"{% if kg_nav=='overview' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-8.5z"/></svg>
+        <span class="label">工作台</span>
+      </a>
+      <a href="/admin/kg/graph"{% if kg_nav=='graph' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="17" r="2.4"/><path d="M8 8.2 10.4 15M16.2 7.6 13.6 15M8.2 7h7.5"/></svg>
+        <span class="label">图谱探索</span>
+      </a>
+      <a href="/admin/kg/entities"{% if kg_nav=='entities' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+        <span class="label">实体</span>
+      </a>
+      <a href="/admin/kg/relations"{% if kg_nav=='relations' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M7 12h10M12 7v10"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="12" r="2.5"/></svg>
+        <span class="label">关系</span>
+      </a>
+      <a href="/admin/kg/ontology"{% if kg_nav=='ontology' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M5 8h14M7 14h10"/><path d="M8 5h8v3H8zM6 11h12v3H6zM8 17h8v3H8z"/></svg>
+        <span class="label">知识建模</span>
+      </a>
+      <div class="kg-nav-group">治理</div>
+      <a href="/admin/kg/sources"{% if kg_nav=='sources' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M4 7h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        <span class="label">数据接入</span>
+      </a>
+      <a href="/admin/kg/governance"{% if kg_nav=='governance' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M12 3 4 7v5c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-4z"/><path d="M9.5 12.5 11.2 14.2 14.8 10"/></svg>
+        <span class="label">数据治理</span>
+      </a>
+      <a href="/admin/kg/tasks"{% if kg_nav=='tasks' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        <span class="label">任务中心</span>
+      </a>
+      <div class="kg-nav-group">其他</div>
+      <a href="/admin/issues">
+        <svg viewBox="0 0 24 24"><path d="M6 4h12v16H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+        <span class="label">周报制作</span>
+      </a>
+      <a href="/admin/kg/settings"{% if kg_nav=='settings' %} class="on"{% endif %}>
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M3 12h2.2M18.8 12H21M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+        <span class="label">系统</span>
+      </a>
+    </nav>
+    <div class="kg-side-foot">
+      <div class="who"><b>{{ user.d }}</b>{{ perms.role_cn }}</div>
+      <div class="links">
+        <a href="/">读者首页</a>
+        <a href="/logout">退出</a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="kg-main">
+    <header class="kg-top">
+      <button type="button" class="kg-collapse" id="kgCollapse" aria-label="折叠导航">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16"/></svg>
+      </button>
+      <div class="kg-crumb">
+        <a href="/admin/kg">知识图谱</a>
+        <span>/</span>
+        <strong>{{ kg_crumb or kg_title or '工作台' }}</strong>
+      </div>
+      <form class="kg-search" action="/admin/kg/entities" method="get" role="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16.2 16.2 20 20"/></svg>
+        <input type="search" name="q" placeholder="搜索实体…" value="{{ request.query_params.get('q','') }}" autocomplete="off">
+      </form>
+    </header>
+    <main class="kg-content kg-fade">
+      {% block kg_body %}{% endblock %}
+    </main>
+  </div>
+</div>
+<script src="/static/kg.js?v=kg-1"></script>
+{% block kg_scripts %}{% endblock %}
+</body>
+</html>

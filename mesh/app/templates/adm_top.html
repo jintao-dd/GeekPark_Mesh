@@ -8,6 +8,8 @@
   </a>
   <nav class="adm-side-nav">
     {% if perms.console %}
+    <div class="adm-side-group">知识图谱</div>
+    <a href="/admin/kg"><span class="dot"></span>KG 工作台</a>
     <div class="adm-side-group">制作</div>
     <a href="/admin/issues"{% if nav == 'issues' %} class="on"{% endif %}><span class="dot"></span>各期</a>
     {% if perms.edm %}

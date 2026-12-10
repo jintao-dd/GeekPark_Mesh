@@ -1,0 +1,40 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'ontology' %}
+{% set kg_title = '知识建模' %}
+{% set kg_crumb = '知识建模' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>知识建模</h1>
+    <p>实体类型、关系类型与属性约束。当前为 Schema 种子<span class="kg-source-tag">mock</span>，可后续落库编辑。</p>
+  </div>
+</div>
+<div class="kg-grid kg-grid-2">
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>实体类型</h2></div>
+    <div class="kg-panel-b">
+      <div class="kg-ontology-grid">
+        {% for t in ontology.entity_types %}
+        <div class="kg-onto-card">
+          <h3>{{ t.label }} <span class="kg-mono kg-muted">{{ t.id }}</span></h3>
+          <ul>{% for a in t.attrs %}<li>{{ a }}{% if a in t.required %} · 必填{% endif %}</li>{% endfor %}</ul>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>关系类型</h2></div>
+    <div class="kg-panel-b">
+      <div class="kg-ontology-grid">
+        {% for t in ontology.relation_types %}
+        <div class="kg-onto-card">
+          <h3>{{ t.label }}</h3>
+          <p class="kg-muted" style="margin:0;font-size:0.84rem">{{ t.id }} · {{ '有向' if t.directed else '无向' }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

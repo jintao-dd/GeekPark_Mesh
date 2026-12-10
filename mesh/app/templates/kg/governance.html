@@ -1,0 +1,33 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'governance' %}
+{% set kg_title = '数据治理' %}
+{% set kg_crumb = '数据治理' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>数据治理</h1>
+    <p>重复、孤立、低置信等问题队列。部分规则为派生检测，部分为示意。</p>
+  </div>
+</div>
+<div class="kg-panel">
+  <div class="kg-table-wrap">
+    <table class="kg-table">
+      <thead><tr><th>问题</th><th>类型</th><th>优先级</th><th>状态</th><th>来源</th><th></th></tr></thead>
+      <tbody>
+      {% for g in items %}
+        <tr>
+          <td>{{ g.title }}</td>
+          <td><span class="kg-badge info">{{ g.kind }}</span></td>
+          <td><span class="kg-badge {{ 'warn' if g.severity=='medium' else 'muted' }}">{{ g.severity }}</span></td>
+          <td>{{ g.status }}</td>
+          <td><span class="kg-source-tag">{{ g.source }}</span></td>
+          <td><button class="kg-btn" type="button" disabled>处理</button></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="kg-empty">暂无待处理项</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

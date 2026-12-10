@@ -1,0 +1,48 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'entities' %}
+{% set kg_title = entity.name %}
+{% set kg_crumb = entity.name %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>{{ entity.name }}</h1>
+    <p><span class="kg-badge ok">{{ entity.kind_label }}</span>
+      <span class="kg-source-tag">{{ entity.source }}</span>
+      · {{ entity.relation_count }} 条关联关系</p>
+  </div>
+  <div class="kg-actions">
+    <a class="kg-btn pri" href="/admin/kg/graph?focus={{ entity.id|urlencode }}">在图谱中查看</a>
+    <a class="kg-btn" href="/admin/kg/entities">返回列表</a>
+  </div>
+</div>
+<div class="kg-grid kg-grid-2">
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>属性</h2></div>
+    <div class="kg-panel-b">
+      <div class="k kg-muted" style="font-size:12px;font-weight:650">规范名</div>
+      <p>{{ entity.name }}</p>
+      <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">别名</div>
+      <p>{{ entity.aliases|join('、') if entity.aliases else '—' }}</p>
+      <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">首次期号</div>
+      <p class="kg-mono">{{ entity.first_issue or '—' }}</p>
+      <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">角色备注</div>
+      <p>{{ entity.roles or '—' }}</p>
+    </div>
+  </div>
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>关联关系</h2></div>
+    <div class="kg-panel-b">
+      <ul class="kg-list">
+        {% for r in entity.relations %}
+        <li>
+          <span>{{ r.source_name }} → {{ r.target_name }}<br><span class="kg-muted">{{ r.title[:48] }}</span></span>
+          <span class="meta">{{ '%.0f'|format(r.confidence*100) }}%</span>
+        </li>
+        {% else %}
+        <li class="kg-muted">暂无派生关系</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

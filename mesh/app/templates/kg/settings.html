@@ -1,0 +1,29 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'settings' %}
+{% set kg_title = '系统' %}
+{% set kg_crumb = '系统' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>系统</h1>
+    <p>账号、模型与开放能力仍使用现有 Mesh 后台入口，避免重复造轮子。</p>
+  </div>
+</div>
+<div class="kg-grid kg-grid-3">
+  <a class="kg-kpi" href="/admin/users" style="text-decoration:none;color:inherit">
+    <div class="label">账号</div>
+    <div class="value" style="font-size:1.15rem">用户与角色</div>
+    <div class="hint">打开现有账号管理</div>
+  </a>
+  <a class="kg-kpi" href="/admin/models" style="text-decoration:none;color:inherit">
+    <div class="label">模型</div>
+    <div class="value" style="font-size:1.15rem">LLM 配置</div>
+    <div class="hint">打开模型页</div>
+  </a>
+  <a class="kg-kpi" href="/admin/open" style="text-decoration:none;color:inherit">
+    <div class="label">开放 API</div>
+    <div class="value" style="font-size:1.15rem">密钥与调用</div>
+    <div class="hint">Open API 管理</div>
+  </a>
+</div>
+{% endblock %}

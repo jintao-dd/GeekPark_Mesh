@@ -40,8 +40,10 @@ BASE_URL = os.environ.get("MESH_BASE_URL", "http://localhost:8080")
 
 # 对外只读召回（对方 AI / 后续 MCP 适配）；成文不在此路径
 from .open_api.router import router as open_api_router  # noqa: E402
+from .kg.router import router as kg_admin_router  # noqa: E402
 
 app.include_router(open_api_router)
+app.include_router(kg_admin_router)
 
 
 def _cookie_secure(request: Request | None = None) -> bool:
@@ -2522,12 +2524,25 @@ async def upload(
     saved = 0
     sources_out: list[dict] = []
     upload_errors: list[dict] = []
+    # 与素材页前端 UPLOAD_MAX_BYTES 对齐；过大直接拒绝，避免干等解析。
+    max_upload_bytes = 80 * 1024 * 1024
     for f in files:
+        t0 = datetime.datetime.now()
         data = await f.read()
-        if not data:
-            upload_errors.append({"filename": _safe_filename(f.filename), "error": "空文件"})
-            continue
         filename = _safe_filename(f.filename)
+        if not data:
+            upload_errors.append({"filename": filename, "error": "空文件"})
+            continue
+        if len(data) > max_upload_bytes:
+            upload_errors.append(
+                {
+                    "filename": filename,
+                    "error": f"超过 80MB（{len(data) // 1024 // 1024}MB），请压缩或拆分后重试",
+                    "size": len(data),
+                }
+            )
+            _ulog.warning("upload reject oversized file=%s bytes=%s", filename, len(data))
+            continue
         path = d / filename
         if path.exists() and path.is_dir():
             filename = f"{path.stem}-{datetime.datetime.now().strftime('%H%M%S')}{path.suffix}"
@@ -2536,6 +2551,15 @@ async def upload(
         _ulog.info("upload got file=%s bytes=%s", filename, len(data))
         # 解析放线程池，避免大 docx 堵死唯一 uvicorn worker
         text, meta = await asyncio.to_thread(ingest.read_upload, filename, data)
+        elapsed_ms = int((datetime.datetime.now() - t0).total_seconds() * 1000)
+        _ulog.info(
+            "upload parsed file=%s bytes=%s elapsed_ms=%s text_chars=%s err=%s",
+            filename,
+            len(data),
+            elapsed_ms,
+            len(text or ""),
+            (meta or {}).get("error") or "",
+        )
         if meta.get("skipped") == "image" or (
             not (text or "").strip() and meta.get("error")
         ):

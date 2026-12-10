@@ -1,0 +1,62 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'graph' %}
+{% set kg_title = '图谱探索' %}
+{% set kg_crumb = '图谱探索' %}
+{% block head %}
+<style>body.kg-app .kg-content{padding-bottom:1.25rem}</style>
+{% endblock %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>图谱探索</h1>
+    <p>交互式知识关系画布。节点来自实体表与周报关系派生；拖拽、缩放、聚焦邻域。</p>
+  </div>
+  <div class="kg-actions">
+    <span class="kg-badge muted">{{ graph.meta.node_count }} 节点</span>
+    <span class="kg-badge muted">{{ graph.meta.edge_count }} 边</span>
+  </div>
+</div>
+
+<div class="kg-filters">
+  <input id="kgGraphSearch" type="search" placeholder="搜索并定位实体，回车">
+  <select id="kgKindFilter" aria-label="实体类型">
+    <option value="">全部类型</option>
+    {% for k in kinds %}
+    <option value="{{ k }}">{{ k }}</option>
+    {% endfor %}
+  </select>
+</div>
+
+<div class="kg-graph-layout">
+  <div class="kg-graph-stage">
+    <div class="kg-graph-tools">
+      <button type="button" class="kg-btn" data-kg-layout="cose">力导向</button>
+      <button type="button" class="kg-btn" data-kg-layout="circle">环形</button>
+      <button type="button" class="kg-btn" data-kg-layout="breadthfirst">层次</button>
+      <button type="button" class="kg-btn" id="kgFit">适配</button>
+      <button type="button" class="kg-btn" id="kgClearFocus">清除聚焦</button>
+    </div>
+    <div id="kgCy"></div>
+    <div class="kg-graph-hint">滚轮缩放 · 拖拽平移 · 点击聚焦</div>
+  </div>
+  <aside class="kg-graph-side">
+    <div class="kg-detail-card" id="kgDetail">
+      <p class="kg-muted">点击节点查看详情。拖拽画布平移，滚轮缩放。</p>
+    </div>
+    <div class="kg-panel">
+      <div class="kg-panel-h"><h2>图例</h2></div>
+      <div class="kg-panel-b" style="display:flex;flex-wrap:wrap;gap:8px">
+        {% for k,c in kind_colors.items() %}
+        <span class="kg-badge muted" style="border-left:3px solid {{ c }}">{{ k }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script type="application/json" id="kgGraphData">{{ graph|tojson }}</script>
+{% endblock %}
+{% block kg_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script src="/static/kg-graph.js?v=kg-1"></script>
+{% endblock %}
