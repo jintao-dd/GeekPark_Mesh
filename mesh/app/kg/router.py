@@ -31,6 +31,12 @@ def _require_editor(request: Request):
     auth.require(request, "editor")
 
 
+def _split_csv(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [p.strip() for p in str(raw).split(",") if p.strip()]
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 def kg_overview(request: Request):
@@ -43,25 +49,79 @@ def kg_overview(request: Request):
 
 
 @router.get("/graph", response_class=HTMLResponse)
-def kg_graph(request: Request):
+def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str = ""):
     _require_editor(request)
-    graph = service.build_graph()
-    kinds = sorted({n.get("kind") for n in graph.get("nodes") or [] if n.get("kind")})
+    focus_id = unquote(focus or "").strip()
+    kind_list = _split_csv(kinds)
+    type_list = _split_csv(rel_types)
+    graph = service.build_graph(focus=focus_id or None, kinds=kind_list or None, rel_types=type_list or None)
+    node_kinds = sorted({n.get("kind") for n in graph.get("nodes") or [] if n.get("kind")})
+    edge_types = sorted({e.get("type") for e in graph.get("edges") or [] if e.get("type")})
     return templates.TemplateResponse(
         "kg/graph.html",
         _ctx(
             request,
             graph=graph,
-            kinds=kinds,
+            kinds=node_kinds,
+            edge_types=edge_types,
             kind_colors=service.KIND_COLORS,
+            focus=focus_id,
+            rel_types_selected=type_list,
+            kinds_selected=kind_list,
+            ontology_rel_types=service.ONTOLOGY_RELATION_TYPES,
         ),
     )
 
 
 @router.get("/api/graph")
-def kg_graph_api(request: Request):
+def kg_graph_api(
+    request: Request,
+    focus: str = "",
+    kinds: str = "",
+    rel_types: str = "",
+    max_nodes: int = 80,
+):
     _require_editor(request)
-    return JSONResponse(service.build_graph())
+    mn = max(12, min(200, int(max_nodes or 80)))
+    return JSONResponse(
+        service.build_graph(
+            mn,
+            focus=unquote(focus or "").strip() or None,
+            kinds=_split_csv(kinds) or None,
+            rel_types=_split_csv(rel_types) or None,
+        )
+    )
+
+
+@router.get("/api/entity")
+def kg_entity_api(request: Request, id: str = ""):
+    _require_editor(request)
+    eid = unquote(id or "").strip()
+    entity = service.entity_detail(eid)
+    if not entity:
+        return JSONResponse({"ok": False, "error": "entity_not_found"}, status_code=404)
+    return JSONResponse({"ok": True, "entity": entity})
+
+
+@router.get("/api/neighbors")
+def kg_entity_neighbors_api(request: Request, id: str = "", limit: int = 48):
+    _require_editor(request)
+    eid = unquote(id or "").strip()
+    lim = max(1, min(120, int(limit or 48)))
+    payload = service.entity_neighbors(eid, limit=lim)
+    if not payload.get("nodes"):
+        return JSONResponse({"ok": False, "error": "entity_not_found", **payload}, status_code=404)
+    return JSONResponse({"ok": True, **payload})
+
+
+@router.get("/api/relation")
+def kg_relation_api(request: Request, id: str = ""):
+    _require_editor(request)
+    rid = unquote(id or "").strip()
+    rel = service.relation_detail(rid)
+    if not rel:
+        return JSONResponse({"ok": False, "error": "relation_not_found"}, status_code=404)
+    return JSONResponse({"ok": True, "relation": rel})
 
 
 @router.get("/entities", response_class=HTMLResponse)

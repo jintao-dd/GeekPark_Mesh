@@ -9,39 +9,57 @@
 <div class="kg-page-head">
   <div>
     <h1>图谱探索</h1>
-    <p>交互式知识关系画布。节点来自实体表与周报关系派生；拖拽、缩放、聚焦邻域。</p>
+    <p>交互式知识关系画布。节点：entities 表（live）与关系端点补全（derived）；边：已上线周报 <span class="kg-mono">published_json.relations</span>。</p>
   </div>
   <div class="kg-actions">
-    <span class="kg-badge muted">{{ graph.meta.node_count }} 节点</span>
-    <span class="kg-badge muted">{{ graph.meta.edge_count }} 边</span>
+    <span class="kg-badge muted" id="kgCountNodes">{{ graph.meta.node_count }} 节点</span>
+    <span class="kg-badge muted" id="kgCountEdges">{{ graph.meta.edge_count }} 边</span>
+    {% if graph.meta.live_nodes is defined %}
+    <span class="kg-badge ok">{{ graph.meta.live_nodes }} live</span>
+    <span class="kg-badge muted">{{ graph.meta.derived_nodes }} derived</span>
+    {% endif %}
   </div>
 </div>
 
 <div class="kg-filters">
-  <input id="kgGraphSearch" type="search" placeholder="搜索并定位实体，回车">
+  <input id="kgGraphSearch" type="search" placeholder="搜索实体名 / 别名" value="" autocomplete="off">
+  <button type="button" class="kg-btn" id="kgGraphSearchBtn">定位</button>
   <select id="kgKindFilter" aria-label="实体类型">
-    <option value="">全部类型</option>
+    <option value="">全部实体类型</option>
     {% for k in kinds %}
-    <option value="{{ k }}">{{ k }}</option>
+    <option value="{{ k }}" {% if k in kinds_selected %}selected{% endif %}>{{ k }}</option>
     {% endfor %}
   </select>
+  <select id="kgRelFilter" aria-label="关系类型">
+    <option value="">全部关系类型</option>
+    {% for t in ontology_rel_types %}
+    <option value="{{ t.id }}" {% if t.id in rel_types_selected %}selected{% endif %}>{{ t.label }}</option>
+    {% endfor %}
+  </select>
+  <span class="kg-muted" id="kgExpandTip" hidden style="font-size:12px;align-self:center"></span>
 </div>
 
 <div class="kg-graph-layout">
-  <div class="kg-graph-stage">
+  <div class="kg-graph-stage{% if not graph.nodes %} is-empty{% endif %}">
     <div class="kg-graph-tools">
       <button type="button" class="kg-btn" data-kg-layout="cose">力导向</button>
       <button type="button" class="kg-btn" data-kg-layout="circle">环形</button>
       <button type="button" class="kg-btn" data-kg-layout="breadthfirst">层次</button>
       <button type="button" class="kg-btn" id="kgFit">适配</button>
+      <button type="button" class="kg-btn" id="kgExpandSelected">展开关联</button>
       <button type="button" class="kg-btn" id="kgClearFocus">清除聚焦</button>
     </div>
-    <div id="kgCy"></div>
-    <div class="kg-graph-hint">滚轮缩放 · 拖拽平移 · 点击聚焦</div>
+    <div id="kgCy" role="img" aria-label="知识图谱画布"></div>
+    <div class="kg-graph-hint">滚轮缩放 · 拖拽平移 · 点击节点/边 · 展开关联</div>
+    {% if not graph.nodes %}
+    <div class="kg-graph-overlay">
+      <p>暂无图谱数据。请先上线含关系卡的周报，或确认 entities 表有数据。</p>
+    </div>
+    {% endif %}
   </div>
   <aside class="kg-graph-side">
     <div class="kg-detail-card" id="kgDetail">
-      <p class="kg-muted">点击节点查看详情。拖拽画布平移，滚轮缩放。</p>
+      <p class="kg-muted">点击节点或关系查看详情。拖拽画布平移，滚轮缩放。</p>
     </div>
     <div class="kg-panel">
       <div class="kg-panel-h"><h2>图例</h2></div>
@@ -49,6 +67,9 @@
         {% for k,c in kind_colors.items() %}
         <span class="kg-badge muted" style="border-left:3px solid {{ c }}">{{ k }}</span>
         {% endfor %}
+      </div>
+      <div class="kg-panel-b kg-muted" style="font-size:12px;padding-top:0">
+        边为 derived；虚线表示弱关系。数据不伪造。
       </div>
     </div>
   </aside>
@@ -58,5 +79,5 @@
 {% endblock %}
 {% block kg_scripts %}
 <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
-<script src="/static/kg-graph.js?v=kg-1"></script>
+<script type="module" src="/static/kg/graph/main.js?v=kg-p1"></script>
 {% endblock %}

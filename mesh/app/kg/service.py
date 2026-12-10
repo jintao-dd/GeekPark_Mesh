@@ -180,52 +180,114 @@ def load_published_relations(limit_issues: int = 24) -> list[dict[str, Any]]:
     return rels
 
 
-def build_graph(max_nodes: int = 80) -> dict[str, Any]:
+def _ensure_entity(
+    entities: dict[str, dict[str, Any]],
+    nid: str,
+    name: str,
+    kind_hint: str = "auto",
+    *,
+    first_issue: str = "",
+    source: str = "derived",
+) -> None:
+    if nid in entities:
+        return
+    kind = _guess_kind(name, kind_hint)
+    entities[nid] = {
+        "id": nid,
+        "name": name,
+        "kind": kind,
+        "kind_label": "派生" if source == "derived" else next(
+            (t["label"] for t in ONTOLOGY_ENTITY_TYPES if t["id"] == kind), "未分类"
+        ),
+        "aliases": [],
+        "first_issue": first_issue,
+        "color": KIND_COLORS.get(kind, KIND_COLORS["unknown"]),
+        "source": source,
+    }
+
+
+def _edge_from_rel(rel: dict[str, Any]) -> dict[str, Any]:
+    # Cytoscape uses `source`/`target` as endpoint ids — provenance must not reuse those keys.
+    return {
+        "id": rel["id"],
+        "source": rel["source_entity"],
+        "target": rel["target_entity"],
+        "label": rel.get("type_label") or rel.get("type") or "",
+        "type": rel.get("type") or "",
+        "type_label": rel.get("type_label") or "",
+        "title": rel.get("title") or "",
+        "body": rel.get("body") or "",
+        "confidence": rel.get("confidence") or 0,
+        "weak": bool(rel.get("weak")),
+        "issue": rel.get("issue_slug") or "",
+        "issue_label": rel.get("issue_label") or rel.get("issue_slug") or "",
+        "source_name": rel.get("source_name") or "",
+        "target_name": rel.get("target_name") or "",
+        "teams": rel.get("teams") or [],
+        "data_source": rel.get("source") or "derived",
+    }
+
+
+def build_graph(
+    max_nodes: int = 80,
+    *,
+    focus: str | None = None,
+    kinds: list[str] | None = None,
+    rel_types: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build explorer subgraph from live entities + derived published relations."""
     entities = {e["id"]: e for e in load_entities(800)}
-    relations = load_published_relations(30)
+    relations = load_published_relations(40)
+    kind_set = {k.strip().lower() for k in (kinds or []) if k and k.strip()}
+    type_set = {t.strip() for t in (rel_types or []) if t and t.strip()}
+    focus_id = (focus or "").strip()
+
     degree: Counter[str] = Counter()
     edges: list[dict[str, Any]] = []
     for rel in relations:
+        if type_set and rel.get("type") not in type_set:
+            continue
         s, t = rel["source_entity"], rel["target_entity"]
         degree[s] += 1
         degree[t] += 1
-        for nid, name, kind_hint in (
-            (s, rel["source_name"], "company"),
-            (t, rel["target_name"], "auto"),
-        ):
-            if nid not in entities:
-                entities[nid] = {
-                    "id": nid,
-                    "name": name,
-                    "kind": _guess_kind(name, kind_hint),
-                    "kind_label": "派生",
-                    "aliases": [],
-                    "first_issue": rel.get("issue_slug") or "",
-                    "color": KIND_COLORS.get(_guess_kind(name, kind_hint), KIND_COLORS["unknown"]),
-                    "source": "derived",
-                }
-        edges.append(
-            {
-                "id": rel["id"],
-                "source": s,
-                "target": t,
-                "label": rel["type_label"],
-                "type": rel["type"],
-                "confidence": rel["confidence"],
-                "weak": rel["weak"],
-                "issue": rel["issue_slug"],
-            }
+        _ensure_entity(
+            entities, s, rel["source_name"], "company", first_issue=rel.get("issue_slug") or ""
         )
+        _ensure_entity(
+            entities, t, rel["target_name"], "auto", first_issue=rel.get("issue_slug") or ""
+        )
+        edges.append(_edge_from_rel(rel))
 
-    # keep densest subgraph
     ranked = sorted(degree.items(), key=lambda x: -x[1])
-    keep = {nid for nid, _ in ranked[:max_nodes]}
-    if len(keep) < 12:
-        keep.update(list(entities.keys())[:max_nodes])
+    keep: set[str] = set()
+    if focus_id:
+        # Prefer focus neighborhood even if low global degree.
+        keep.add(focus_id)
+        for e in edges:
+            if e["source"] == focus_id or e["target"] == focus_id:
+                keep.add(e["source"])
+                keep.add(e["target"])
+    for nid, _ in ranked:
+        if len(keep) >= max_nodes:
+            break
+        keep.add(nid)
+    if len(keep) < min(12, max_nodes):
+        for nid in entities:
+            if len(keep) >= max_nodes:
+                break
+            keep.add(nid)
+
+    if kind_set:
+        keep = {nid for nid in keep if (entities.get(nid) or {}).get("kind") in kind_set}
+        if focus_id:
+            keep.add(focus_id)
+
     nodes = []
     for nid in keep:
         e = entities.get(nid)
         if not e:
+            continue
+        if kind_set and e.get("kind") not in kind_set and nid != focus_id:
             continue
         nodes.append(
             {
@@ -234,13 +296,78 @@ def build_graph(max_nodes: int = 80) -> dict[str, Any]:
                 "size": 22 + min(28, degree.get(nid, 0) * 3),
             }
         )
-    keep_edges = [e for e in edges if e["source"] in keep and e["target"] in keep]
+    node_ids = {n["id"] for n in nodes}
+    keep_edges = [e for e in edges if e["source"] in node_ids and e["target"] in node_ids]
+
+    live_n = sum(1 for n in nodes if n.get("source") == "live")
+    derived_n = len(nodes) - live_n
     return {
         "nodes": nodes,
         "edges": keep_edges,
         "meta": {
             "node_count": len(nodes),
             "edge_count": len(keep_edges),
+            "live_nodes": live_n,
+            "derived_nodes": derived_n,
+            "source": "derived",
+            "data_note": "nodes: entities表(live)+关系端点补全(derived); edges: published_json.relations",
+            "focus": focus_id or None,
+            "generated_at": _now(),
+        },
+    }
+
+
+def relation_detail(rel_id: str) -> dict[str, Any] | None:
+    rid = (rel_id or "").strip()
+    if not rid:
+        return None
+    for rel in load_published_relations(50):
+        if rel["id"] == rid:
+            return rel
+    return None
+
+
+def entity_neighbors(entity_id: str, limit: int = 48) -> dict[str, Any]:
+    """1-hop neighborhood from derived relations (real published cards)."""
+    eid = (entity_id or "").strip()
+    entities = {e["id"]: e for e in load_entities(2000)}
+    if eid not in entities:
+        # resolve by name / legacy id
+        detail = entity_detail(eid)
+        if detail:
+            eid = detail["id"]
+            entities[eid] = {k: v for k, v in detail.items() if k not in ("relations", "relation_count")}
+    rels = [
+        r
+        for r in load_published_relations(50)
+        if r["source_entity"] == eid or r["target_entity"] == eid
+    ][: max(1, limit)]
+    nodes_map: dict[str, dict[str, Any]] = {}
+    if eid in entities:
+        nodes_map[eid] = {**entities[eid], "degree": len(rels)}
+    edges = []
+    for rel in rels:
+        for nid, name, hint in (
+            (rel["source_entity"], rel["source_name"], "company"),
+            (rel["target_entity"], rel["target_name"], "auto"),
+        ):
+            _ensure_entity(entities, nid, name, hint, first_issue=rel.get("issue_slug") or "")
+            if nid not in nodes_map:
+                nodes_map[nid] = {
+                    **entities[nid],
+                    "degree": 1,
+                    "size": 24,
+                }
+        edges.append(_edge_from_rel(rel))
+    for n in nodes_map.values():
+        n.setdefault("size", 22 + min(28, int(n.get("degree") or 1) * 3))
+    return {
+        "center": eid,
+        "nodes": list(nodes_map.values()),
+        "edges": edges,
+        "meta": {
+            "node_count": len(nodes_map),
+            "edge_count": len(edges),
             "source": "derived",
             "generated_at": _now(),
         },
