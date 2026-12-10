@@ -1,4 +1,4 @@
-/* Mesh admin — nav drawer only. No decorative WebGL / count-up. */
+/* Mesh admin — drawer + quiet reveal (minimalist-ui motion) */
 (function () {
   "use strict";
 
@@ -31,9 +31,48 @@
     });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initNav);
-  } else {
-    initNav();
+  function initReveal() {
+    var nodes = document.querySelectorAll("[data-reveal]");
+    if (!nodes.length) return;
+    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      nodes.forEach(function (el) {
+        el.classList.add("is-in");
+      });
+      return;
+    }
+    if (!("IntersectionObserver" in window)) {
+      nodes.forEach(function (el) {
+        el.classList.add("is-in");
+      });
+      return;
+    }
+    var io = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          var el = entry.target;
+          var delay = Number(el.getAttribute("data-reveal-delay") || 0);
+          window.setTimeout(function () {
+            el.classList.add("is-in");
+          }, delay);
+          io.unobserve(el);
+        });
+      },
+      { rootMargin: "0px 0px -8% 0px", threshold: 0.08 }
+    );
+    nodes.forEach(function (el, i) {
+      if (!el.hasAttribute("data-reveal-delay")) {
+        el.setAttribute("data-reveal-delay", String(Math.min(i * 70, 420)));
+      }
+      io.observe(el);
+    });
   }
+
+  function boot() {
+    initNav();
+    initReveal();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 })();

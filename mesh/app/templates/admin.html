@@ -8,14 +8,31 @@
 {% set _total = total|default(issues|length) %}
 {% set _ps = page_size|default(10) %}
 
-<header class="adm-page-head">
+<header class="adm-page-head" data-reveal data-reveal-delay="0">
   <h1>各期</h1>
   <p>打开某一期继续制作。读者页往期只显示已上线内容。{% if perms.write %}流程：新建 → 放素材 → 生成预览 → 确认上线{% if perms.edm %} → <a href="/admin/edm">EDM</a>{% endif %}。{% endif %}</p>
 </header>
 
 {% if flash_err %}<p class="tag pend" style="display:inline-block;margin:0 0 14px">{{ flash_err }}</p>{% endif %}
 
-<section class="adm-panel">
+{% if perms.write %}
+<div class="adm-bento">
+  <div class="adm-tile" data-reveal data-reveal-delay="60">
+    <h2>新建下一期</h2>
+    <form class="box grid2" method="post" action="/admin/issue/new">
+      <div><label class="muted">期号（URL，默认 {{ suggest.slug }}）</label><input type="text" name="slug" required value="{{ suggest.slug }}" placeholder="2026-08-31"></div>
+      <div><label class="muted">版本号</label><input type="text" name="version" value="{{ suggest.version }}"></div>
+      <div style="align-self:end"><button class="btn pri" type="submit">创建并进入这一期</button></div>
+    </form>
+  </div>
+  <aside class="adm-tile adm-tile-note" data-reveal data-reveal-delay="120">
+    <b>上线时自动记日期</b>
+    期号默认用今天；发布日期在确认上线时记为当天，无需手填。
+  </aside>
+</div>
+{% endif %}
+
+<section class="adm-panel" data-reveal data-reveal-delay="160">
 <div class="adm-section-head">
   <h2>期列表</h2>
   <p class="muted">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
@@ -25,7 +42,7 @@
 {% if issues %}
 <div class="adm-issue-board">
 {% for i in issues %}
-  <article class="adm-issue-card" data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}">
+  <article class="adm-issue-card" data-reveal data-reveal-delay="{{ 200 + (loop.index0 * 70) }}" data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}">
     <div>
       <div class="title">
         {% if perms.console %}<a href="/admin/issue/{{ i.slug }}{% if not perms.write %}?step=2{% endif %}">{{ i.display_date }}</a>{% else %}{{ i.display_date }}{% endif %}
@@ -116,7 +133,7 @@
 </table>
 </div>
 {% else %}
-<div class="adm-empty">暂无各期。{% if perms.write %}在下方创建下一期开始。{% endif %}</div>
+<div class="adm-empty">暂无各期。{% if perms.write %}用上方表单创建下一期。{% endif %}</div>
 {% endif %}
 
 {% if _pages > 1 %}
@@ -127,21 +144,6 @@
 {% endif %}
 </div>
 </section>
-
-{% if perms.write %}
-<h2>新建下一期</h2>
-<div class="adm-create">
-  <form class="box grid2" method="post" action="/admin/issue/new">
-    <div><label class="muted">期号（URL，默认 {{ suggest.slug }}）</label><input type="text" name="slug" required value="{{ suggest.slug }}" placeholder="2026-08-31"></div>
-    <div><label class="muted">版本号</label><input type="text" name="version" value="{{ suggest.version }}"></div>
-    <div style="align-self:end"><button class="btn pri" type="submit">创建并进入这一期</button></div>
-  </form>
-  <aside class="adm-create-aside">
-    <b>上线时自动记日期</b>
-    期号默认用今天；发布日期在确认上线时记为当天，无需手填。
-  </aside>
-</div>
-{% endif %}
 </div>
 <script>
 (function () {
