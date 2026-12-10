@@ -1,39 +1,8 @@
-/* Mesh Knowledge Graph Admin — design tokens + shell
-   Premium enterprise SaaS; Mesh green; no purple/neon/glass kits. */
+/* Mesh KG shell — Quiet Luxury. Tokens: /static/kg/tokens.css */
 
+@import url("/static/kg/tokens.css");
 @import url("https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap");
 @import url("https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Noto+Sans+SC:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
-
-:root {
-  --kg-bg: #f7f8f6;
-  --kg-surface: #ffffff;
-  --kg-surface-2: #fbfcfb;
-  --kg-ink: #202923;
-  --kg-ink2: #4a554f;
-  --kg-muted: #78827c;
-  --kg-line: #e8ece8;
-  --kg-line2: #dce3dc;
-  --kg-brand: #174b3d;
-  --kg-brand-2: #5d9277;
-  --kg-ok: #346538;
-  --kg-ok-bg: #edf3ec;
-  --kg-warn: #956400;
-  --kg-warn-bg: #fbf3db;
-  --kg-err: #9f2f2d;
-  --kg-err-bg: #fdebec;
-  --kg-info: #4a6570;
-  --kg-info-bg: #e8eef1;
-  --kg-side: 15.5rem;
-  --kg-side-sm: 4.25rem;
-  --kg-top: 3.5rem;
-  --kg-r: 10px;
-  --kg-r-sm: 6px;
-  --kg-font: "Switzer", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --kg-display: "Newsreader", "Noto Serif SC", Georgia, serif;
-  --kg-mono: "JetBrains Mono", ui-monospace, monospace;
-  --kg-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --kg-shadow: 0 1px 0 rgba(32, 41, 35, 0.04), 0 8px 24px rgba(32, 41, 35, 0.04);
-}
 
 body.kg-app {
   margin: 0;
@@ -62,7 +31,7 @@ body.kg-collapsed .kg-shell {
   position: sticky;
   top: 0;
   height: 100vh;
-  background: var(--kg-surface);
+  background: linear-gradient(180deg, var(--kg-surface) 0%, var(--kg-surface-2) 100%);
   border-right: 1px solid var(--kg-line);
   display: flex;
   flex-direction: column;

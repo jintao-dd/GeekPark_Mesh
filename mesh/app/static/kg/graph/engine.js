@@ -73,7 +73,9 @@ function baseStyles() {
       selector: "node.hover",
       style: {
         "border-width": 2.5,
-        "border-color": "rgba(230, 242, 210, 0.85)",
+        "border-color": "rgba(230, 242, 210, 0.88)",
+        width: (ele) => Math.min(54, (Number(ele.data("size")) || 28) * 1.14),
+        height: (ele) => Math.min(54, (Number(ele.data("size")) || 28) * 1.14),
         "z-index": 20,
       },
     },
@@ -257,6 +259,21 @@ export function createEngine(container, cytoscapeFactory) {
     cy.elements().removeClass("faded highlight pulse path-end hover");
   }
 
+  function cameraDuration(node) {
+    if (!cy || reduced) return 1;
+    try {
+      const pan = cy.pan();
+      const zoom = cy.zoom();
+      const p = node.renderedPosition();
+      const cx = cy.width() / 2;
+      const cyh = cy.height() / 2;
+      const dist = Math.hypot(p.x - cx, p.y - cyh) + Math.abs(zoom - 1.2) * 80;
+      return Math.max(280, Math.min(520, 260 + dist * 0.35));
+    } catch (_) {
+      return 400;
+    }
+  }
+
   function focusNode(nodeOrId, { animate = true } = {}) {
     if (!cy) return null;
     const node = typeof nodeOrId === "string" ? cy.getElementById(nodeOrId) : nodeOrId;
@@ -268,8 +285,8 @@ export function createEngine(container, cytoscapeFactory) {
     node.addClass("pulse");
     if (animate && !reduced) {
       cy.animate(
-        { center: { eles: node }, zoom: Math.max(cy.zoom(), 1.18) },
-        { duration: 400 }
+        { center: { eles: node }, zoom: Math.max(cy.zoom(), 1.2) },
+        { duration: cameraDuration(node), easing: "ease-out-cubic" }
       );
     } else {
       cy.center(node);
@@ -436,23 +453,24 @@ export function createEngine(container, cytoscapeFactory) {
         y: basePos.y + Math.sin(ang) * 130,
       };
     });
+    // Stable expand: place locally — never re-layout the whole graph.
     cy.add(freshNodes.concat(freshEdges));
     if (centerId && addedIds.size) {
       const bag = expandedMap.get(centerId) || new Set();
       addedIds.forEach((id) => bag.add(id));
       expandedMap.set(centerId, bag);
     }
-    if (!reduced) {
-      cy.layout({
-        name: "cose",
-        animate: true,
-        animationDuration: 440,
-        fit: false,
-        nodeRepulsion: 7200,
-        idealEdgeLength: 100,
-        numIter: 420,
-        padding: 28,
-      }).run();
+    if (!reduced && freshNodes.length) {
+      freshNodes.forEach((n) => {
+        const el = cy.getElementById(n.data.id);
+        if (el.empty()) return;
+        const target = n.position;
+        el.position(basePos);
+        el.animate(
+          { position: target },
+          { duration: 420, easing: "ease-out-cubic" }
+        );
+      });
     }
     syncEdgeLabels();
     return { addedNodes: freshNodes.length, addedEdges: freshEdges.length };
