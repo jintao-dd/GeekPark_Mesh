@@ -8,7 +8,8 @@
 - 图谱：Cytoscape.js（CDN）+ ESM 模块 `static/kg/graph/`
 - 路由：`app/kg/router.py`（含 `/api/graph|entity|relation|neighbors`）
 - 聚合：`app/kg/service.py`
-- 升级方案：`docs/KG_ADMIN_UPGRADE_PLAN.md`
+- Vue Islands：`frontend/kg-islands` → 构建产物 `static/kg/islands/`（lab：`/admin/kg/lab`）
+- 升级方案：`docs/KG_ADMIN_UPGRADE_PLAN.md` · Islands：`docs/KG_ISLANDS_PLAN.md`
 
 ## 数据来源标注
 

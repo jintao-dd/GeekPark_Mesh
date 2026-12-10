@@ -1,0 +1,11 @@
+{
+  "src/entries/smoke.ts": {
+    "file": "assets/smoke-DVIRaPXK.js",
+    "name": "smoke",
+    "src": "src/entries/smoke.ts",
+    "isEntry": true,
+    "css": [
+      "assets/smoke-CUix5W8x.css"
+    ]
+  }
+}

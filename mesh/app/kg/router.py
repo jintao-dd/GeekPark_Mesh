@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import auth
+from . import islands as kg_islands
 from . import service
 
 router = APIRouter(prefix="/admin/kg", tags=["kg-admin"])
@@ -227,3 +228,16 @@ def kg_tasks(request: Request):
 def kg_settings(request: Request):
     _require_editor(request)
     return templates.TemplateResponse("kg/settings.html", _ctx(request))
+
+
+@router.get("/lab", response_class=HTMLResponse)
+def kg_islands_lab(request: Request):
+    """Engineering lab: mount Vue smoke island. Not a product surface."""
+    _require_editor(request)
+    # Dev/rebuild may refresh files without process restart
+    kg_islands.clear_manifest_cache()
+    smoke = kg_islands.island_entry("smoke")
+    return templates.TemplateResponse(
+        "kg/lab.html",
+        _ctx(request, smoke=smoke),
+    )
