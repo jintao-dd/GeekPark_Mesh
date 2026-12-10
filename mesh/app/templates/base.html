@@ -61,7 +61,7 @@ body:has(.debugbar){padding-bottom:72px}
   body:has(.debugbar){padding-bottom:88px}
 }
 </style>
-<link rel="stylesheet" href="/static/admin.css?v=adm-shell-1">
+<link rel="stylesheet" href="/static/admin.css?v=adm-shell-2">
 {% block head %}{% endblock %}
 </head>
 <body{% block bodyattrs %}{% endblock %}>
@@ -136,6 +136,6 @@ body:has(.debugbar){padding-bottom:72px}
 <script src="/static/dialog.js?v=mesh-dlg-4"></script>
 <script>window.MESH={slug:"{{ issue.slug if issue else '' }}",target:"draft",canEdit:{{ 'true' if perms.write else 'false' }},canPublish:{{ 'true' if preview and perms.publish else 'false' }},isPreview:{{ 'true' if preview else 'false' }},previewBuilding:{{ 'true' if preview and preview_building|default(false) else 'false' }},askStream:true,flagColors:{{ flag_colors|tojson }},teamOrder:{{ team_order|tojson }}};</script>
 <script src="/static/app.js?v=drag-pointer-4"></script>
-<script src="/static/admin.js?v=adm-shell-1"></script>
+<script src="/static/admin.js?v=adm-shell-2"></script>
 </body>
 </html>

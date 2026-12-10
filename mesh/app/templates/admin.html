@@ -3,11 +3,21 @@
 <div class="adm">
 {% with nav='issues' %}{% include "adm_top.html" %}{% endwith %}
 
+{% set _pages = pages|default(1) %}
+{% set _page = page|default(1) %}
+{% set _total = total|default(issues|length) %}
+{% set _ps = page_size|default(10) %}
+{% set _live_n = issues|selectattr('status', 'equalto', 'published')|list|length %}
 <section class="adm-hero" data-enter>
   <div class="adm-hero-copy">
-    <div class="adm-hero-kicker">Operations · Issues</div>
-    <h1>各期工作台</h1>
-    <p>从这里进入某一期制作。读者页「往期」只显示已上线内容。{% if perms.write %}流程：新建 → 放素材 → 生成预览 → 确认上线{% if perms.edm %} → <a href="/admin/edm" style="color:var(--adm-lime);font-weight:600">EDM</a>{% endif %}。{% endif %}</p>
+    <div class="adm-hero-kicker">Mesh Console</div>
+    <h1>各期<em>工作台</em></h1>
+    <p>进入某一期制作与审校。读者往期只露出已上线内容。{% if perms.write %}路径：新建 → 素材 → 预览 → 上线{% if perms.edm %} → <a href="/admin/edm">EDM</a>{% endif %}。{% endif %}</p>
+    <div class="adm-hero-stats">
+      <div class="adm-stat"><b data-count="{{ _total }}">0</b><span>全部期</span></div>
+      <div class="adm-stat"><b data-count="{{ _live_n }}">0</b><span>本页已上线</span></div>
+      <div class="adm-stat"><b data-count="{{ issues|length - _live_n }}">0</b><span>本页草稿</span></div>
+    </div>
   </div>
   <div class="adm-hero-viz" id="admHeroViz" aria-hidden="true" title="关系网示意"></div>
 </section>
@@ -16,10 +26,6 @@
 
 <div class="adm-section-head">
   <h2>已有各期</h2>
-  {% set _pages = pages|default(1) %}
-  {% set _page = page|default(1) %}
-  {% set _total = total|default(issues|length) %}
-  {% set _ps = page_size|default(10) %}
   <p class="muted">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
 </div>
 
