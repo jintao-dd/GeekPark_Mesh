@@ -3,81 +3,101 @@
 {% set kg_title = '图谱探索' %}
 {% set kg_crumb = '图谱探索' %}
 {% block head %}
-<style>body.kg-app .kg-content{padding-bottom:1.25rem}</style>
+<style>
+  body.kg-app .kg-content { padding: 0; display:flex; flex-direction:column; min-height:0; }
+  body.kg-app .kg-main { min-height:0; }
+</style>
 {% endblock %}
 {% block kg_body %}
-<div class="kg-page-head">
-  <div>
-    <h1>图谱探索</h1>
-    <p>交互式知识关系画布。节点：entities 表（live）与关系端点补全（derived）；边：已上线周报 <span class="kg-mono">published_json.relations</span>。</p>
-  </div>
-  <div class="kg-actions">
-    <span class="kg-badge muted" id="kgCountNodes">{{ graph.meta.node_count }} 节点</span>
-    <span class="kg-badge muted" id="kgCountEdges">{{ graph.meta.edge_count }} 边</span>
-    {% if graph.meta.live_nodes is defined %}
-    <span class="kg-badge ok">{{ graph.meta.live_nodes }} live</span>
-    <span class="kg-badge muted">{{ graph.meta.derived_nodes }} derived</span>
-    {% endif %}
-  </div>
-</div>
-
-<div class="kg-filters">
-  <input id="kgGraphSearch" type="search" placeholder="搜索实体名 / 别名" value="" autocomplete="off">
-  <button type="button" class="kg-btn" id="kgGraphSearchBtn">定位</button>
-  <select id="kgKindFilter" aria-label="实体类型">
-    <option value="">全部实体类型</option>
-    {% for k in kinds %}
-    <option value="{{ k }}" {% if k in kinds_selected %}selected{% endif %}>{{ k }}</option>
-    {% endfor %}
-  </select>
-  <select id="kgRelFilter" aria-label="关系类型">
-    <option value="">全部关系类型</option>
-    {% for t in ontology_rel_types %}
-    <option value="{{ t.id }}" {% if t.id in rel_types_selected %}selected{% endif %}>{{ t.label }}</option>
-    {% endfor %}
-  </select>
-  <span class="kg-muted" id="kgExpandTip" hidden style="font-size:12px;align-self:center"></span>
-</div>
-
-<div class="kg-graph-layout">
-  <div class="kg-graph-stage{% if not graph.nodes %} is-empty{% endif %}">
-    <div class="kg-graph-tools">
-      <button type="button" class="kg-btn" data-kg-layout="cose">力导向</button>
-      <button type="button" class="kg-btn" data-kg-layout="circle">环形</button>
-      <button type="button" class="kg-btn" data-kg-layout="breadthfirst">层次</button>
-      <button type="button" class="kg-btn" id="kgFit">适配</button>
-      <button type="button" class="kg-btn" id="kgExpandSelected">展开关联</button>
-      <button type="button" class="kg-btn" id="kgClearFocus">清除聚焦</button>
-    </div>
-    <div id="kgCy" role="img" aria-label="知识图谱画布"></div>
-    <div class="kg-graph-hint">滚轮缩放 · 拖拽平移 · 点击节点/边 · 展开关联</div>
-    {% if not graph.nodes %}
-    <div class="kg-graph-overlay">
-      <p>暂无图谱数据。请先上线含关系卡的周报，或确认 entities 表有数据。</p>
-    </div>
-    {% endif %}
-  </div>
-  <aside class="kg-graph-side">
-    <div class="kg-detail-card" id="kgDetail">
-      <p class="kg-muted">点击节点或关系查看详情。拖拽画布平移，滚轮缩放。</p>
-    </div>
-    <div class="kg-panel">
-      <div class="kg-panel-h"><h2>图例</h2></div>
-      <div class="kg-panel-b" style="display:flex;flex-wrap:wrap;gap:8px">
-        {% for k,c in kind_colors.items() %}
-        <span class="kg-badge muted" style="border-left:3px solid {{ c }}">{{ k }}</span>
-        {% endfor %}
+<section class="kg-explorer" id="kgExplorer" aria-label="知识图谱探索">
+  <header class="kg-explorer-bar">
+    <div class="kg-explorer-brand">
+      <div class="kg-explorer-title">
+        <span class="eyebrow">Knowledge Graph</span>
+        <h1>图谱探索</h1>
       </div>
-      <div class="kg-panel-b kg-muted" style="font-size:12px;padding-top:0">
-        边为 derived；虚线表示弱关系。数据不伪造。
+      <div class="kg-explorer-metrics" aria-label="当前子图规模">
+        <div><strong id="kgCountNodes">{{ graph.meta.node_count }}</strong><span>节点</span></div>
+        <div><strong id="kgCountEdges">{{ graph.meta.edge_count }}</strong><span>关系</span></div>
+        {% if graph.meta.live_nodes is defined %}
+        <div><strong>{{ graph.meta.live_nodes }}</strong><span>live</span></div>
+        <div><strong>{{ graph.meta.derived_nodes }}</strong><span>derived</span></div>
+        {% endif %}
       </div>
     </div>
-  </aside>
-</div>
+
+    <div class="kg-explorer-tools" role="toolbar" aria-label="探索工具">
+      <div class="kg-tool-group kg-tool-search">
+        <input id="kgGraphSearch" type="search" placeholder="搜索实体 / 别名" autocomplete="off">
+        <button type="button" class="kg-btn pri" id="kgGraphSearchBtn">定位</button>
+      </div>
+      <div class="kg-tool-group">
+        <select id="kgKindFilter" aria-label="实体类型">
+          <option value="">实体类型</option>
+          {% for k in kinds %}
+          <option value="{{ k }}" {% if k in kinds_selected %}selected{% endif %}>{{ k }}</option>
+          {% endfor %}
+        </select>
+        <select id="kgRelFilter" aria-label="关系类型">
+          <option value="">关系类型</option>
+          {% for t in ontology_rel_types %}
+          <option value="{{ t.id }}" {% if t.id in rel_types_selected %}selected{% endif %}>{{ t.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="kg-tool-group kg-tool-layouts">
+        <button type="button" class="kg-btn is-on" data-kg-layout="cose">力导向</button>
+        <button type="button" class="kg-btn" data-kg-layout="concentric">同心</button>
+        <button type="button" class="kg-btn" data-kg-layout="breadthfirst">层次</button>
+        <button type="button" class="kg-btn" data-kg-layout="circle">环形</button>
+      </div>
+      <div class="kg-tool-group">
+        <button type="button" class="kg-btn" id="kgExpandSelected">展开</button>
+        <button type="button" class="kg-btn" id="kgCollapseSelected">折叠</button>
+        <button type="button" class="kg-btn" id="kgPathMode">路径</button>
+        <button type="button" class="kg-btn" id="kgFit">适配</button>
+        <button type="button" class="kg-btn" id="kgClearFocus">重置</button>
+        <button type="button" class="kg-btn" id="kgFullscreen">全屏</button>
+      </div>
+    </div>
+    <div class="kg-explorer-status">
+      <span id="kgPathChip" class="kg-path-chip" hidden></span>
+      <span id="kgStatus" class="kg-status-text"></span>
+    </div>
+  </header>
+
+  <div class="kg-explorer-body">
+    <div class="kg-graph-stage{% if not graph.nodes %} is-empty{% endif %}">
+      <div id="kgCy" role="img" aria-label="知识图谱画布"></div>
+      <canvas id="kgMinimap" class="kg-minimap" width="180" height="120" aria-label="缩略导航"></canvas>
+      <div class="kg-graph-hint">滚轮缩放 · 拖拽平移 · 点击节点/边 · 路径模式连点两端</div>
+      {% if not graph.nodes %}
+      <div class="kg-graph-overlay">
+        <p>暂无图谱数据。请先上线含关系卡的周报，或确认 entities 表有数据。</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <aside class="kg-knowledge-panel" aria-label="知识详情">
+      <div class="kg-detail-card" id="kgDetail">
+        <p class="kg-muted">加载概览…</p>
+      </div>
+      <div class="kg-legend-card">
+        <div class="kg-panel-h"><h2>图例</h2></div>
+        <div class="kg-legend-grid">
+          {% for k,c in kind_colors.items() %}
+          <span class="kg-legend-item"><i style="background:{{ c }}"></i>{{ k }}</span>
+          {% endfor %}
+        </div>
+        <p class="kg-footnote">边为 derived；虚线为弱关系。形状区分实体类型。</p>
+      </div>
+    </aside>
+  </div>
+</section>
 
 <script type="application/json" id="kgGraphData">{{ graph|tojson }}</script>
 {% endblock %}
 {% block kg_scripts %}
 <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
-<script type="module" src="/static/kg/graph/main.js?v=kg-p1"></script>
+<script type="module" src="/static/kg/graph/main.js?v=kg-p2"></script>
 {% endblock %}

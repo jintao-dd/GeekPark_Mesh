@@ -1,10 +1,11 @@
 /**
- * Mesh KG Graph Explorer page entry (ESM).
- * Lifecycle: boot → bind → destroy on pagehide.
+ * Mesh KG Graph Explorer — product shell entry (ESM).
  */
 import { fetchEntity, fetchNeighbors, fetchRelation } from "./api.js";
 import { createEngine } from "./engine.js";
+import { createMinimap } from "./minimap.js";
 import { createPanel } from "./panel.js";
+import { summarizeGraph } from "./theme.js";
 import { parseJsonScript, qs } from "./util.js";
 
 function setStageState(stage, state, message) {
@@ -29,11 +30,35 @@ function setStageState(stage, state, message) {
 function updateCounts(meta) {
   const n = document.getElementById("kgCountNodes");
   const e = document.getElementById("kgCountEdges");
-  if (n) n.textContent = `${(meta && meta.node_count) || 0} 节点`;
-  if (e) e.textContent = `${(meta && meta.edge_count) || 0} 边`;
+  if (n) n.textContent = String((meta && meta.node_count) || 0);
+  if (e) e.textContent = String((meta && meta.edge_count) || 0);
+}
+
+function setStatus(text) {
+  const el = document.getElementById("kgStatus");
+  if (el) el.textContent = text || "";
+}
+
+function setPathModeUi(on, a, b) {
+  const chip = document.getElementById("kgPathChip");
+  const btn = document.getElementById("kgPathMode");
+  if (btn) btn.classList.toggle("is-on", !!on);
+  if (!chip) return;
+  if (!on) {
+    chip.hidden = true;
+    chip.textContent = "";
+    return;
+  }
+  chip.hidden = false;
+  chip.textContent = !a
+    ? "路径模式：选择起点"
+    : !b
+      ? `路径模式：起点已选 · 再选终点`
+      : "路径模式：计算中…";
 }
 
 function boot() {
+  const explorer = document.getElementById("kgExplorer");
   const stage = document.querySelector(".kg-graph-stage");
   const container = document.getElementById("kgCy");
   const raw = document.getElementById("kgGraphData");
@@ -46,8 +71,13 @@ function boot() {
   }
 
   const initial = parseJsonScript(raw) || { nodes: [], edges: [], meta: {} };
+  let summary = summarizeGraph(initial);
   const panel = createPanel(detailEl);
   let engine;
+  let minimap;
+  let pathMode = false;
+  let pathA = "";
+  let pathB = "";
 
   try {
     engine = createEngine(container);
@@ -56,59 +86,106 @@ function boot() {
     return null;
   }
 
-  const nodeCount = (initial.nodes || []).length;
-  if (!nodeCount) {
-    setStageState(
-      stage,
-      "empty",
-      "暂无图谱数据。请先上线含关系卡的周报，或确认 entities 表有数据。"
-    );
-    panel.showIdle("当前无节点可展示。");
-  } else {
-    setStageState(stage, null);
-    engine.init(initial);
-    updateCounts(initial.meta || {});
-    panel.showIdle();
+  const cy = () => engine.getCy();
+
+  function refreshOverview() {
+    const snap = engine.snapshot ? engine.snapshot() : initial;
+    summary = summarizeGraph({
+      nodes: snap.nodes,
+      edges: snap.edges,
+      meta: {
+        ...(initial.meta || {}),
+        ...(snap.meta || {}),
+        live_nodes: snap.nodes.filter((n) => n.source === "live").length,
+        derived_nodes: snap.nodes.filter((n) => n.source === "derived").length,
+      },
+    });
+    updateCounts({ node_count: summary.nodeCount, edge_count: summary.edgeCount });
+    panel.showOverview(summary, {
+      onFocus: (id) => {
+        const n = cy() && cy().getElementById(id);
+        if (n && n.nonempty()) enrichAndShowNode(n);
+      },
+    });
   }
 
-  const cy = () => engine.getCy();
+  function nodeHandlers(meta) {
+    return {
+      onExpand: () => expandNode(meta.id),
+      onCollapse: () => {
+        const r = engine.collapseNode(meta.id);
+        setStatus(r.note || (r.removed ? `已折叠 ${r.removed} 个展开节点` : "无可折叠节点"));
+        refreshOverview();
+        const n = cy().getElementById(meta.id);
+        if (n.nonempty()) enrichAndShowNode(n);
+      },
+      onOpenRelation: async (rid) => {
+        const ed = cy() && cy().getElementById(rid);
+        if (ed && ed.nonempty()) enrichAndShowEdge(ed);
+        else {
+          try {
+            const res = await fetchRelation(rid);
+            if (res?.relation) {
+              panel.showEdge(
+                {
+                  ...res.relation,
+                  source: res.relation.source_entity,
+                  target: res.relation.target_entity,
+                  issue: res.relation.issue_slug,
+                  data_source: res.relation.source,
+                },
+                edgeHandlers()
+              );
+            }
+          } catch (err) {
+            panel.showError(err.message || "relation_not_found");
+          }
+        }
+      },
+    };
+  }
+
+  function edgeHandlers() {
+    return {
+      onFocusNode: (id) => {
+        const n = cy() && cy().getElementById(id);
+        if (n && n.nonempty()) enrichAndShowNode(n);
+      },
+      onHighlightEdge: (id) => engine.focusEdge(id),
+      onPathEnds: (a, b) => {
+        const res = engine.highlightPath(a, b);
+        if (!res.ok) setStatus(res.reason === "no_path" ? "两端之间无连通路径" : "无法计算路径");
+        else setStatus(`路径 ${res.hops} 跳 · ${res.edges} 条边`);
+      },
+    };
+  }
 
   async function enrichAndShowNode(node) {
     const meta = { ...(node.data("meta") || {}), id: node.id(), degree: node.data("degree") };
-    panel.showNode(meta, {
-      onExpand: () => expandNode(meta.id),
-    });
+    panel.showNode(meta, nodeHandlers(meta));
     engine.focusNode(node);
     try {
       const res = await fetchEntity(meta.id);
-      if (res && res.entity) {
+      if (res?.entity) {
         panel.showNode(
           {
             ...meta,
             ...res.entity,
             degree: res.entity.relation_count ?? meta.degree,
           },
-          { onExpand: () => expandNode(meta.id) }
+          nodeHandlers(meta)
         );
       }
-    } catch (_) {
-      /* keep canvas meta; entity may be derived-only */
-    }
+    } catch (_) {}
   }
 
   async function enrichAndShowEdge(edge) {
     const meta = { ...(edge.data("meta") || {}), id: edge.id() };
-    panel.showEdge(meta, {
-      onFocusNode: (id) => {
-        const n = cy() && cy().getElementById(id);
-        if (n && n.nonempty()) enrichAndShowNode(n);
-      },
-      onHighlightEdge: (id) => engine.focusEdge(id),
-    });
+    panel.showEdge(meta, edgeHandlers());
     engine.focusEdge(edge);
     try {
       const res = await fetchRelation(meta.id);
-      if (res && res.relation) {
+      if (res?.relation) {
         const r = res.relation;
         panel.showEdge(
           {
@@ -127,13 +204,7 @@ function boot() {
             target: r.target_entity,
             data_source: r.source,
           },
-          {
-            onFocusNode: (id) => {
-              const n = cy() && cy().getElementById(id);
-              if (n && n.nonempty()) enrichAndShowNode(n);
-            },
-            onHighlightEdge: (id) => engine.focusEdge(id),
-          }
+          edgeHandlers()
         );
       }
     } catch (err) {
@@ -152,132 +223,214 @@ function boot() {
       const node = cy().getElementById(id);
       if (node.nonempty()) {
         await enrichAndShowNode(node);
-        const note =
+        setStatus(
           stats.addedNodes || stats.addedEdges
-            ? `已展开 +${stats.addedNodes} 节点 / +${stats.addedEdges} 边`
-            : "邻域已在画布中";
-        const tip = document.getElementById("kgExpandTip");
-        if (tip) {
-          tip.textContent = note;
-          tip.hidden = false;
-        }
-      } else {
-        panel.showIdle("展开完成，但中心节点不在当前画布。");
+            ? `展开 +${stats.addedNodes} 节点 / +${stats.addedEdges} 边`
+            : "邻域已在画布中"
+        );
       }
-      updateCounts({
-        node_count: cy().nodes().length,
-        edge_count: cy().edges().length,
-      });
+      updateCounts({ node_count: cy().nodes().length, edge_count: cy().edges().length });
+      if (minimap) minimap.redraw();
     } catch (err) {
       setStageState(stage, null);
       panel.showError(`展开失败：${err.message || err}`);
     }
   }
 
-  function bindCyEvents() {
-    const instance = cy();
-    if (!instance) return;
-    instance.on("tap", "node", (evt) => {
-      enrichAndShowNode(evt.target);
-    });
+  function handleNodeTap(node) {
+    if (pathMode) {
+      if (!pathA || (pathA && pathB)) {
+        pathA = node.id();
+        pathB = "";
+        engine.clearFocus();
+        node.addClass("path-end pulse");
+        setPathModeUi(true, pathA, pathB);
+        setStatus("已选起点，请再选终点");
+        return;
+      }
+      pathB = node.id();
+      setPathModeUi(true, pathA, pathB);
+      const res = engine.highlightPath(pathA, pathB);
+      if (!res.ok) {
+        setStatus(res.reason === "no_path" ? "无连通路径，请重选终点" : "路径计算失败");
+        pathB = "";
+        setPathModeUi(true, pathA, pathB);
+        return;
+      }
+      setStatus(`路径 ${res.hops} 跳 · ${res.edges} 条边`);
+      setPathModeUi(true, pathA, pathB);
+      pathMode = false;
+      setPathModeUi(false);
+      return;
+    }
+    enrichAndShowNode(node);
+  }
+
+  // boot graph
+  if (!(initial.nodes || []).length) {
+    setStageState(stage, "empty", "暂无图谱数据。请先上线含关系卡的周报，或确认 entities 表有数据。");
+    panel.showOverview(summary);
+  } else {
+    setStageState(stage, null);
+    engine.init(initial);
+    updateCounts(initial.meta || {});
+    refreshOverview();
+    minimap = createMinimap(document.getElementById("kgMinimap"), engine);
+    minimap.bind();
+  }
+
+  const instance = cy();
+  if (instance) {
+    instance.on("tap", "node", (evt) => handleNodeTap(evt.target));
     instance.on("tap", "edge", (evt) => {
+      if (pathMode) return;
       enrichAndShowEdge(evt.target);
     });
     instance.on("tap", (evt) => {
       if (evt.target === instance) {
+        if (pathMode) return;
         engine.clearFocus();
-        panel.showIdle();
+        refreshOverview();
+        setStatus("");
       }
     });
   }
 
-  bindCyEvents();
-
+  // toolbar
   const search = document.getElementById("kgGraphSearch");
+  const runSearch = () => {
+    if (!cy()) return;
+    const hits = engine.searchNodes(search.value);
+    if (hits && hits.length) {
+      pathMode = false;
+      setPathModeUi(false);
+      enrichAndShowNode(hits[0]);
+      setStatus(`定位到 ${hits[0].data("label")}`);
+    } else {
+      panel.showError("未找到匹配实体");
+    }
+  };
   if (search) {
-    const runSearch = () => {
-      if (!cy()) return;
-      const hits = engine.searchNodes(search.value);
-      if (hits && hits.length) {
-        enrichAndShowNode(hits[0]);
-      } else {
-        panel.showError("未找到匹配实体");
-      }
-    };
     search.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
         runSearch();
       }
     });
-    const btn = document.getElementById("kgGraphSearchBtn");
-    if (btn) btn.addEventListener("click", runSearch);
   }
+  document.getElementById("kgGraphSearchBtn")?.addEventListener("click", runSearch);
 
   const kindSel = document.getElementById("kgKindFilter");
   const relSel = document.getElementById("kgRelFilter");
-  function applyUiFilters() {
+  const applyUiFilters = () => {
     if (!cy()) return;
     engine.applyFilters({
-      kind: (kindSel && kindSel.value) || "",
-      relType: (relSel && relSel.value) || "",
+      kind: kindSel?.value || "",
+      relType: relSel?.value || "",
     });
-  }
-  if (kindSel) kindSel.addEventListener("change", applyUiFilters);
-  if (relSel) relSel.addEventListener("change", applyUiFilters);
+    if (minimap) minimap.redraw();
+  };
+  kindSel?.addEventListener("change", applyUiFilters);
+  relSel?.addEventListener("change", applyUiFilters);
 
   document.querySelectorAll("[data-kg-layout]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!cy()) return;
+      document.querySelectorAll("[data-kg-layout]").forEach((b) => b.classList.remove("is-on"));
+      btn.classList.add("is-on");
       engine.runLayout(btn.getAttribute("data-kg-layout") || "cose");
+      setStatus(`布局：${btn.textContent.trim()}`);
     });
   });
 
-  const fitBtn = document.getElementById("kgFit");
-  if (fitBtn) fitBtn.addEventListener("click", () => engine.fit());
+  document.getElementById("kgFit")?.addEventListener("click", () => {
+    engine.fit();
+    setStatus("已适配画布");
+  });
 
-  const clearBtn = document.getElementById("kgClearFocus");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      engine.clearFocus();
-      panel.showIdle();
-    });
-  }
+  document.getElementById("kgClearFocus")?.addEventListener("click", () => {
+    pathMode = false;
+    pathA = pathB = "";
+    setPathModeUi(false);
+    engine.clearFocus();
+    refreshOverview();
+    setStatus("已重置视图焦点");
+  });
 
-  const expandBtn = document.getElementById("kgExpandSelected");
-  if (expandBtn) {
-    expandBtn.addEventListener("click", () => {
-      const instance = cy();
-      if (!instance) return;
-      const sel = instance.nodes(".pulse, .highlight").filter((n) => n.isNode());
-      const node = sel.length ? sel[0] : null;
-      if (!node) {
-        panel.showError("请先选中一个节点再展开");
-        return;
+  document.getElementById("kgExpandSelected")?.addEventListener("click", () => {
+    const inst = cy();
+    if (!inst) return;
+    const sel = inst.nodes(".pulse, .highlight").nodes();
+    if (!sel.length) {
+      setStatus("请先选中一个节点");
+      return;
+    }
+    expandNode(sel[0].id());
+  });
+
+  document.getElementById("kgCollapseSelected")?.addEventListener("click", () => {
+    const inst = cy();
+    if (!inst) return;
+    const sel = inst.nodes(".pulse").nodes();
+    const id = sel.length ? sel[0].id() : "";
+    if (!id) {
+      setStatus("请先选中中心节点");
+      return;
+    }
+    const r = engine.collapseNode(id);
+    setStatus(r.note || (r.removed ? `已折叠 ${r.removed} 个节点` : "无可折叠节点"));
+    refreshOverview();
+  });
+
+  document.getElementById("kgPathMode")?.addEventListener("click", () => {
+    pathMode = !pathMode;
+    pathA = pathB = "";
+    engine.clearFocus();
+    setPathModeUi(pathMode, pathA, pathB);
+    setStatus(pathMode ? "路径探索已开启" : "路径探索已关闭");
+  });
+
+  document.getElementById("kgFullscreen")?.addEventListener("click", async () => {
+    if (!explorer) return;
+    try {
+      if (!document.fullscreenElement) {
+        await explorer.requestFullscreen();
+        explorer.classList.add("is-fullscreen");
+      } else {
+        await document.exitFullscreen();
       }
-      expandNode(node.id());
-    });
-  }
+    } catch (_) {
+      explorer.classList.toggle("is-fullscreen");
+    }
+    setTimeout(() => {
+      engine.resize();
+      engine.fit();
+      minimap?.sizeCanvas();
+      minimap?.redraw();
+    }, 80);
+  });
 
-  // Deep-link focus from ?focus= or SSR meta
-  const focusId = qs("focus") || (initial.meta && initial.meta.focus) || "";
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) explorer?.classList.remove("is-fullscreen");
+    engine.resize();
+    minimap?.redraw();
+  });
+
+  // deep link
+  const focusId = qs("focus") || initial.meta?.focus || "";
   if (focusId && cy()) {
     const node = cy().getElementById(focusId);
-    if (node.nonempty()) {
-      enrichAndShowNode(node);
-    } else {
-      panel.showError(`深链节点不在当前子图：${focusId}`);
-    }
+    if (node.nonempty()) enrichAndShowNode(node);
+    else setStatus(`深链节点不在当前子图：${focusId}`);
   }
 
   function teardown() {
+    minimap?.destroy();
     engine.destroy();
     window.MeshKgExplorer = null;
   }
 
   window.MeshKgExplorer = { engine, teardown, expandNode };
   window.addEventListener("pagehide", teardown, { once: true });
-
   return { engine, teardown };
 }
 
