@@ -58,6 +58,38 @@ const pathChip = computed(() => {
   return "路径计算中…";
 });
 
+const modeLabel = computed(() => {
+  if (session.raw.mode === "path") return "Path";
+  if (session.raw.mode === "busy") return "Busy";
+  return "Navigate";
+});
+
+const liveNodes = ref(0);
+const derivedNodes = ref(0);
+
+function syncProvenanceCounts(nodes: { source?: string }[]) {
+  liveNodes.value = nodes.filter((n) => n.source === "live").length;
+  derivedNodes.value = nodes.filter((n) => n.source === "derived").length;
+}
+
+const inspectorEyebrow = computed(() => {
+  const t = inspectorTarget.value;
+  if (t.kind === "entity") return "Entity";
+  if (t.kind === "relation") return "Relation";
+  if (t.kind === "evidence") return "Evidence";
+  if (t.kind === "overview") return "Overview";
+  return "Inspector";
+});
+
+const inspectorTitle = computed(() => {
+  const t = inspectorTarget.value;
+  if (t.kind === "entity") return t.data?.name || t.id || "实体";
+  if (t.kind === "relation") return t.data?.title || t.data?.type_label || "关系";
+  if (t.kind === "overview") return "知识检查器";
+  if (t.kind === "evidence") return "证据";
+  return "知识检查器";
+});
+
 function pulseInspector() {
   enterPulse.value = false;
   void nextTick(() => {
@@ -68,7 +100,9 @@ function pulseInspector() {
 function refreshOverview() {
   const eng = engine.value;
   if (!eng) {
-    inspector.showOverview(summarizeGraph(initialPayload));
+    const summary = summarizeGraph(initialPayload);
+    syncProvenanceCounts(initialPayload.nodes || []);
+    inspector.showOverview(summary);
     return;
   }
   const snap = eng.snapshot();
@@ -83,6 +117,7 @@ function refreshOverview() {
     },
   });
   session.setCounts(summary.nodeCount, summary.edgeCount);
+  syncProvenanceCounts(snap.nodes);
   inspector.showOverview(summary);
   pulseInspector();
 }
@@ -471,6 +506,7 @@ onMounted(() => {
     initialPayload.meta?.node_count ?? (initialPayload.nodes || []).length,
     initialPayload.meta?.edge_count ?? (initialPayload.edges || []).length,
   );
+  syncProvenanceCounts(initialPayload.nodes || []);
   refreshOverview();
   bindCyEvents();
   if (minimapEl.value && engine.value) {
@@ -508,7 +544,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     ref="explorerEl"
-    class="kgx"
+    class="kgx kgx--v2"
     id="kgExplorer"
     data-kgx
     data-kg-runtime="island"
@@ -546,8 +582,21 @@ onBeforeUnmount(() => {
         <div class="kgx-metrics" aria-label="子图规模">
           <div><strong>{{ session.raw.nodeCount }}</strong><span>nodes</span></div>
           <div><strong>{{ session.raw.edgeCount }}</strong><span>edges</span></div>
+          <div class="is-live"><strong>{{ liveNodes }}</strong><span>live</span></div>
+          <div><strong>{{ derivedNodes }}</strong><span>derived</span></div>
         </div>
       </header>
+
+      <div
+        class="kgx-mode"
+        :class="{
+          'is-path': session.raw.mode === 'path',
+          'is-busy': session.raw.mode === 'busy',
+        }"
+        aria-live="polite"
+      >
+        {{ modeLabel }}
+      </div>
 
       <GraphToolbar
         :search-query="session.raw.searchQuery"
@@ -571,8 +620,8 @@ onBeforeUnmount(() => {
         @fullscreen="onFullscreen"
       />
 
-      <GraphStatusToast :message="session.raw.status" />
       <div class="kgx-pathchip" :hidden="!pathChip">{{ pathChip }}</div>
+      <GraphStatusToast :message="session.raw.status" />
 
       <GraphHoverCard
         :visible="!!session.raw.hover"
@@ -597,6 +646,11 @@ onBeforeUnmount(() => {
 
     <aside class="kgx-inspector" id="kgInspector" aria-label="知识检查器">
       <div class="kgx-inspector-inner">
+        <header class="kgx-insp-head">
+          <div class="eyebrow">{{ inspectorEyebrow }}</div>
+          <h2>{{ inspectorTitle }}</h2>
+          <p class="sub">统一检查器 · 图谱与列表共用契约</p>
+        </header>
         <KgInspector
           :target="inspectorTarget"
           :history="inspectorHistory"

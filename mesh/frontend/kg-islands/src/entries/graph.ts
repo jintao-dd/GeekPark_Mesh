@@ -1,5 +1,6 @@
 import "@/styles/tokens.css";
 import "@/styles/motion.css";
+import "@/features/graph/graph-explorer.css";
 import GraphExplorerIsland from "@/islands/GraphExplorerIsland.vue";
 import { mountIsland } from "@/lib/mount";
 import type { GraphBootstrap } from "@/features/graph/types";

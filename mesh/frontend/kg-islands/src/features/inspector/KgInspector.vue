@@ -6,6 +6,7 @@ import EntityInspector from "./EntityInspector.vue";
 import RelationInspector from "./RelationInspector.vue";
 import InspectorOverview from "./InspectorOverview.vue";
 import EvidenceBlock from "./EvidenceBlock.vue";
+import "./inspector-surface.css";
 
 const props = defineProps<{
   target: InspectorTarget;
@@ -18,7 +19,11 @@ const kind = computed(() => props.target.kind);
 </script>
 
 <template>
-  <div class="kg-inspector-root" :class="{ 'is-enter': enterClass }" data-kg-inspector>
+  <div
+    class="kg-inspector-root kg-insp"
+    :class="{ 'is-enter': enterClass }"
+    data-kg-inspector
+  >
     <Transition name="kg-m-fade" mode="out-in">
       <div :key="kind + ('id' in target ? target.id : '')" class="kg-detail-card">
         <KgEmptyState
@@ -81,23 +86,13 @@ const kind = computed(() => props.target.kind);
 .kg-detail-card {
   min-height: 120px;
 }
-.k {
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.55;
-}
-.kg-err {
-  color: #e8b4a0;
-  font-size: 0.82rem;
-}
 .is-enter {
-  animation: kg-insp-enter 280ms var(--kg-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  animation: kg-insp-enter var(--kg-motion-panel, 300ms) var(--kg-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 @keyframes kg-insp-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;

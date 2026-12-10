@@ -26,29 +26,12 @@ defineProps<{
 </template>
 
 <style scoped>
-.evidence .k {
-  margin-top: 0.85rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.55;
-}
-.kg-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.85rem;
-}
-.kg-evidence {
-  font-size: 0.88rem;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  opacity: 0.92;
-}
-.kg-footnote {
-  margin-top: 0.6rem;
-  font-size: 0.72rem;
-  opacity: 0.5;
-}
 a {
-  color: inherit;
+  color: var(--kg-brand, #174b3d);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>

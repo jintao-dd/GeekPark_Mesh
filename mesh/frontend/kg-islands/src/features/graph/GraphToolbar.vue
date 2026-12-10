@@ -52,7 +52,9 @@ const layouts: { id: LayoutName; label: string; title: string }[] = [
       >
       <button type="button" :disabled="busy" @click="emit('search')">定位</button>
     </div>
-    <div class="kgx-sep" />
+
+    <div class="kgx-sep" aria-hidden="true" />
+    <span class="kgx-group-label">筛选</span>
     <select
       aria-label="实体类型"
       title="实体类型"
@@ -73,7 +75,9 @@ const layouts: { id: LayoutName; label: string; title: string }[] = [
       <option value="">关系</option>
       <option v-for="t in edgeTypes" :key="t.id" :value="t.id">{{ t.label }}</option>
     </select>
-    <div class="kgx-sep" />
+
+    <div class="kgx-sep" aria-hidden="true" />
+    <span class="kgx-group-label">布局</span>
     <div class="kgx-seg" data-kg-layouts>
       <button
         v-for="l in layouts"
@@ -85,7 +89,9 @@ const layouts: { id: LayoutName; label: string; title: string }[] = [
         @click="emit('layout', l.id)"
       >{{ l.label }}</button>
     </div>
-    <div class="kgx-sep" />
+
+    <div class="kgx-sep" aria-hidden="true" />
+    <span class="kgx-group-label">探索</span>
     <button type="button" class="kgx-tool" title="展开关联" :disabled="busy" @click="emit('expand')">展开</button>
     <button type="button" class="kgx-tool" title="折叠展开" :disabled="busy" @click="emit('collapse')">折叠</button>
     <button

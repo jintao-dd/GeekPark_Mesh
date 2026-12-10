@@ -11,7 +11,7 @@
     "src": "_mount-C6WCv4nJ.css"
   },
   "src/entries/graph.ts": {
-    "file": "assets/graph-BxuUrYFh.js",
+    "file": "assets/graph-C06qkYi3.js",
     "name": "graph",
     "src": "src/entries/graph.ts",
     "isEntry": true,
@@ -19,7 +19,7 @@
       "_mount-B49z-UFj.js"
     ],
     "css": [
-      "assets/graph-qtnpOE5d.css"
+      "assets/graph-CB1sl9JJ.css"
     ]
   },
   "src/entries/smoke.ts": {
