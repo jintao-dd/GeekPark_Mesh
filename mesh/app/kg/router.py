@@ -50,7 +50,7 @@ def kg_overview(request: Request):
 
 
 @router.get("/graph", response_class=HTMLResponse)
-def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str = ""):
+def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str = "", legacy: str = ""):
     _require_editor(request)
     focus_id = unquote(focus or "").strip()
     kind_list = _split_csv(kinds)
@@ -58,6 +58,23 @@ def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str 
     graph = service.build_graph(focus=focus_id or None, kinds=kind_list or None, rel_types=type_list or None)
     node_kinds = sorted({n.get("kind") for n in graph.get("nodes") or [] if n.get("kind")})
     edge_types = sorted({e.get("type") for e in graph.get("edges") or [] if e.get("type")})
+    graph_island = kg_islands.island_entry("graph")
+    force_legacy = str(legacy or "").strip() in {"1", "true", "yes", "legacy"}
+    use_legacy = force_legacy or not graph_island.get("ok")
+    fallback_reason = ""
+    if force_legacy:
+        fallback_reason = "query_legacy"
+    elif not graph_island.get("ok"):
+        fallback_reason = "island_build_missing"
+    bootstrap = {
+        "graph": graph,
+        "kinds": node_kinds,
+        "edgeTypes": service.ONTOLOGY_RELATION_TYPES,
+        "kindColors": service.KIND_COLORS,
+        "focus": focus_id,
+        "kindsSelected": kind_list,
+        "relTypesSelected": type_list,
+    }
     return templates.TemplateResponse(
         "kg/graph.html",
         _ctx(
@@ -70,6 +87,10 @@ def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str 
             rel_types_selected=type_list,
             kinds_selected=kind_list,
             ontology_rel_types=service.ONTOLOGY_RELATION_TYPES,
+            graph_island=graph_island,
+            use_legacy=use_legacy,
+            fallback_reason=fallback_reason,
+            graph_bootstrap=bootstrap,
         ),
     )
 

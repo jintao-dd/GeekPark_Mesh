@@ -1,11 +1,37 @@
 {
+  "_mount-B49z-UFj.js": {
+    "file": "assets/mount-B49z-UFj.js",
+    "name": "mount",
+    "css": [
+      "assets/mount-C6WCv4nJ.css"
+    ]
+  },
+  "_mount-C6WCv4nJ.css": {
+    "file": "assets/mount-C6WCv4nJ.css",
+    "src": "_mount-C6WCv4nJ.css"
+  },
+  "src/entries/graph.ts": {
+    "file": "assets/graph-BxuUrYFh.js",
+    "name": "graph",
+    "src": "src/entries/graph.ts",
+    "isEntry": true,
+    "imports": [
+      "_mount-B49z-UFj.js"
+    ],
+    "css": [
+      "assets/graph-qtnpOE5d.css"
+    ]
+  },
   "src/entries/smoke.ts": {
-    "file": "assets/smoke-DVIRaPXK.js",
+    "file": "assets/smoke-8Ctt6acB.js",
     "name": "smoke",
     "src": "src/entries/smoke.ts",
     "isEntry": true,
+    "imports": [
+      "_mount-B49z-UFj.js"
+    ],
     "css": [
-      "assets/smoke-CUix5W8x.css"
+      "assets/smoke-CT9plhA6.css"
     ]
   }
 }

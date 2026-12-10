@@ -76,7 +76,19 @@ function pulseInspector() {
 }
 
 function boot() {
+  // Mutual exclusion with Vue Island — never double-init the same container.
+  if (
+    document.documentElement.getAttribute("data-kg-graph-runtime") === "island" ||
+    document.querySelector('[data-kg-runtime="island"] #kgCy') ||
+    document.getElementById("kg-island-graph")?.querySelector("#kgCy")
+  ) {
+    console.warn("[MeshKgExplorer] island runtime active; skip legacy boot");
+    return null;
+  }
   const explorer = document.getElementById("kgExplorer");
+  if (explorer) explorer.setAttribute("data-kg-runtime", "legacy");
+  document.documentElement.setAttribute("data-kg-graph-runtime", "legacy");
+
   const stage = document.getElementById("kgStage") || document.querySelector(".kgx-stage");
   const container = document.getElementById("kgCy");
   const raw = document.getElementById("kgGraphData");

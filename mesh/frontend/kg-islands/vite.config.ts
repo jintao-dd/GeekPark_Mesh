@@ -20,6 +20,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         smoke: resolve(__dirname, "src/entries/smoke.ts"),
+        graph: resolve(__dirname, "src/entries/graph.ts"),
       },
       output: {
         entryFileNames: "assets/[name]-[hash].js",
