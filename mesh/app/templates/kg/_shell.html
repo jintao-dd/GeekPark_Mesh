@@ -4,9 +4,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{% block title %}{{ kg_title or '知识图谱' }} · Mesh KG{% endblock %}</title>
+<title>{% block title %}{{ kg_title or '知识图谱' }} · Mesh{% endblock %}</title>
 <link rel="icon" href="/static/assets/mesh_logo.png">
-<link rel="stylesheet" href="/static/kg.css?v=kg-shell-v2">
+<link rel="stylesheet" href="/static/kg.css?v=kg-ad1">
 {% block head %}{% endblock %}
 </head>
 <body class="kg-app">
@@ -14,11 +14,7 @@
   <aside class="kg-side" id="kgSide" aria-label="知识图谱导航">
     <a class="kg-brand" href="/admin/kg">
       <img src="/static/assets/mesh_logo.png" alt="">
-      <span class="meta">
-        <span class="kg-brand-kicker">GeekPark</span>
-        <b>Mesh KG</b>
-        <span>企业知识资产</span>
-      </span>
+      <span class="meta"><b>Mesh KG</b><span>知识图谱</span></span>
     </a>
     <nav class="kg-nav">
       <div class="kg-nav-group">知识资产</div>
@@ -80,7 +76,7 @@
         <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16"/></svg>
       </button>
       <div class="kg-crumb">
-        <a href="/admin/kg">Mesh KG</a>
+        <a href="/admin/kg">知识图谱</a>
         <span>/</span>
         <strong>{{ kg_crumb or kg_title or '工作台' }}</strong>
       </div>
@@ -94,7 +90,7 @@
     </main>
   </div>
 </div>
-<script src="/static/kg.js?v=kg-2"></script>
+<script src="/static/kg.js?v=kg-1"></script>
 {% block kg_scripts %}{% endblock %}
 </body>
 </html>

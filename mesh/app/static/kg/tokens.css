@@ -47,13 +47,12 @@
   --kg-stage-line: rgba(255, 255, 255, 0.08);
 
   /* Geometry */
-  --kg-side: 15.25rem;
-  --kg-side-sm: 4.15rem;
-  --kg-top: 3.35rem;
-  --kg-r: 10px;
+  --kg-side: 14.5rem;
+  --kg-side-sm: 4rem;
+  --kg-top: 3.25rem;
+  --kg-r: 12px;
   --kg-r-sm: 8px;
   --kg-r-pill: 999px;
-  --kg-content-max: 72rem;
 
   /* Type */
   --kg-font: "Switzer", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;

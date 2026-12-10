@@ -5,7 +5,6 @@
 {% block kg_body %}
 <div class="kg-page-head">
   <div>
-    <span class="kg-eyebrow">Intelligence Workspace</span>
     <h1>工作台</h1>
     <p>企业知识资产总览。实体来自库表，关系由已上线周报派生；标注 mock 的模块仍为前端原型。</p>
   </div>
@@ -15,7 +14,7 @@
   </div>
 </div>
 
-<div class="kg-kpi-strip" aria-label="关键指标">
+<div class="kg-grid kg-grid-3" style="margin-bottom:1rem">
   {% for k in stats.kpis %}
   <div class="kg-kpi">
     <div class="label">{{ k.label }}{% if k.source != 'live' %}<span class="kg-source-tag">{{ k.source }}</span>{% endif %}</div>
@@ -27,10 +26,7 @@
 
 <div class="kg-grid kg-grid-overview">
   <div class="kg-panel">
-    <div class="kg-panel-h">
-      <h2>资产增长</h2>
-      <span class="kg-muted" style="font-size:0.72rem">derived · 示意</span>
-    </div>
+    <div class="kg-panel-h"><h2>资产增长（示意）</h2><span class="kg-muted" style="font-size:12px">derived</span></div>
     <div class="kg-panel-b">
       <div class="kg-spark" aria-hidden="true">
         {% set mx = stats.growth_max or 1 %}
@@ -59,8 +55,7 @@
   </div>
 </div>
 
-<div class="kg-section-label" style="margin-top:1.75rem">近期动态</div>
-<div class="kg-grid kg-grid-3">
+<div class="kg-grid kg-grid-3" style="margin-top:1rem">
   <div class="kg-panel">
     <div class="kg-panel-h"><h2>最近实体</h2><a class="kg-btn ghost" href="/admin/kg/entities">全部</a></div>
     <div class="kg-panel-b">
