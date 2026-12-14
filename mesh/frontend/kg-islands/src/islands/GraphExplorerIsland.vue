@@ -146,9 +146,13 @@ function edgeSeedFromCy(edge: EdgeSingular): Partial<RelationDetailDTO> {
     target_name: String(meta.target_name || ""),
     confidence: Number(meta.confidence ?? edge.data("confidence") ?? 0),
     weak: !!(meta.weak ?? edge.data("weak")),
-    issue_slug: String(meta.issue || ""),
+    issue: String(meta.issue || ""),
+    issue_slug: String(meta.issue || meta.issue_slug || ""),
     issue_label: String(meta.issue_label || ""),
     body: String(meta.body || ""),
+    evidence: (meta.evidence as RelationDetailDTO["evidence"]) || [],
+    item_ids: (meta.item_ids as RelationDetailDTO["item_ids"]) || [],
+    provenance_ok: (meta.provenance_ok as boolean | null | undefined) ?? null,
     source: String(meta.data_source || "derived"),
   };
 }
@@ -475,6 +479,14 @@ function qsFocus(): string {
   }
 }
 
+function qsEdge(): string {
+  try {
+    return new URL(window.location.href).searchParams.get("edge") || "";
+  } catch {
+    return "";
+  }
+}
+
 watch(
   () => [session.raw.kindFilter, session.raw.relFilter],
   () => applyFilters(),
@@ -516,7 +528,18 @@ onMounted(() => {
   applyFilters();
 
   const focusId = props.bootstrap.focus || qsFocus() || initialPayload.meta?.focus || "";
-  if (focusId) {
+  const edgeId = qsEdge();
+  if (edgeId) {
+    const edge = engine.value?.getCy()?.getElementById(edgeId);
+    if (edge && edge.nonempty() && edge.isEdge()) void selectEdge(edge as EdgeSingular);
+    else if (focusId) {
+      const node = engine.value?.getCy()?.getElementById(focusId);
+      if (node && node.nonempty()) void selectNode(node as NodeSingular);
+      else session.setStatus("深链边/节点不在子图");
+    } else {
+      session.setStatus("深链边不在子图");
+    }
+  } else if (focusId) {
     const node = engine.value?.getCy()?.getElementById(focusId);
     if (node && node.nonempty()) void selectNode(node as NodeSingular);
     else session.setStatus("深链节点不在子图");

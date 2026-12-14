@@ -2,8 +2,9 @@
 import { computed } from "vue";
 import { KgBadge, KgButton, KgLoadingState } from "@/components/ui";
 import type { RelationDetailDTO } from "@/features/graph/types";
-import { EDIT_DISABLED_REASON } from "./inspectorTypes";
 import EvidenceBlock from "./EvidenceBlock.vue";
+
+const EDIT_DISABLED_REASON = "关系写入走周报草稿审校";
 
 const props = defineProps<{
   id: string;
@@ -62,10 +63,14 @@ const targetId = computed(() => props.data?.target_entity || "");
       </div>
 
       <EvidenceBlock
-        :issue="data?.issue_slug"
+        :issue="data?.issue_slug || data?.issue"
         :issue-label="data?.issue_label"
         :body="data?.body"
         :data-source="String(data?.source || 'derived')"
+        :evidence="data?.evidence"
+        :item-ids="data?.item_ids"
+        :provenance-ok="data?.provenance_ok"
+        :weak="!!data?.weak"
       />
 
       <div class="kg-detail-actions">
@@ -77,9 +82,14 @@ const targetId = computed(() => props.data?.target_entity || "");
         >
           路径探索两端
         </KgButton>
-        <KgButton size="sm" disabled :title="EDIT_DISABLED_REASON">编辑属性</KgButton>
+        <a
+          v-if="data?.weak && (data?.issue_slug || data?.issue)"
+          class="kg-btn-link"
+          :href="`/admin/issue/${encodeURIComponent(String(data.issue_slug || data.issue))}#weakBox`"
+        >草稿审校</a>
+        <KgButton size="sm" disabled :title="EDIT_DISABLED_REASON">编辑关系</KgButton>
       </div>
-      <p class="edit-hint">{{ EDIT_DISABLED_REASON }} — 不会伪造保存成功</p>
+      <p class="edit-hint">关系写入走周报草稿审校 — 不会在 KG 内静默改 published_json</p>
     </template>
   </div>
 </template>

@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS entities(
   roles TEXT,
   first_issue TEXT,
   listed INTEGER DEFAULT 0,
-  aliases TEXT
+  aliases TEXT,
+  merged_into INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS cards(

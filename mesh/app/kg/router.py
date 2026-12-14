@@ -262,6 +262,46 @@ async def kg_apply_entity_kind(request: Request):
     return JSONResponse(result, status_code=status)
 
 
+@router.post("/api/entity/aliases")
+async def kg_apply_entity_aliases(request: Request):
+    _require_editor(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    result = service.apply_entity_aliases(body.get("db_id"), body.get("aliases") or [])
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@router.post("/api/entity/roles")
+async def kg_apply_entity_roles(request: Request):
+    _require_editor(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    result = service.apply_entity_roles(body.get("db_id"), body.get("roles") or "")
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@router.post("/api/entity/merge")
+async def kg_soft_merge_entities(request: Request):
+    """Soft-merge merge_db_id into keep_db_id (aliases + merged_into). No hard delete."""
+    _require_editor(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    result = service.soft_merge_entities(body.get("keep_db_id"), body.get("merge_db_id"))
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
 @router.get("/tasks", response_class=HTMLResponse)
 def kg_tasks(request: Request):
     _require_editor(request)

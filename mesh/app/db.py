@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS items(
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS entities(
-  id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, roles TEXT, first_issue TEXT, listed INTEGER DEFAULT 0, aliases TEXT
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, roles TEXT, first_issue TEXT, listed INTEGER DEFAULT 0, aliases TEXT,
+  merged_into INTEGER
 );
 CREATE TABLE IF NOT EXISTS cards(                -- 各团队要点卡（生成即 approved，供审校展示）
   id INTEGER PRIMARY KEY, issue_id INTEGER, team TEXT, card_json TEXT, status TEXT DEFAULT 'approved', -- approved|rejected
@@ -669,6 +670,7 @@ def migrate(con):
             ("feishu_person_map", "department_ids_json", "TEXT"),
             ("feishu_person_map", "avatar_url", "TEXT"),
             ("feishu_person_map", "synced_at", "TEXT"),
+            ("entities", "merged_into", "INTEGER"),
         ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
             # Postgres：一条 ALTER 失败会脏掉整段事务；必须 rollback/savepoint，
@@ -788,6 +790,7 @@ def migrate(con):
         ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
         ("users", "avatar_url", "TEXT"),
         ("issues", "published_items_snapshot", "TEXT"),
+        ("entities", "merged_into", "INTEGER"),
     ] + _embedding_cols + _push_log_cols
     for table, col, decl in add:
         try:
@@ -2006,18 +2009,69 @@ def mark_draft_stale(con, issue_id: int) -> None:
     con.execute("UPDATE issues SET draft_json=? WHERE id=?", (json.dumps(data, ensure_ascii=False), issue_id))
 
 # ---------- 主体登记（用于"首次进入记录"）----------
+def _entity_names_from_relation_title(title: str) -> set[str]:
+    """Split relation card titles into endpoint names; avoid registering full 'A · B' strings."""
+    s = (title or "").strip()
+    if not s:
+        return set()
+    parts: set[str] = set()
+    try:
+        from .owner_guard import _title_entities
+
+        parts |= {p for p in _title_entities(s) if p}
+    except Exception:
+        pass
+    for p in re.split(r"[·—\-|/]", s):
+        p = (p or "").strip()
+        if len(p) >= 2:
+            parts.add(p)
+    # Prefer endpoints; never register the raw card title when it looks composite.
+    if any(x in s for x in ("·", "—", "•", "|", "/")):
+        parts.discard(s)
+    if parts:
+        return parts
+    return {s}
+
+
 def register_entities(con, data: dict, slug: str):
-    names = set()
-    for r in data.get("relations", []): names.add(r.get("title", ""))
-    for c in data.get("contacts", []):
-        for g in c.get("groups", []):
-            for it in g.get("items", []): names.add(it.get("name", ""))
-    for g in data.get("keywords", {}).get("groups", []):
-        for it in g.get("items", []): names.add(it.get("name", ""))
+    names: set[str] = set()
+    for r in data.get("relations", []) or []:
+        if not isinstance(r, dict):
+            continue
+        names |= _entity_names_from_relation_title(r.get("title") or "")
+    for c in data.get("contacts", []) or []:
+        if not isinstance(c, dict):
+            continue
+        for g in c.get("groups", []) or []:
+            if not isinstance(g, dict):
+                continue
+            for it in g.get("items", []) or []:
+                if isinstance(it, dict):
+                    names.add((it.get("name") or "").strip())
+    for g in (data.get("keywords") or {}).get("groups", []) or []:
+        if not isinstance(g, dict):
+            continue
+        for it in g.get("items", []) or []:
+            if isinstance(it, dict):
+                names.add((it.get("name") or "").strip())
+
+    try:
+        from .kg.normalize import guess_kind as _guess_kind
+    except Exception:
+        def _guess_kind(name, kind=None, roles=""):  # type: ignore
+            return (kind or "auto") or "auto"
+
     for n in names:
         n = (n or "").strip()
-        if not n: continue
-        con.execute("INSERT INTO entities(name,kind,first_issue) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING", (n, "auto", slug))
+        if not n:
+            continue
+        kind = _guess_kind(n, None, "")
+        if kind in ("", "unknown"):
+            kind = "auto"
+        con.execute(
+            "INSERT INTO entities(name,kind,first_issue) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
+            (n, kind, slug),
+        )
 
 def first_appearances(con, data: dict, slug: str) -> list[str]:
     """返回本期首次出现（此前归档中没有）的主体名"""

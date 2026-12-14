@@ -80,19 +80,48 @@ def _parse_aliases(raw: Any) -> list[str]:
     return [x.strip() for x in s.split(",") if x.strip()]
 
 
-def load_entities(limit: int = 500) -> list[dict[str, Any]]:
+def _dump_aliases(aliases: list[str]) -> str:
+    cleaned = []
+    seen = set()
+    for a in aliases or []:
+        s = str(a or "").strip()
+        if not s:
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(s)
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
+def load_entities(limit: int = 500, *, include_merged: bool = False) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     con = db.connect()
     try:
         try:
             rows = con.execute(
-                "SELECT id, name, kind, roles, first_issue, aliases FROM entities ORDER BY name LIMIT ?",
-                (limit,),
+                "SELECT id, name, kind, roles, first_issue, aliases, merged_into "
+                "FROM entities ORDER BY name LIMIT ?",
+                (max(limit * 2, limit),),
             ).fetchall()
         except Exception:
-            return out
+            try:
+                rows = con.execute(
+                    "SELECT id, name, kind, roles, first_issue, aliases FROM entities ORDER BY name LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            except Exception:
+                return out
         for r in rows:
             d = dict(r)
+            merged_into = d.get("merged_into")
+            try:
+                merged_into = int(merged_into) if merged_into not in (None, "", 0, "0") else None
+            except Exception:
+                merged_into = None
+            if merged_into and not include_merged:
+                continue
             name = (d.get("name") or "").strip()
             if not name:
                 continue
@@ -109,9 +138,12 @@ def load_entities(limit: int = 500) -> list[dict[str, Any]]:
                     "roles": d.get("roles") or "",
                     "color": KIND_COLORS.get(kind, KIND_COLORS["unknown"]),
                     "db_kind": (d.get("kind") or "").strip().lower() or "auto",
+                    "merged_into": merged_into,
                     "source": "live",
                 }
             )
+            if len(out) >= limit:
+                break
     finally:
         try:
             con.close()
@@ -160,6 +192,8 @@ def load_published_relations(limit_issues: int = 24) -> list[dict[str, Any]]:
                     pass
                 if conf < 0.7:
                     weak = True
+                evidence = rel.get("evidence") if isinstance(rel.get("evidence"), list) else []
+                item_ids = rel.get("item_ids") if isinstance(rel.get("item_ids"), list) else []
                 rels.append(
                     {
                         "id": _rid(slug, title, i),
@@ -176,6 +210,9 @@ def load_published_relations(limit_issues: int = 24) -> list[dict[str, Any]]:
                         "issue_slug": slug,
                         "issue_label": d.get("period_label") or slug,
                         "body": (rel.get("body") or "")[:280],
+                        "evidence": evidence[:12],
+                        "item_ids": item_ids[:24],
+                        "provenance_ok": bool(rel.get("provenance_ok")) if "provenance_ok" in rel else None,
                         "updated_at": d.get("published_at") or d.get("updated_at") or "",
                         "source": "derived",
                     }
@@ -232,6 +269,9 @@ def _edge_from_rel(rel: dict[str, Any]) -> dict[str, Any]:
         "source_name": rel.get("source_name") or "",
         "target_name": rel.get("target_name") or "",
         "teams": rel.get("teams") or [],
+        "evidence": rel.get("evidence") or [],
+        "item_ids": rel.get("item_ids") or [],
+        "provenance_ok": rel.get("provenance_ok"),
         "data_source": rel.get("source") or "derived",
     }
 
@@ -468,6 +508,7 @@ def entity_detail(entity_id: str) -> dict[str, Any] | None:
 def _governance_preview(entities: list[dict], relations: list[dict]) -> list[dict[str, Any]]:
     """All items derived from live entities + published relations (no mock queue)."""
     items: list[dict[str, Any]] = []
+    items.extend(kg_normalize.dirty_name_items(entities, limit=20))
     items.extend(kg_normalize.duplicate_pairs(entities, limit=25))
     items.extend(kg_normalize.unclassified_items(entities, limit=30))
     items.extend(kg_normalize.weak_relation_items(relations, limit=25))
@@ -490,6 +531,7 @@ def governance_summary(items: list[dict[str, Any]] | None = None) -> dict[str, i
     c: Counter[str] = Counter(str(x.get("kind") or "other") for x in rows)
     return {
         "total": len(rows),
+        "dirty_name": c.get("dirty_name", 0),
         "duplicate": c.get("duplicate", 0),
         "unclassified": c.get("unclassified", 0),
         "low_confidence": c.get("low_confidence", 0),
@@ -508,9 +550,16 @@ def apply_entity_kind(db_id: int, kind: str) -> dict[str, Any]:
         return {"ok": False, "error": "invalid_db_id"}
     con = db.connect()
     try:
-        row = con.execute("SELECT id, name, kind FROM entities WHERE id=?", (did,)).fetchone()
+        try:
+            row = con.execute(
+                "SELECT id, name, kind, merged_into FROM entities WHERE id=?", (did,)
+            ).fetchone()
+        except Exception:
+            row = con.execute("SELECT id, name, kind FROM entities WHERE id=?", (did,)).fetchone()
         if not row:
             return {"ok": False, "error": "entity_not_found"}
+        if _row_merged_into(row):
+            return {"ok": False, "error": "entity_merged"}
         con.execute("UPDATE entities SET kind=? WHERE id=?", (k, did))
         con.commit()
         name = (dict(row).get("name") or "").strip()
@@ -530,6 +579,164 @@ def apply_entity_kind(db_id: int, kind: str) -> dict[str, Any]:
         except Exception:
             pass
         return {"ok": False, "error": str(e) or "write_failed"}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def _row_merged_into(row: Any) -> int | None:
+    try:
+        d = dict(row)
+    except Exception:
+        return None
+    m = d.get("merged_into")
+    try:
+        v = int(m) if m not in (None, "", 0, "0") else None
+    except Exception:
+        return None
+    return v
+
+
+def apply_entity_aliases(db_id: int, aliases: list[str] | str) -> dict[str, Any]:
+    """Replace entity.aliases (JSON array)."""
+    try:
+        did = int(db_id)
+    except Exception:
+        return {"ok": False, "error": "invalid_db_id"}
+    if isinstance(aliases, str):
+        parts = [p.strip() for p in re.split(r"[,，、;/|]", aliases) if p.strip()]
+    elif isinstance(aliases, list):
+        parts = [str(a).strip() for a in aliases if str(a).strip()]
+    else:
+        return {"ok": False, "error": "invalid_aliases"}
+    payload = _dump_aliases(parts)
+    con = db.connect()
+    try:
+        row = con.execute(
+            "SELECT id, name, aliases, merged_into FROM entities WHERE id=?", (did,)
+        ).fetchone()
+        if not row:
+            return {"ok": False, "error": "entity_not_found"}
+        if _row_merged_into(row):
+            return {"ok": False, "error": "entity_merged"}
+        con.execute("UPDATE entities SET aliases=? WHERE id=?", (payload, did))
+        con.commit()
+        name = (dict(row).get("name") or "").strip()
+        return {
+            "ok": True,
+            "entity": {
+                "db_id": did,
+                "id": _eid(name),
+                "name": name,
+                "aliases": _parse_aliases(payload),
+            },
+        }
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": str(e) or "write_failed"}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def apply_entity_roles(db_id: int, roles: str) -> dict[str, Any]:
+    try:
+        did = int(db_id)
+    except Exception:
+        return {"ok": False, "error": "invalid_db_id"}
+    roles_s = (roles or "").strip()
+    con = db.connect()
+    try:
+        row = con.execute(
+            "SELECT id, name, merged_into FROM entities WHERE id=?", (did,)
+        ).fetchone()
+        if not row:
+            return {"ok": False, "error": "entity_not_found"}
+        if _row_merged_into(row):
+            return {"ok": False, "error": "entity_merged"}
+        con.execute("UPDATE entities SET roles=? WHERE id=?", (roles_s, did))
+        con.commit()
+        name = (dict(row).get("name") or "").strip()
+        return {"ok": True, "entity": {"db_id": did, "id": _eid(name), "name": name, "roles": roles_s}}
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": str(e) or "write_failed"}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def soft_merge_entities(keep_db_id: int, merge_db_id: int) -> dict[str, Any]:
+    """Soft-merge B into A: A.aliases += B.name + B.aliases; B.merged_into = A.id. No hard delete."""
+    try:
+        keep_id = int(keep_db_id)
+        merge_id = int(merge_db_id)
+    except Exception:
+        return {"ok": False, "error": "invalid_db_id"}
+    if keep_id == merge_id:
+        return {"ok": False, "error": "same_entity"}
+    con = db.connect()
+    try:
+        keep = con.execute(
+            "SELECT id, name, aliases, merged_into FROM entities WHERE id=?", (keep_id,)
+        ).fetchone()
+        merge = con.execute(
+            "SELECT id, name, aliases, merged_into FROM entities WHERE id=?", (merge_id,)
+        ).fetchone()
+        if not keep or not merge:
+            return {"ok": False, "error": "entity_not_found"}
+        if _row_merged_into(keep):
+            return {"ok": False, "error": "keep_already_merged"}
+        if _row_merged_into(merge):
+            return {"ok": False, "error": "merge_already_merged"}
+        kd, md = dict(keep), dict(merge)
+        aliases = _parse_aliases(kd.get("aliases"))
+        aliases.append((md.get("name") or "").strip())
+        aliases.extend(_parse_aliases(md.get("aliases")))
+        # drop keep's own name from aliases
+        keep_name = (kd.get("name") or "").strip()
+        aliases = [a for a in aliases if a and a != keep_name]
+        payload = _dump_aliases(aliases)
+        con.execute("UPDATE entities SET aliases=? WHERE id=?", (payload, keep_id))
+        try:
+            con.execute("UPDATE entities SET merged_into=? WHERE id=?", (keep_id, merge_id))
+        except Exception:
+            # Column missing on very old DBs — still persist aliases
+            pass
+        con.commit()
+        return {
+            "ok": True,
+            "keep": {
+                "db_id": keep_id,
+                "id": _eid(keep_name),
+                "name": keep_name,
+                "aliases": _parse_aliases(payload),
+            },
+            "merged": {
+                "db_id": merge_id,
+                "id": _eid((md.get("name") or "").strip()),
+                "name": (md.get("name") or "").strip(),
+                "merged_into": keep_id,
+            },
+        }
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": str(e) or "merge_failed"}
     finally:
         try:
             con.close()

@@ -8,6 +8,7 @@
     <h1>{{ entity.name }}</h1>
     <p><span class="kg-badge ok">{{ entity.kind_label }}</span>
       <span class="kg-source-tag">{{ entity.source }}</span>
+      {% if entity.db_id %}<span class="kg-source-tag">db #{{ entity.db_id }}</span>{% else %}<span class="kg-badge warn">无库行（派生端点）</span>{% endif %}
       · {{ entity.relation_count }} 条关联关系</p>
   </div>
   <div class="kg-actions">
@@ -22,11 +23,40 @@
       <div class="k kg-muted" style="font-size:12px;font-weight:650">规范名</div>
       <p>{{ entity.name }}</p>
       <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">别名</div>
-      <p>{{ entity.aliases|join('、') if entity.aliases else '—' }}</p>
+      <p id="ent-aliases-view">{{ entity.aliases|join('、') if entity.aliases else '—' }}</p>
       <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">首次期号</div>
       <p class="kg-mono">{{ entity.first_issue or '—' }}</p>
       <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">角色备注</div>
-      <p>{{ entity.roles or '—' }}</p>
+      <p id="ent-roles-view">{{ entity.roles or '—' }}</p>
+
+      {% if entity.db_id %}
+      <hr style="border:none;border-top:1px solid var(--kg-line,#e5e7eb);margin:16px 0;">
+      <div class="k kg-muted" style="font-size:12px;font-weight:650">写回类型</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <select id="ent-kind" class="kg-select">
+          {% for t in [
+            {'id':'company','label':'公司'},{'id':'person','label':'人物'},{'id':'team','label':'团队'},
+            {'id':'product','label':'产品'},{'id':'project','label':'项目'}
+          ] %}
+          <option value="{{ t.id }}" {% if entity.kind==t.id or entity.db_kind==t.id %}selected{% endif %}>{{ t.label }}</option>
+          {% endfor %}
+        </select>
+        <button class="kg-btn" type="button" id="ent-save-kind">保存类型</button>
+      </div>
+      <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">写回别名（逗号分隔）</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <input id="ent-aliases" type="text" style="flex:1;min-width:180px;" value="{{ entity.aliases|join(', ') }}">
+        <button class="kg-btn" type="button" id="ent-save-aliases">保存别名</button>
+      </div>
+      <div class="k kg-muted" style="font-size:12px;font-weight:650;margin-top:12px">写回角色备注</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <input id="ent-roles" type="text" style="flex:1;min-width:180px;" value="{{ entity.roles or '' }}">
+        <button class="kg-btn" type="button" id="ent-save-roles">保存备注</button>
+      </div>
+      <p id="ent-save-msg" class="kg-muted" style="font-size:12px;margin-top:8px;"></p>
+      {% else %}
+      <p class="kg-muted" style="margin-top:16px;font-size:13px;">此节点由周报关系端点派生，entities 表无对应行，无法写回。请在发布链路登记或从治理队列处理。</p>
+      {% endif %}
     </div>
   </div>
   <div class="kg-panel">
@@ -36,7 +66,10 @@
         {% for r in entity.relations %}
         <li>
           <span>{{ r.source_name }} → {{ r.target_name }}<br><span class="kg-muted">{{ r.title[:48] }}</span></span>
-          <span class="meta">{{ '%.0f'|format(r.confidence*100) }}%</span>
+          <span class="meta">
+            <a href="/admin/kg/graph?focus={{ entity.id|urlencode }}&edge={{ r.id|urlencode }}">图谱</a>
+            · {{ '%.0f'|format(r.confidence*100) }}%
+          </span>
         </li>
         {% else %}
         <li class="kg-muted">暂无派生关系</li>
@@ -45,4 +78,50 @@
     </div>
   </div>
 </div>
+{% if entity.db_id %}
+<script>
+(function () {
+  var dbId = {{ entity.db_id|int }};
+  var msg = document.getElementById('ent-save-msg');
+  async function post(url, body) {
+    var res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    });
+    var data = await res.json().catch(function () { return {}; });
+    return { ok: res.ok && data.ok, data: data };
+  }
+  function flash(ok, text) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.style.color = ok ? 'var(--kg-ok,#174B3D)' : 'var(--kg-err,#b42318)';
+  }
+  var bk = document.getElementById('ent-save-kind');
+  if (bk) bk.addEventListener('click', async function () {
+    var kind = document.getElementById('ent-kind').value;
+    var out = await post('/admin/kg/api/entity/kind', { db_id: dbId, kind: kind });
+    flash(out.ok, out.ok ? '类型已保存' : ('失败：' + (out.data.error || '')));
+  });
+  var ba = document.getElementById('ent-save-aliases');
+  if (ba) ba.addEventListener('click', async function () {
+    var aliases = document.getElementById('ent-aliases').value;
+    var out = await post('/admin/kg/api/entity/aliases', { db_id: dbId, aliases: aliases });
+    flash(out.ok, out.ok ? '别名已保存' : ('失败：' + (out.data.error || '')));
+    if (out.ok && out.data.entity) {
+      document.getElementById('ent-aliases-view').textContent =
+        (out.data.entity.aliases || []).join('、') || '—';
+    }
+  });
+  var br = document.getElementById('ent-save-roles');
+  if (br) br.addEventListener('click', async function () {
+    var roles = document.getElementById('ent-roles').value;
+    var out = await post('/admin/kg/api/entity/roles', { db_id: dbId, roles: roles });
+    flash(out.ok, out.ok ? '备注已保存' : ('失败：' + (out.data.error || '')));
+    if (out.ok) document.getElementById('ent-roles-view').textContent = roles || '—';
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

@@ -18,6 +18,15 @@ export interface GraphNodeDTO {
   position?: { x: number; y: number };
 }
 
+export interface EvidenceItemDTO {
+  item_id?: number | string;
+  team?: string;
+  snippet?: string;
+  quote?: string;
+  source_label?: string;
+  channel?: string;
+}
+
 export interface GraphEdgeDTO {
   id: string;
   source: string;
@@ -34,6 +43,9 @@ export interface GraphEdgeDTO {
   source_name?: string;
   target_name?: string;
   teams?: string[];
+  evidence?: EvidenceItemDTO[];
+  item_ids?: Array<number | string>;
+  provenance_ok?: boolean | null;
   data_source?: DataProvenance | string;
 }
 
@@ -57,6 +69,7 @@ export interface GraphPayload {
 export interface EntityDetailDTO extends GraphNodeDTO {
   relations?: RelationDetailDTO[];
   relation_count?: number;
+  db_kind?: string;
 }
 
 export interface RelationDetailDTO {
@@ -70,10 +83,14 @@ export interface RelationDetailDTO {
   target_name?: string;
   confidence?: number;
   weak?: boolean;
+  issue?: string;
   issue_slug?: string;
   issue_label?: string;
   body?: string;
   teams?: string[];
+  evidence?: EvidenceItemDTO[];
+  item_ids?: Array<number | string>;
+  provenance_ok?: boolean | null;
   source?: DataProvenance | string;
   updated_at?: string;
 }

@@ -175,7 +175,9 @@ def duplicate_pairs(
                     "open_a": f"/admin/kg/entities/{a.get('id')}",
                     "open_b": f"/admin/kg/entities/{b.get('id')}",
                     "graph_a": f"/admin/kg/graph?focus={a.get('id')}",
+                    "merge_keep_a": bool(a.get("db_id") and b.get("db_id")),
                 },
+                "can_merge": bool(a.get("db_id") and b.get("db_id")),
             }
         )
     return items
@@ -230,12 +232,15 @@ def weak_relation_items(
     for r in relations:
         if not r.get("weak") and float(r.get("confidence") or 1) >= 0.7:
             continue
+        slug = (r.get("issue_slug") or "").strip()
+        # Issue console hosts weak_relations UI (#weakBox); draft resolve APIs live there.
+        review = f"/admin/issue/{slug}#weakBox" if slug else ""
         out.append(
             {
                 "id": f"weak-{r.get('id')}",
                 "kind": "low_confidence",
                 "title": f"弱关系：{(r.get('title') or '')[:48]}",
-                "priority": "medium",
+                "priority": "high" if float(r.get("confidence") or 1) < 0.5 else "medium",
                 "status": "open",
                 "source": "derived",
                 "confidence": r.get("confidence"),
@@ -243,11 +248,16 @@ def weak_relation_items(
                     "id": r.get("id"),
                     "source_entity": r.get("source_entity"),
                     "target_entity": r.get("target_entity"),
-                    "issue_slug": r.get("issue_slug"),
+                    "issue_slug": slug,
+                    "title": r.get("title") or "",
                 },
                 "actions": {
-                    "graph": f"/admin/kg/graph?focus={r.get('source_entity')}",
-                    "issue": f"/admin/issue/{r.get('issue_slug')}" if r.get("issue_slug") else "",
+                    "graph": (
+                        f"/admin/kg/graph?focus={r.get('source_entity')}"
+                        + (f"&edge={r.get('id')}" if r.get("id") else "")
+                    ),
+                    "issue": f"/admin/issue/{slug}" if slug else "",
+                    "review": review,
                 },
             }
         )
@@ -268,6 +278,8 @@ def orphan_items(
         linked.add(str(r.get("target_entity") or ""))
     out: list[dict[str, Any]] = []
     for e in entities:
+        if e.get("merged_into"):
+            continue
         eid = str(e.get("id") or "")
         if eid in linked:
             continue
@@ -283,6 +295,61 @@ def orphan_items(
                 "actions": {
                     "open": f"/admin/kg/entities/{eid}",
                     "graph": f"/admin/kg/graph?focus={eid}",
+                },
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+_DIRTY_TITLE_MARKERS = ("·", "—", "•", "|")
+
+
+def looks_like_relation_title(name: str) -> bool:
+    """Heuristic: entity name still looks like an unsplit relation card title."""
+    n = (name or "").strip()
+    if len(n) < 5:
+        return False
+    if any(m in n for m in _DIRTY_TITLE_MARKERS):
+        return True
+    if re.search(r"\s[-/]\s", n):
+        return True
+    return False
+
+
+def dirty_name_items(
+    entities: list[dict[str, Any]],
+    *,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """Historical dirty rows: full relation titles registered as entity names."""
+    out: list[dict[str, Any]] = []
+    for e in entities:
+        if e.get("merged_into"):
+            continue
+        name = e.get("name") or ""
+        if not looks_like_relation_title(name):
+            continue
+        suggested = [p.strip() for p in re.split(r"[·—\-|/•]", name) if len(p.strip()) >= 1]
+        out.append(
+            {
+                "id": f"dirty-{e.get('id')}",
+                "kind": "dirty_name",
+                "title": f"疑似脏实体名：{name}",
+                "priority": "high",
+                "status": "open",
+                "source": "derived",
+                "entity": {
+                    "id": e.get("id"),
+                    "db_id": e.get("db_id"),
+                    "name": name,
+                    "kind": e.get("kind"),
+                },
+                "suggested_parts": suggested[:4],
+                "actions": {
+                    "open": f"/admin/kg/entities/{e.get('id')}",
+                    "graph": f"/admin/kg/graph?focus={e.get('id')}",
                 },
             }
         )

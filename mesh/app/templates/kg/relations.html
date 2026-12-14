@@ -32,7 +32,7 @@
           <td><a href="/admin/kg/entities/{{ r.target_entity|urlencode }}">{{ r.target_name }}</a></td>
           <td class="kg-mono">{{ '%.0f'|format(r.confidence*100) }}%</td>
           <td class="kg-mono">{{ r.issue_slug }}</td>
-          <td><a href="/admin/kg/graph?focus={{ r.source_entity|urlencode }}">图谱</a></td>
+          <td><a href="/admin/kg/graph?focus={{ r.source_entity|urlencode }}&edge={{ r.id|urlencode }}">图谱</a></td>
         </tr>
       {% else %}
         <tr><td colspan="7" class="kg-empty">暂无关系。先上线含关系卡的周报。</td></tr>
