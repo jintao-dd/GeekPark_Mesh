@@ -145,8 +145,21 @@ def load_published_relations(limit_issues: int = 24) -> list[dict[str, Any]]:
                 parts = [p.strip() for p in re.split(r"[·—\-|/]", title) if p.strip()]
                 subject = parts[0] if parts else title or f"关系-{i}"
                 obj = parts[1] if len(parts) > 1 else (teams[0] if teams else "未命名")
-                rtype = "external_weak" if weak else ("cross_team_sync" if len(teams) >= 2 else "mentioned_in")
+                known_types = {t["id"] for t in ONTOLOGY_RELATION_TYPES}
+                stored_type = str(rel.get("relation_type") or rel.get("type") or "").strip()
+                if stored_type in known_types:
+                    rtype = stored_type
+                else:
+                    rtype = "external_weak" if weak else ("cross_team_sync" if len(teams) >= 2 else "mentioned_in")
                 conf = 0.55 if weak else 0.88
+                try:
+                    raw_conf = rel.get("confidence")
+                    if raw_conf is not None and str(raw_conf).strip() != "":
+                        conf = float(raw_conf)
+                except Exception:
+                    pass
+                if conf < 0.7:
+                    weak = True
                 rels.append(
                     {
                         "id": _rid(slug, title, i),

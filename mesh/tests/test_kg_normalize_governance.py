@@ -103,3 +103,35 @@ def test_governance_preview_no_mock(monkeypatch):
 def test_apply_entity_kind_rejects_auto():
     assert service.apply_entity_kind(1, "auto")["ok"] is False
     assert service.apply_entity_kind(1, "nope")["ok"] is False
+
+
+def test_published_relation_prefers_stored_type_and_confidence(monkeypatch):
+    """Projection should keep pipeline relation_type / confidence when present."""
+    sample = {
+        "slug": "w-test",
+        "period_label": "测试周",
+        "published_json": (
+            '{"relations":[{"title":"甲 · 乙","teams":["商业化团队"],'
+            '"weak":false,"relation_type":"works_with","confidence":0.42}]}'
+        ),
+        "published_at": "2026-01-01",
+        "updated_at": "2026-01-01",
+    }
+
+    class _FakeCon:
+        def execute(self, *_a, **_k):
+            class _R:
+                def fetchall(self_inner):
+                    return [sample]
+
+            return _R()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(service.db, "connect", lambda: _FakeCon())
+    rels = service.load_published_relations(1)
+    assert len(rels) == 1
+    assert rels[0]["type"] == "works_with"
+    assert abs(float(rels[0]["confidence"]) - 0.42) < 1e-6
+    assert rels[0]["weak"] is True  # conf < 0.7 promotes weak for governance
