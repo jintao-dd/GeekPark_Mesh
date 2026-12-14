@@ -29,11 +29,23 @@
       <tbody>
       {% for e in entities %}
         <tr>
-          <td><a href="/admin/kg/entities/{{ e.id|urlencode }}">{{ e.name }}</a></td>
+          <td>
+            {% if e.db_id %}
+            <a href="/admin/kg/entities/by-id/{{ e.db_id }}">{{ e.name }}</a>
+            {% else %}
+            <a href="/admin/kg/entities/{{ e.id|urlencode }}">{{ e.name }}</a>
+            {% endif %}
+          </td>
           <td><span class="kg-badge muted">{{ e.kind_label }}</span></td>
           <td class="kg-muted">{{ e.aliases[:3]|join('、') or '—' }}</td>
           <td class="kg-mono">{{ e.first_issue or '—' }}</td>
-          <td><a href="/admin/kg/graph?focus={{ e.id|urlencode }}">图谱</a></td>
+          <td>
+            {% if e.db_id %}
+            <a href="/admin/kg/graph?focus_db_id={{ e.db_id }}">图谱</a>
+            {% else %}
+            <a href="/admin/kg/graph?focus={{ e.id|urlencode }}">图谱</a>
+            {% endif %}
+          </td>
         </tr>
       {% else %}
         <tr><td colspan="5" class="kg-empty">没有匹配的实体</td></tr>

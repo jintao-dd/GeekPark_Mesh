@@ -26,11 +26,11 @@
       <tbody>
       {% for r in relations %}
         <tr>
-          <td>{{ r.title[:48] }}{% if r.title|length>48 %}…{% endif %}</td>
+          <td>{{ (r.title or '')[:48] }}{% if (r.title or '')|length>48 %}…{% endif %}</td>
           <td><span class="kg-badge {{ 'warn' if r.weak else 'ok' }}">{{ r.type_label }}</span></td>
           <td><a href="/admin/kg/entities/{{ r.source_entity|urlencode }}">{{ r.source_name }}</a></td>
           <td><a href="/admin/kg/entities/{{ r.target_entity|urlencode }}">{{ r.target_name }}</a></td>
-          <td class="kg-mono">{{ '%.0f'|format(r.confidence*100) }}%</td>
+          <td class="kg-mono">{{ '%.0f'|format((r.confidence or 0)*100) }}%</td>
           <td class="kg-mono">{{ r.issue_slug }}</td>
           <td><a href="/admin/kg/graph?focus={{ r.source_entity|urlencode }}&edge={{ r.id|urlencode }}">图谱</a></td>
         </tr>

@@ -150,8 +150,22 @@ async function saveAll() {
       <div class="kg-detail-actions">
         <KgButton variant="primary" size="sm" @click="emit('expand', id)">展开关联</KgButton>
         <KgButton size="sm" @click="emit('collapse', id)">折叠展开</KgButton>
-        <a class="kg-btn-link" :href="`/admin/kg/entities/${encodeURIComponent(id)}`">完整详情</a>
-        <a class="kg-btn-link" :href="`/admin/kg/graph?focus=${encodeURIComponent(id)}`">设为中心</a>
+        <a
+          class="kg-btn-link"
+          :href="
+            data?.db_id
+              ? `/admin/kg/entities/by-id/${data.db_id}`
+              : `/admin/kg/entities/${encodeURIComponent(id)}`
+          "
+        >完整详情</a>
+        <a
+          class="kg-btn-link"
+          :href="
+            data?.db_id
+              ? `/admin/kg/graph?focus_db_id=${data.db_id}`
+              : `/admin/kg/graph?focus=${encodeURIComponent(id)}`
+          "
+        >设为中心</a>
         <KgButton
           v-if="canWrite()"
           size="sm"

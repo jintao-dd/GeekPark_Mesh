@@ -71,7 +71,7 @@
     <div class="kg-panel-b">
       <ul class="kg-list">
         {% for r in stats.recent_relations %}
-        <li><span>{{ r.title[:36] }}{% if r.title|length > 36 %}…{% endif %}</span><span class="meta">{{ r.type_label }}</span></li>
+        <li><span>{{ (r.title or '')[:36] }}{% if (r.title or '')|length > 36 %}…{% endif %}</span><span class="meta">{{ r.type_label }}</span></li>
         {% else %}<li class="kg-muted">暂无</li>{% endfor %}
       </ul>
     </div>
@@ -82,7 +82,7 @@
       <ul class="kg-list">
         {% for a in stats.alerts %}
         <li>
-          <span>{{ a.title[:40] }}{% if a.title|length > 40 %}…{% endif %}<span class="kg-source-tag">{{ a.source }}</span></span>
+          <span>{{ (a.title or '')[:40] }}{% if (a.title or '')|length > 40 %}…{% endif %}<span class="kg-source-tag">{{ a.source }}</span></span>
           <span class="kg-badge {{ 'warn' if a.severity=='medium' else 'info' }}">{{ a.kind }}</span>
         </li>
         {% else %}<li class="kg-muted">暂无异常</li>{% endfor %}

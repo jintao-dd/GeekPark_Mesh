@@ -12,7 +12,11 @@
       · {{ entity.relation_count }} 条关联关系</p>
   </div>
   <div class="kg-actions">
+    {% if entity.db_id %}
+    <a class="kg-btn pri" href="/admin/kg/graph?focus_db_id={{ entity.db_id }}">在图谱中查看</a>
+    {% else %}
     <a class="kg-btn pri" href="/admin/kg/graph?focus={{ entity.id|urlencode }}">在图谱中查看</a>
+    {% endif %}
     <a class="kg-btn" href="/admin/kg/entities">返回列表</a>
   </div>
 </div>
@@ -65,10 +69,16 @@
       <ul class="kg-list">
         {% for r in entity.relations %}
         <li>
-          <span>{{ r.source_name }} → {{ r.target_name }}<br><span class="kg-muted">{{ r.title[:48] }}</span></span>
+          <span>{{ r.source_name or '—' }} → {{ r.target_name or '—' }}<br>
+            <span class="kg-muted">{{ (r.title or '')[:48] }}</span>
+          </span>
           <span class="meta">
+            {% if entity.db_id %}
+            <a href="/admin/kg/graph?focus_db_id={{ entity.db_id }}&edge={{ r.id|urlencode }}">图谱</a>
+            {% else %}
             <a href="/admin/kg/graph?focus={{ entity.id|urlencode }}&edge={{ r.id|urlencode }}">图谱</a>
-            · {{ '%.0f'|format(r.confidence*100) }}%
+            {% endif %}
+            · {{ '%.0f'|format((r.confidence or 0)*100) }}%
           </span>
         </li>
         {% else %}

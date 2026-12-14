@@ -50,9 +50,20 @@ def kg_overview(request: Request):
 
 
 @router.get("/graph", response_class=HTMLResponse)
-def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str = "", legacy: str = ""):
+def kg_graph(
+    request: Request,
+    focus: str = "",
+    focus_db_id: int = 0,
+    kinds: str = "",
+    rel_types: str = "",
+    legacy: str = "",
+):
     _require_editor(request)
     focus_id = unquote(focus or "").strip()
+    if not focus_id and focus_db_id:
+        ent = service.entity_detail_by_db_id(int(focus_db_id))
+        if ent:
+            focus_id = ent.get("id") or ""
     kind_list = _split_csv(kinds)
     type_list = _split_csv(rel_types)
     graph = service.build_graph(focus=focus_id or None, kinds=kind_list or None, rel_types=type_list or None)
@@ -99,16 +110,22 @@ def kg_graph(request: Request, focus: str = "", kinds: str = "", rel_types: str 
 def kg_graph_api(
     request: Request,
     focus: str = "",
+    focus_db_id: int = 0,
     kinds: str = "",
     rel_types: str = "",
     max_nodes: int = 80,
 ):
     _require_editor(request)
     mn = max(12, min(200, int(max_nodes or 80)))
+    focus_id = unquote(focus or "").strip()
+    if not focus_id and focus_db_id:
+        ent = service.entity_detail_by_db_id(int(focus_db_id))
+        if ent:
+            focus_id = ent.get("id") or ""
     return JSONResponse(
         service.build_graph(
             mn,
-            focus=unquote(focus or "").strip() or None,
+            focus=focus_id or None,
             kinds=_split_csv(kinds) or None,
             rel_types=_split_csv(rel_types) or None,
         )
@@ -116,10 +133,15 @@ def kg_graph_api(
 
 
 @router.get("/api/entity")
-def kg_entity_api(request: Request, id: str = ""):
+def kg_entity_api(request: Request, id: str = "", db_id: int = 0):
     _require_editor(request)
-    eid = unquote(id or "").strip()
-    entity = service.entity_detail(eid)
+    entity = None
+    if db_id:
+        entity = service.entity_detail_by_db_id(int(db_id))
+    if not entity:
+        eid = unquote(id or "").strip()
+        if eid:
+            entity = service.entity_detail(eid)
     if not entity:
         return JSONResponse({"ok": False, "error": "entity_not_found"}, status_code=404)
     return JSONResponse({"ok": True, "entity": entity})
@@ -168,11 +190,28 @@ def kg_entities(request: Request, q: str = "", kind: str = ""):
     )
 
 
+@router.get("/entities/by-id/{db_id:int}", response_class=HTMLResponse)
+def kg_entity_by_db_id(request: Request, db_id: int):
+    """Numeric PK detail — avoids path-encoding breakage for names with / % # etc."""
+    _require_editor(request)
+    entity = service.entity_detail_by_db_id(db_id)
+    if not entity:
+        return RedirectResponse("/admin/kg/entities", status_code=302)
+    return templates.TemplateResponse(
+        "kg/entity_detail.html",
+        _ctx(request, entity=entity),
+    )
+
+
 @router.get("/entities/{entity_id:path}", response_class=HTMLResponse)
 def kg_entity_detail(request: Request, entity_id: str):
     _require_editor(request)
     eid = unquote(entity_id or "").strip()
-    entity = service.entity_detail(eid)
+    # Legacy/name links: if value is pure digits, treat as db_id
+    if eid.isdigit():
+        entity = service.entity_detail_by_db_id(int(eid))
+    else:
+        entity = service.entity_detail(eid)
     if not entity:
         return RedirectResponse("/admin/kg/entities", status_code=302)
     return templates.TemplateResponse(

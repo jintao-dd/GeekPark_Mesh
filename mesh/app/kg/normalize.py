@@ -11,6 +11,23 @@ from typing import Any
 # Ontology kinds we allow writing back
 WRITABLE_KINDS = {"company", "person", "team", "product", "project", "issue", "auto"}
 
+
+def entity_open_url(entity: dict[str, Any] | None = None, *, db_id: Any = None, eid: Any = None) -> str:
+    """Prefer numeric by-id links — names with / % break path routes behind nginx."""
+    did = db_id if db_id is not None else (entity or {}).get("db_id")
+    if did not in (None, ""):
+        return f"/admin/kg/entities/by-id/{did}"
+    sid = eid if eid is not None else (entity or {}).get("id")
+    return f"/admin/kg/entities/{sid}" if sid else "/admin/kg/entities"
+
+
+def entity_graph_url(entity: dict[str, Any] | None = None, *, db_id: Any = None, eid: Any = None) -> str:
+    did = db_id if db_id is not None else (entity or {}).get("db_id")
+    if did not in (None, ""):
+        return f"/admin/kg/graph?focus_db_id={did}"
+    sid = eid if eid is not None else (entity or {}).get("id")
+    return f"/admin/kg/graph?focus={sid}" if sid else "/admin/kg/graph"
+
 _PERSON_SUFFIX = ("先生", "女士", "老师", "总", "博士", "教授")
 _COMPANY_MARKERS = (
     "公司",
@@ -172,9 +189,9 @@ def duplicate_pairs(
                     "kind": b.get("kind"),
                 },
                 "actions": {
-                    "open_a": f"/admin/kg/entities/{a.get('id')}",
-                    "open_b": f"/admin/kg/entities/{b.get('id')}",
-                    "graph_a": f"/admin/kg/graph?focus={a.get('id')}",
+                    "open_a": entity_open_url(a),
+                    "open_b": entity_open_url(b),
+                    "graph_a": entity_graph_url(a),
                     "merge_keep_a": bool(a.get("db_id") and b.get("db_id")),
                 },
                 "can_merge": bool(a.get("db_id") and b.get("db_id")),
@@ -213,8 +230,8 @@ def unclassified_items(
                 },
                 "suggested_kind": suggested if suggested != "auto" else "",
                 "actions": {
-                    "open": f"/admin/kg/entities/{e.get('id')}",
-                    "graph": f"/admin/kg/graph?focus={e.get('id')}",
+                    "open": entity_open_url(e),
+                    "graph": entity_graph_url(e),
                 },
             }
         )
@@ -293,8 +310,8 @@ def orphan_items(
                 "source": "derived",
                 "entity": {"id": eid, "db_id": e.get("db_id"), "name": e.get("name")},
                 "actions": {
-                    "open": f"/admin/kg/entities/{eid}",
-                    "graph": f"/admin/kg/graph?focus={eid}",
+                    "open": entity_open_url(e),
+                    "graph": entity_graph_url(e),
                 },
             }
         )
@@ -348,8 +365,8 @@ def dirty_name_items(
                 },
                 "suggested_parts": suggested[:4],
                 "actions": {
-                    "open": f"/admin/kg/entities/{e.get('id')}",
-                    "graph": f"/admin/kg/graph?focus={e.get('id')}",
+                    "open": entity_open_url(e),
+                    "graph": entity_graph_url(e),
                 },
             }
         )

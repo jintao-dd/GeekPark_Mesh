@@ -490,19 +490,104 @@ def _table_exists(con, name: str) -> bool:
         return False
 
 
+def _attach_entity_relations(e: dict[str, Any]) -> dict[str, Any]:
+    rels = [
+        r
+        for r in load_published_relations(40)
+        if r["source_entity"] == e["id"] or r["target_entity"] == e["id"]
+    ]
+    # Harden fields for templates (never None for slicing/format)
+    safe_rels = []
+    for r in rels:
+        rr = dict(r)
+        rr["title"] = str(rr.get("title") or "")
+        try:
+            rr["confidence"] = float(rr.get("confidence") if rr.get("confidence") is not None else 0)
+        except Exception:
+            rr["confidence"] = 0.0
+        safe_rels.append(rr)
+    return {**e, "relations": safe_rels, "relation_count": len(safe_rels)}
+
+
 def entity_detail(entity_id: str) -> dict[str, Any] | None:
     entities = {e["id"]: e for e in load_entities(2000)}
     e = entities.get(entity_id)
     if not e:
-        # try by name
+        # try by name / legacy id
         for ent in entities.values():
             if ent["name"] == entity_id or _eid(ent["name"]) == entity_id:
                 e = ent
                 break
     if not e:
         return None
-    rels = [r for r in load_published_relations(40) if r["source_entity"] == e["id"] or r["target_entity"] == e["id"]]
-    return {**e, "relations": rels, "relation_count": len(rels)}
+    return _attach_entity_relations(e)
+
+
+def entity_detail_by_db_id(db_id: int) -> dict[str, Any] | None:
+    try:
+        did = int(db_id)
+    except Exception:
+        return None
+    for e in load_entities(3000, include_merged=True):
+        try:
+            eid = int(e.get("db_id")) if e.get("db_id") is not None else None
+        except Exception:
+            eid = None
+        if eid != did:
+            continue
+        if e.get("merged_into"):
+            keep = next(
+                (x for x in load_entities(3000) if x.get("db_id") == e.get("merged_into")),
+                None,
+            )
+            if keep:
+                return _attach_entity_relations(keep)
+        return _attach_entity_relations(e)
+    # Direct DB fallback (include merged / beyond load limit)
+    con = db.connect()
+    try:
+        try:
+            row = con.execute(
+                "SELECT id, name, kind, roles, first_issue, aliases, merged_into FROM entities WHERE id=?",
+                (did,),
+            ).fetchone()
+        except Exception:
+            row = con.execute(
+                "SELECT id, name, kind, roles, first_issue, aliases FROM entities WHERE id=?",
+                (did,),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        merged = d.get("merged_into")
+        try:
+            merged = int(merged) if merged not in (None, "", 0, "0") else None
+        except Exception:
+            merged = None
+        if merged:
+            return entity_detail_by_db_id(merged)
+        name = (d.get("name") or "").strip()
+        kind = _guess_kind(name, d.get("kind"), d.get("roles") or "")
+        e = {
+            "id": _eid(name),
+            "db_id": d.get("id"),
+            "name": name,
+            "kind": kind,
+            "kind_label": next((t["label"] for t in ONTOLOGY_ENTITY_TYPES if t["id"] == kind), "未分类"),
+            "aliases": _parse_aliases(d.get("aliases")),
+            "first_issue": d.get("first_issue") or "",
+            "roles": d.get("roles") or "",
+            "color": KIND_COLORS.get(kind, KIND_COLORS["unknown"]),
+            "db_kind": (d.get("kind") or "").strip().lower() or "auto",
+            "merged_into": None,
+            "source": "live",
+        }
+        return _attach_entity_relations(e)
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def _governance_preview(entities: list[dict], relations: list[dict]) -> list[dict[str, Any]]:
