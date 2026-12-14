@@ -6,28 +6,167 @@
 <div class="kg-page-head">
   <div>
     <h1>数据治理</h1>
-    <p>重复、孤立、低置信等问题队列。部分规则为派生检测，部分为示意。</p>
+    <p>基于实体表与已发布关系的派生队列：重复、未分类、弱边、孤立。可直接写回实体类型。</p>
   </div>
 </div>
+
+<div class="kg-stat-row" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+  <a class="kg-panel" href="/admin/kg/governance" style="padding:12px 16px;text-decoration:none;min-width:110px;">
+    <div style="font-size:12px;opacity:.65;">全部</div>
+    <div style="font-size:22px;font-weight:600;">{{ summary.total }}</div>
+  </a>
+  <a class="kg-panel" href="/admin/kg/governance?kind=duplicate" style="padding:12px 16px;text-decoration:none;min-width:110px;">
+    <div style="font-size:12px;opacity:.65;">重复</div>
+    <div style="font-size:22px;font-weight:600;">{{ summary.duplicate }}</div>
+  </a>
+  <a class="kg-panel" href="/admin/kg/governance?kind=unclassified" style="padding:12px 16px;text-decoration:none;min-width:110px;">
+    <div style="font-size:12px;opacity:.65;">未分类</div>
+    <div style="font-size:22px;font-weight:600;">{{ summary.unclassified }}</div>
+  </a>
+  <a class="kg-panel" href="/admin/kg/governance?kind=low_confidence" style="padding:12px 16px;text-decoration:none;min-width:110px;">
+    <div style="font-size:12px;opacity:.65;">弱边</div>
+    <div style="font-size:22px;font-weight:600;">{{ summary.low_confidence }}</div>
+  </a>
+  <a class="kg-panel" href="/admin/kg/governance?kind=orphan" style="padding:12px 16px;text-decoration:none;min-width:110px;">
+    <div style="font-size:12px;opacity:.65;">孤立</div>
+    <div style="font-size:22px;font-weight:600;">{{ summary.orphan }}</div>
+  </a>
+</div>
+
+{% if kind_filter %}
+<p style="margin:0 0 12px;font-size:13px;opacity:.7;">筛选：<code>{{ kind_filter }}</code> · <a href="/admin/kg/governance">清除</a></p>
+{% endif %}
+
 <div class="kg-panel">
   <div class="kg-table-wrap">
-    <table class="kg-table">
-      <thead><tr><th>问题</th><th>类型</th><th>优先级</th><th>状态</th><th>来源</th><th></th></tr></thead>
+    <table class="kg-table" id="kg-gov-table">
+      <thead>
+        <tr>
+          <th>问题</th>
+          <th>类型</th>
+          <th>优先级</th>
+          <th>来源</th>
+          <th>操作</th>
+        </tr>
+      </thead>
       <tbody>
       {% for g in items %}
-        <tr>
-          <td>{{ g.title }}</td>
+        <tr data-gov-id="{{ g.id }}" data-gov-kind="{{ g.kind }}">
+          <td>
+            {{ g.title }}
+            {% if g.score is defined and g.score %}
+              <span class="kg-source-tag">score {{ g.score }}</span>
+            {% endif %}
+            {% if g.confidence is defined and g.confidence is not none %}
+              <span class="kg-source-tag">conf {{ g.confidence }}</span>
+            {% endif %}
+          </td>
           <td><span class="kg-badge info">{{ g.kind }}</span></td>
-          <td><span class="kg-badge {{ 'warn' if g.severity=='medium' else 'muted' }}">{{ g.severity }}</span></td>
-          <td>{{ g.status }}</td>
+          <td>
+            <span class="kg-badge {{ 'warn' if g.priority=='high' else ('warn' if g.priority=='medium' else 'muted') }}">
+              {{ g.priority }}
+            </span>
+          </td>
           <td><span class="kg-source-tag">{{ g.source }}</span></td>
-          <td><button class="kg-btn" type="button" disabled>处理</button></td>
+          <td style="white-space:nowrap;">
+            {% if g.kind == 'unclassified' and g.entity and g.entity.db_id %}
+              {% if g.suggested_kind %}
+              <button
+                class="kg-btn kg-btn-primary"
+                type="button"
+                data-apply-kind
+                data-db-id="{{ g.entity.db_id }}"
+                data-kind="{{ g.suggested_kind }}"
+              >采纳「{{ g.suggested_kind }}」</button>
+              {% endif %}
+              <select class="kg-select" data-kind-pick data-db-id="{{ g.entity.db_id }}" style="margin-left:4px;">
+                <option value="">手动分类…</option>
+                {% for t in entity_kinds %}
+                <option value="{{ t.id }}">{{ t.label }}</option>
+                {% endfor %}
+              </select>
+              {% if g.actions and g.actions.open %}
+              <a class="kg-btn" href="{{ g.actions.open }}">实体</a>
+              {% endif %}
+              {% if g.actions and g.actions.graph %}
+              <a class="kg-btn" href="{{ g.actions.graph }}">图谱</a>
+              {% endif %}
+            {% elif g.kind == 'duplicate' %}
+              {% if g.actions and g.actions.open_a %}
+              <a class="kg-btn" href="{{ g.actions.open_a }}">实体 A</a>
+              {% endif %}
+              {% if g.actions and g.actions.open_b %}
+              <a class="kg-btn" href="{{ g.actions.open_b }}">实体 B</a>
+              {% endif %}
+              {% if g.actions and g.actions.graph_a %}
+              <a class="kg-btn" href="{{ g.actions.graph_a }}">图谱</a>
+              {% endif %}
+            {% elif g.kind == 'low_confidence' %}
+              {% if g.actions and g.actions.graph %}
+              <a class="kg-btn" href="{{ g.actions.graph }}">图谱</a>
+              {% endif %}
+              {% if g.actions and g.actions.issue %}
+              <a class="kg-btn" href="{{ g.actions.issue }}">周报</a>
+              {% endif %}
+            {% elif g.kind == 'orphan' %}
+              {% if g.actions and g.actions.open %}
+              <a class="kg-btn" href="{{ g.actions.open }}">实体</a>
+              {% endif %}
+              {% if g.actions and g.actions.graph %}
+              <a class="kg-btn" href="{{ g.actions.graph }}">图谱</a>
+              {% endif %}
+            {% else %}
+              <span class="kg-source-tag">—</span>
+            {% endif %}
+          </td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="kg-empty">暂无待处理项</td></tr>
+        <tr><td colspan="5" class="kg-empty">暂无待处理项</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
+
+<script>
+(function () {
+  async function applyKind(dbId, kind, btn) {
+    if (!dbId || !kind) return;
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/admin/kg/api/entity/kind', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ db_id: Number(dbId), kind: kind }),
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok || !data.ok) {
+        alert('写回失败：' + (data.error || res.status));
+        if (btn) btn.disabled = false;
+        return;
+      }
+      const row = btn ? btn.closest('tr') : null;
+      if (row) row.remove();
+      else location.reload();
+    } catch (e) {
+      alert('请求失败：' + (e && e.message ? e.message : e));
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  document.querySelectorAll('[data-apply-kind]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      applyKind(btn.getAttribute('data-db-id'), btn.getAttribute('data-kind'), btn);
+    });
+  });
+  document.querySelectorAll('[data-kind-pick]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      const kind = sel.value;
+      if (!kind) return;
+      applyKind(sel.getAttribute('data-db-id'), kind, sel);
+    });
+  });
+})();
+</script>
 {% endblock %}

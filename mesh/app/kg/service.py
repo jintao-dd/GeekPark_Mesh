@@ -1,7 +1,8 @@
 """Aggregate Mesh entities / published relations into KG admin payloads.
 
 Real data: entities table + published_json.relations.
-Synthetic/mock: governance queues, sync tasks, ontology schema defaults when sparse.
+Synthetic/mock: sync tasks, ontology schema defaults when sparse.
+Governance queues are derived from live entities + published relations.
 Every payload marks ``source`` as ``live`` | ``derived`` | ``mock``.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .. import db
+from . import normalize as kg_normalize
 
 KIND_COLORS = {
     "company": "#174B3D",
@@ -57,16 +59,8 @@ def _rid(*parts: str) -> str:
     return "rel:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def _guess_kind(name: str, kind: str | None) -> str:
-    k = (kind or "auto").strip().lower() or "auto"
-    if k in KIND_COLORS:
-        return k
-    n = name or ""
-    if any(x in n for x in ("团队", "编辑部", "BD", "投资")):
-        return "team"
-    if any(x in n for x in ("公司", "科技", "智能", "集团")):
-        return "company"
-    return "auto"
+def _guess_kind(name: str, kind: str | None, roles: str = "") -> str:
+    return kg_normalize.guess_kind(name, kind, roles)
 
 
 def _parse_aliases(raw: Any) -> list[str]:
@@ -102,7 +96,7 @@ def load_entities(limit: int = 500) -> list[dict[str, Any]]:
             name = (d.get("name") or "").strip()
             if not name:
                 continue
-            kind = _guess_kind(name, d.get("kind"))
+            kind = _guess_kind(name, d.get("kind"), d.get("roles") or "")
             out.append(
                 {
                     "id": _eid(name),
@@ -114,6 +108,7 @@ def load_entities(limit: int = 500) -> list[dict[str, Any]]:
                     "first_issue": d.get("first_issue") or "",
                     "roles": d.get("roles") or "",
                     "color": KIND_COLORS.get(kind, KIND_COLORS["unknown"]),
+                    "db_kind": (d.get("kind") or "").strip().lower() or "auto",
                     "source": "live",
                 }
             )
@@ -458,68 +453,75 @@ def entity_detail(entity_id: str) -> dict[str, Any] | None:
 
 
 def _governance_preview(entities: list[dict], relations: list[dict]) -> list[dict[str, Any]]:
-    items = []
-    # duplicates by similar names
-    names = [e["name"] for e in entities]
-    seen = set()
-    for i, a in enumerate(names):
-        for b in names[i + 1 :]:
-            if a and b and (a in b or b in a) and a != b:
-                key = tuple(sorted((a, b)))
-                if key in seen:
-                    continue
-                seen.add(key)
-                items.append(
-                    {
-                        "id": f"dup-{len(items)}",
-                        "kind": "duplicate",
-                        "title": f"可能重复：{a} / {b}",
-                        "severity": "medium",
-                        "status": "open",
-                        "source": "mock",
-                    }
-                )
-                if len(items) >= 3:
-                    break
-        if len(items) >= 3:
-            break
-
-    degree: Counter[str] = Counter()
-    linked = set()
-    for r in relations:
-        degree[r["source_entity"]] += 1
-        degree[r["target_entity"]] += 1
-        linked.add(r["source_entity"])
-        linked.add(r["target_entity"])
-    orphans = [e for e in entities if e["id"] not in linked][:5]
-    for e in orphans:
-        items.append(
-            {
-                "id": f"iso-{e['id']}",
-                "kind": "orphan",
-                "title": f"孤立实体：{e['name']}",
-                "severity": "low",
-                "status": "open",
-                "source": "derived",
-            }
-        )
-    weak = [r for r in relations if r["weak"]][:5]
-    for r in weak:
-        items.append(
-            {
-                "id": f"weak-{r['id']}",
-                "kind": "low_confidence",
-                "title": f"低置信关系：{r['title'][:40]}",
-                "severity": "medium",
-                "status": "open",
-                "source": "derived",
-            }
-        )
+    """All items derived from live entities + published relations (no mock queue)."""
+    items: list[dict[str, Any]] = []
+    items.extend(kg_normalize.duplicate_pairs(entities, limit=25))
+    items.extend(kg_normalize.unclassified_items(entities, limit=30))
+    items.extend(kg_normalize.weak_relation_items(relations, limit=25))
+    items.extend(kg_normalize.orphan_items(entities, relations, limit=20))
+    rank = {"high": 0, "medium": 1, "low": 2}
+    items.sort(key=lambda x: (rank.get(str(x.get("priority") or "low"), 9), str(x.get("kind") or "")))
     return items
 
 
-def governance_items() -> list[dict[str, Any]]:
-    return _governance_preview(load_entities(800), load_published_relations(40))
+def governance_items(*, kind: str = "") -> list[dict[str, Any]]:
+    items = _governance_preview(load_entities(1200), load_published_relations(60))
+    kn = (kind or "").strip().lower()
+    if kn:
+        items = [x for x in items if str(x.get("kind") or "") == kn]
+    return items
+
+
+def governance_summary(items: list[dict[str, Any]] | None = None) -> dict[str, int]:
+    rows = items if items is not None else governance_items()
+    c: Counter[str] = Counter(str(x.get("kind") or "other") for x in rows)
+    return {
+        "total": len(rows),
+        "duplicate": c.get("duplicate", 0),
+        "unclassified": c.get("unclassified", 0),
+        "low_confidence": c.get("low_confidence", 0),
+        "orphan": c.get("orphan", 0),
+    }
+
+
+def apply_entity_kind(db_id: int, kind: str) -> dict[str, Any]:
+    """Write entity.kind back to DB. Returns {ok, entity?}."""
+    k = (kind or "").strip().lower()
+    if k not in kg_normalize.WRITABLE_KINDS or k in ("auto", "unknown"):
+        return {"ok": False, "error": "invalid_kind"}
+    try:
+        did = int(db_id)
+    except Exception:
+        return {"ok": False, "error": "invalid_db_id"}
+    con = db.connect()
+    try:
+        row = con.execute("SELECT id, name, kind FROM entities WHERE id=?", (did,)).fetchone()
+        if not row:
+            return {"ok": False, "error": "entity_not_found"}
+        con.execute("UPDATE entities SET kind=? WHERE id=?", (k, did))
+        con.commit()
+        name = (dict(row).get("name") or "").strip()
+        return {
+            "ok": True,
+            "entity": {
+                "db_id": did,
+                "id": _eid(name),
+                "name": name,
+                "kind": k,
+                "kind_label": next((t["label"] for t in ONTOLOGY_ENTITY_TYPES if t["id"] == k), k),
+            },
+        }
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": str(e) or "write_failed"}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def mock_tasks() -> list[dict[str, Any]]:

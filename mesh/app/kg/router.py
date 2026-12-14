@@ -228,12 +228,38 @@ def kg_sources(request: Request):
 
 
 @router.get("/governance", response_class=HTMLResponse)
-def kg_governance(request: Request):
+def kg_governance(request: Request, kind: str = ""):
     _require_editor(request)
+    kn = (kind or "").strip().lower()
+    items = service.governance_items(kind=kn)
+    summary = service.governance_summary(items if not kn else service.governance_items())
     return templates.TemplateResponse(
         "kg/governance.html",
-        _ctx(request, items=service.governance_items()),
+        _ctx(
+            request,
+            items=items,
+            summary=summary,
+            kind_filter=kn,
+            entity_kinds=service.ONTOLOGY_ENTITY_TYPES,
+        ),
     )
+
+
+@router.post("/api/entity/kind")
+async def kg_apply_entity_kind(request: Request):
+    """Apply suggested/manual kind writeback for an entity row."""
+    _require_editor(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    db_id = body.get("db_id")
+    kind = body.get("kind") or ""
+    result = service.apply_entity_kind(db_id, kind)
+    status = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status)
 
 
 @router.get("/tasks", response_class=HTMLResponse)
