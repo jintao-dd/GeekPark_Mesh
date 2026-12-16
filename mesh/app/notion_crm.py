@@ -1015,6 +1015,14 @@ def sync_all(
     if own:
         con = db.connect()
     ensure_crm_schema(con)
+    before_id = 0
+    try:
+        before_row = con.execute(
+            "SELECT COALESCE(MAX(id), 0) AS n FROM crm_field_changes"
+        ).fetchone()
+        before_id = int(before_row["n"] or 0)
+    except Exception:
+        before_id = 0
     db_map = resolve_database_map()
     missing = [k for k in _KIND_ORDER if k not in db_map]
     if missing:
@@ -1050,6 +1058,14 @@ def sync_all(
         except Exception as e:
             _log.warning("crm page blocks sync failed: %s", e)
             blocks = {"error": str(e)[:300]}
+    follow: dict = {}
+    try:
+        from . import group_link
+
+        follow = group_link.follow_crm_changes(con, after_id=before_id)
+    except Exception as e:
+        _log.warning("group_link follow after crm sync failed: %s", e)
+        follow = {"error": str(e)[:300]}
     if own:
         con.close()
     return {
@@ -1059,6 +1075,7 @@ def sync_all(
         "resolved": rel,
         "counts": counts,
         "blocks": blocks,
+        "group_link": follow,
     }
 
 

@@ -1,12 +1,12 @@
 """Preview 后：各部门材料 × 海外 CRM 对照，飞书通知。
 
-对照仍按部门留五层（排除 channel=crm 回声）：已提到、方向、海外判断、缺口、同类同步。
-飞书只推「两边都接触过」的人和公司：部门材料点了名，并且 CRM 有实际接触
-（最近沟通、沟通次数、Takes，或该公司已有被接触过的人）。
-行业候选、库里没有的名字、海外另在看的，不进这条消息。
+正式路径：生成「对照简报」审核卡 → 先发开发同步群 + 测试接收人审核；
+点「通过并发送」后再发对照卡（测试期仍是测试接收人 + 群；负责人名单另定）。
 
-测试期只推 MESH_CRM_DEPT_NOTIFY_OPEN_ID（默认杜锦涛）。
-方向判断走单独模型和密钥；模型失败或关闭时，只用原文里出现过的 CRM 赛道词。
+对照仍按部门留五层（排除 channel=crm 回声）。飞书审核卡只覆盖「两边都接触过」的人/公司。
+
+测试期接收人：MESH_CRM_DEPT_NOTIFY_OPEN_ID（默认杜锦涛）+ Mesh 硅谷版小报开发同步群。
+方向判断走单独模型；对照简报默认 anthropic/claude-fable-5.1（MESH_CRM_DEPT_SYNC_MODEL）。
 """
 from __future__ import annotations
 
@@ -29,6 +29,66 @@ _SKIP_TEAMS = frozenset({"外部媒体", "内容中心·数据聚合", "其他",
 # 沟通、例会、名单、工作周报。发表稿、外部媒体、活动档案、视频号、播客不参与。
 _COMPARE_STYPES = frozenset({"T1", "T3", "T4", "T6", "T8", "T10"})
 _DIRECTION_MODEL = "anthropic/claude-opus-5.5"
+_SYNC_BRIEF_MODEL = "anthropic/claude-fable-5.1"
+
+_SYNC_BRIEF_SYSTEM = """你在写一张「海外 CRM × 国内部门」本周对照简报。
+
+目的只有一个：同步信息。
+让读者看完知道——两边各自已经核实到哪一步、哪里一致、哪里只在单边出现。
+不是派工单，不是作战计划，不是催办。
+
+读者看完应能同步认知；要不要跟进、谁去做，由人自己决定，你不要布置。
+
+————————————————
+材料
+————————————————
+【按人材料】= 唯一事实来源。
+海外侧：CRM 判断、下一步、未完成项、已定见面等。
+国内侧：周报/部门事项里写到的那句。
+没有的一侧就写「本期材料未提」，禁止脑补。
+
+不要使用公开网页、融资新闻、履历故事来补关系进展。
+
+状态必须老实：
+- 「判断 / 下一步 / open / 还没做完 / 跟进中 / 保持关注」≠ 已完成
+- 「目前约定 / 待确认」≠ 已锁定
+- 日期、人名、动作只能来自材料
+
+————————————————
+价值标准
+————————————————
+有同步价值才写：至少一侧有具体状态（见面日期、未完成动作、明确判断、部门在盯的事）。
+两侧都空、只有头衔背景 → 整段省略。
+优先写「两边都能对上号」的人；单边有增量也可以写，但要标明另一侧空白。
+
+————————————————
+正文结构（plan，Markdown）
+————————————————
+**本周对照**
+一句话概括：本期值得同步的是哪些线（信息层面，不写「要去完成什么」）。
+
+每人一块：
+
+**人名**
+- 海外：压缩成 1–2 句，保留关键日期与未完成标记；不要堆原文
+- 国内：周报/部门侧对应的一句；没有则「本期材料未提」
+- 对照：一句陈述——一致点、不一致点、或「仅海外有 / 仅国内有」。只描述，不下命令
+
+不要写：国内这周交、交完能推、请思琪补、建议你们、需要去问清、出一页材料。
+不要「整体判断」长散文。
+不要单独写「信息缺口 / 卡点 / 待核实」区块——缺的一侧在该人「对照」里带过即可。
+
+篇幅：全卡 ≤800 字；每人最多 3 行。
+
+————————————————
+输出
+————————————————
+只输出一个 JSON，不要其它文字、不要代码围栏：
+{
+  "title": "一句话：本期同步的是什么（信息，不是任务）",
+  "plan": "按上面骨架的 Markdown（不要信息缺口区块）"
+}
+"""
 
 
 def _direction_call(system: str, user: str, max_tokens: int = 1200, *, retry_thinking: bool = True) -> dict:
@@ -149,6 +209,201 @@ def notify_open_ids() -> list[str]:
     from .presets import PUSH_TEST_OPEN_ID
 
     return [PUSH_TEST_OPEN_ID]
+
+
+# 测试期「通过并发送」也推到这个开发同步群；负责人名单定了后再改。
+_NOTIFY_GROUP_NAME = "Mesh 硅谷版小报开发同步"
+
+
+def notify_chat_ids() -> list[str]:
+    """测试期外发群。可用 MESH_CRM_DEPT_NOTIFY_CHAT_ID 覆盖（逗号分隔）。"""
+    raw = (os.environ.get("MESH_CRM_DEPT_NOTIFY_CHAT_ID") or "").strip()
+    if raw:
+        return [x.strip() for x in raw.split(",") if x.strip()]
+    try:
+        from . import db as dbmod
+
+        con = dbmod.connect()
+        try:
+            row = con.execute(
+                """SELECT chat_id FROM feishu_group_msg_log
+                   WHERE chat_name=? ORDER BY id DESC LIMIT 1""",
+                (_NOTIFY_GROUP_NAME,),
+            ).fetchone()
+        finally:
+            con.close()
+        if row:
+            cid = str(dict(row).get("chat_id") or "").strip()
+            if cid:
+                return [cid]
+    except Exception as exc:
+        _log.warning("notify_chat_ids resolve failed: %s", exc)
+    return []
+
+
+def sync_brief_llm_enabled() -> bool:
+    raw = (os.environ.get("MESH_CRM_DEPT_SYNC_LLM") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def sync_brief_model() -> str:
+    return (os.environ.get("MESH_CRM_DEPT_SYNC_MODEL") or _SYNC_BRIEF_MODEL).strip() or _SYNC_BRIEF_MODEL
+
+
+def _sources_for_team(compare: dict[str, Any], team: str) -> list[dict[str, Any]]:
+    blocks, _, _ = _linked_blocks(compare)
+    picked = [block for block in blocks if block[0] == team]
+    if not picked:
+        return []
+    _, people, companies = picked[0]
+    sources: list[dict[str, Any]] = []
+    for hit in list(people) + list(companies):
+        block = _value_block(hit)
+        if not block:
+            continue
+        sources.append(
+            {
+                "title": block["title"],
+                "dept": block["dept"],
+                "facts": [
+                    {
+                        "kind": fact.get("kind"),
+                        "day": fact.get("day"),
+                        "text": fact.get("text"),
+                    }
+                    for fact in (block.get("facts") or [])
+                ],
+                "urls": list(block.get("urls") or []),
+            }
+        )
+    return sources
+
+
+def _sync_brief_user_prompt(
+    *,
+    team: str,
+    period_label: str,
+    slug: str,
+    sources: list[dict[str, Any]],
+) -> str:
+    lines = [
+        f"部门：{team}",
+        f"期次：{period_label or slug}",
+        "",
+        "任务：写本周对照简报。只同步信息，不派工、不建议谁去做什么。",
+        "纯背景、无状态的人可省略。",
+        "",
+        "【按人材料】",
+    ]
+    if not sources:
+        lines.append("（本期无可用出处）")
+        return "\n".join(lines)
+    for src in sources:
+        lines.append(f"**{src.get('title') or '未命名'}**")
+        dept = str(src.get("dept") or "").strip()
+        lines.append(f"- 国内侧：{dept or '本期材料未提'}")
+        facts = list(src.get("facts") or [])
+        if facts:
+            lines.append("- 海外侧：")
+            for fact in facts:
+                lines.append(
+                    f"  · [{fact.get('kind')}] {fact.get('day')}: {fact.get('text')}"
+                )
+        else:
+            lines.append("- 海外侧：本期材料未提")
+        urls = list(src.get("urls") or [])
+        if urls:
+            lines.append("- 链接：")
+            for url in urls[:3]:
+                lines.append(f"  · {url}")
+        lines.append("")
+    lines.append("说明：kind=open/next/judgment 表示未完成或判断，勿写成已完成。")
+    return "\n".join(lines)
+
+
+def _call_sync_brief_llm(user: str) -> dict[str, Any]:
+    key = (os.environ.get("MESH_LLM_API_KEY") or "").strip()
+    base = (os.environ.get("MESH_LLM_BASE_URL") or "").strip()
+    model = sync_brief_model()
+    if not (key and base and model):
+        return {"error": "llm_not_configured"}
+    from .llm import parse_json
+    from .providers.openai_compat_provider import OpenAICompatProvider
+
+    provider = OpenAICompatProvider()
+    provider.key = key
+    provider.base = base
+    provider.model = model
+    provider.force_disable_thinking = True
+    detail = provider.complete_detail(_SYNC_BRIEF_SYSTEM, user, max_tokens=4500, task="semantic")
+    text = (detail.get("content") or "").strip() or (detail.get("reasoning") or "").strip()
+    if not text:
+        return {"error": "empty"}
+    if "restricted" in text.lower():
+        return {"error": "restricted", "raw": text[:200]}
+    cleaned = (
+        text.replace("\u201c", '\\"')
+        .replace("\u201d", '\\"')
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+    )
+    try:
+        data = parse_json(cleaned)
+    except Exception:
+        try:
+            data = parse_json(text)
+        except Exception as exc:
+            return {"error": f"json:{exc}", "raw": text[:400]}
+    return data if isinstance(data, dict) else {"error": "not_dict", "raw": text[:400]}
+
+
+def _compose_sync_brief_body(title: str, plan: str) -> str:
+    plan = "\n".join(
+        line
+        for line in (plan or "").splitlines()
+        if not re.match(r"^\*\*(信息缺口|卡点|待核实|不确定的地方)\*\*", line.strip())
+    ).strip()
+    title = (title or "").strip()
+    if not (title and plan):
+        return ""
+    return f"{title}\n\n{plan}".strip()
+
+
+def generate_sync_brief(
+    compare: dict[str, Any],
+    *,
+    team: str,
+    slug: str,
+    period_label: str = "",
+) -> str:
+    """生成部门对照简报正文；LLM 失败时回退到规则版 plan 文本。"""
+    fallback = render_plan_text(
+        compare, team=team, slug=slug, period_label=period_label
+    )
+    if not sync_brief_llm_enabled():
+        return fallback
+    sources = _sources_for_team(compare, team)
+    if not sources:
+        return fallback
+    user = _sync_brief_user_prompt(
+        team=team,
+        period_label=period_label,
+        slug=slug,
+        sources=sources,
+    )
+    try:
+        out = _call_sync_brief_llm(user)
+    except Exception as exc:
+        _log.warning("sync brief llm failed team=%s: %s", team, exc)
+        return fallback
+    body = _compose_sync_brief_body(
+        str(out.get("title") or ""),
+        str(out.get("plan") or ""),
+    )
+    if body:
+        return body
+    _log.warning("sync brief empty team=%s err=%s", team, out.get("error"))
+    return fallback
 
 
 def _name_pieces(raw: str) -> list[str]:
@@ -2562,18 +2817,73 @@ def save_review_people(
     }
 
 
-def approve_review(con, slug: str, team: str, *, by: str = "") -> dict[str, Any]:
+def _dispatch_owner_card(*, team: str, slug: str, body: str) -> list[str]:
+    card = render_owner_card(team=team, slug=slug, body=body)
+    targets: list[str] = []
+    owner = owner_open_id(team)
+    if owner:
+        send_feishu_card(open_id=owner, card=card)
+        targets.append(f"open:{owner}")
+    for chat_id in notify_chat_ids():
+        send_feishu_card_to_chat(chat_id=chat_id, card=card)
+        targets.append(f"chat:{chat_id}")
+    return targets
+
+
+def approve_review(
+    con,
+    slug: str,
+    team: str,
+    *,
+    by: str = "",
+    background_send: bool = False,
+) -> dict[str, Any]:
+    """通过审核。background_send=True 时先落库再异步外发，避免飞书卡片回调超时丢回写。"""
     saved = load_review(con, slug, team)
     body = saved.get("body") or ""
     if not body.strip():
         return {"ok": False, "error": "empty"}
     owner = owner_open_id(team)
+    chats = notify_chat_ids()
+    already = str(saved.get("status") or "") == "approved"
+    if already:
+        # 飞书卡 / 修改页各点一次时不重复外发
+        return {
+            "ok": True,
+            "status": "approved",
+            "sent": False,
+            "owner": owner,
+            "chats": chats,
+            "duplicate": True,
+        }
     save_review(con, slug, team, body, "approved", by)
-    sent = False
-    if owner:
-        send_feishu_text(open_id=owner, text=body)
-        sent = True
-    return {"ok": True, "status": "approved", "sent": sent, "owner": owner}
+    if background_send:
+        import threading
+
+        def _bg() -> None:
+            try:
+                _dispatch_owner_card(team=team, slug=slug, body=body)
+            except Exception as exc:
+                _log.warning("approve background send failed team=%s: %s", team, exc)
+
+        threading.Thread(target=_bg, name=f"crm-dept-approve-{slug}-{team}", daemon=True).start()
+        return {
+            "ok": True,
+            "status": "approved",
+            "sent": True,
+            "async": True,
+            "owner": owner,
+            "chats": chats,
+        }
+    targets = _dispatch_owner_card(team=team, slug=slug, body=body)
+    return {
+        "ok": True,
+        "status": "approved",
+        "sent": bool(targets),
+        "owner": owner,
+        "chats": chats,
+        "targets": targets,
+    }
 
 
 def build_review_workspace(con, slug: str, team: str) -> dict[str, Any]:
@@ -2689,8 +2999,114 @@ def save_review(con, slug: str, team: str, body: str, status: str, by: str = "")
 
 
 def owner_open_id(team: str) -> str:
-    """部门负责人还没有名单。没有 open_id 就不外发。"""
-    return ""
+    """部门负责人名单未定前：通过后先发给测试接收人（杜锦涛 / MESH_CRM_DEPT_NOTIFY_OPEN_ID）。"""
+    _ = team
+    ids = notify_open_ids()
+    return str(ids[0]).strip() if ids else ""
+
+
+def _owner_feedback_form(
+    *,
+    slug: str,
+    team: str,
+    feedback_done: str | None = None,
+) -> dict[str, Any]:
+    """外发卡底部：和小纸条一样的备注 + 👍/👎。"""
+    done = (feedback_done or "").strip().lower()
+    if done in ("good", "ok", "up", "bad"):
+        label = "已反馈：👍 有帮助" if done in ("good", "ok", "up") else "已反馈：👎 不准"
+        return {"tag": "markdown", "content": f"**{label}**"}
+
+    def _btn(name: str, label: str, sentiment: str) -> dict[str, Any]:
+        return {
+            "tag": "button",
+            "name": name,
+            "text": {"tag": "plain_text", "content": label},
+            "type": "default",
+            "width": "default",
+            "form_action_type": "submit",
+            "behaviors": [
+                {
+                    "type": "callback",
+                    "value": {
+                        "kind": "feedback",
+                        "sentiment": sentiment,
+                        "card": "crm_dept_sync",
+                        "slug": slug,
+                        "team": team,
+                    },
+                }
+            ],
+        }
+
+    return {
+        "tag": "form",
+        "name": "mesh_feedback",
+        "elements": [
+            {
+                "tag": "input",
+                "name": "q",
+                "required": False,
+                "placeholder": {
+                    "tag": "plain_text",
+                    "content": "可选：这条同步哪里不准，或想补充的",
+                },
+                "width": "fill",
+            },
+            {
+                "tag": "column_set",
+                "flex_mode": "none",
+                "horizontal_spacing": "8px",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [_btn("mesh_fb_good", "👍 有帮助", "good")],
+                    },
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [_btn("mesh_fb_bad", "👎 不准", "bad")],
+                    },
+                ],
+            },
+        ],
+    }
+
+
+def render_owner_card(
+    *,
+    team: str,
+    slug: str,
+    body: str,
+    feedback_done: str | None = None,
+) -> dict[str, Any]:
+    """发给部门（测试期发给你）的对照简报卡：正文 + 小纸条式反馈区。"""
+    intro, chunks = _review_parts(body)
+    elements: list[dict[str, Any]] = []
+    if intro:
+        elements.append({"tag": "markdown", "content": intro})
+    for chunk in chunks:
+        elements.append({"tag": "markdown", "content": chunk})
+    elements.append(
+        {
+            "tag": "markdown",
+            "content": f"[打开这期预览](https://mesh.geekpark.ai/{slug}?preview=1)",
+        }
+    )
+    elements.append(
+        _owner_feedback_form(slug=slug, team=team, feedback_done=feedback_done)
+    )
+    return {
+        "schema": "2.0",
+        "config": {"wide_screen_mode": True, "update_multi": True},
+        "header": {
+            "template": "wathet",
+            "title": {"tag": "plain_text", "content": f"海外对照 · {_team_label(team)}"[:40]},
+            "subtitle": {"tag": "plain_text", "content": "信息同步"},
+        },
+        "body": {"elements": elements},
+    }
 
 
 def render_review_card(
@@ -2722,7 +3138,7 @@ def render_review_card(
         elements.append(
             {
                 "tag": "markdown",
-                "content": "已通过。这个部门还没有负责人，所以没有外发。",
+                "content": "已通过，并已发对照卡到测试接收人与开发同步群。",
             }
         )
         elements.append(_review_button("再改一下", "edit", slug, team))
@@ -2730,7 +3146,7 @@ def render_review_card(
         elements.append(
             {
                 "tag": "markdown",
-                "content": "改字请打开 Mesh 修改页。点通过后才会发给这个部门的负责人。",
+                "content": "改字请打开 Mesh 修改页。点通过后会发对照卡到测试接收人，并同步到开发群。",
             }
         )
         edit = _review_button("打开修改页", "edit", slug, team)
@@ -2746,7 +3162,7 @@ def render_review_card(
                 ],
             }
         )
-    subtitle = "已通过，未外发" if approved else "待审核"
+    subtitle = "已通过，已发测试接收人+群" if approved else "待审核"
     return {
         "schema": "2.0",
         "config": {"wide_screen_mode": True, "update_multi": True},
@@ -2768,6 +3184,27 @@ def _review_response(toast: str, card: dict[str, Any], *, ok: bool = True, level
     }
 
 
+def _review_message_id(event: dict[str, Any]) -> str:
+    ctx = event.get("context") if isinstance(event.get("context"), dict) else {}
+    mid = str(ctx.get("open_message_id") or ctx.get("message_id") or "").strip()
+    if mid:
+        return mid
+    return str(event.get("open_message_id") or event.get("message_id") or "").strip()
+
+
+def _patch_review_card(message_id: str, card: dict[str, Any]) -> None:
+    """回调回写可能被超时丢掉；再用 message patch 强制刷新群里那张卡。"""
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    try:
+        from .agent import feishu_api
+
+        feishu_api.patch_message(message_id=mid, content=card)
+    except Exception as exc:
+        _log.warning("patch review card failed mid=%s: %s", mid[:24], exc)
+
+
 def handle_review_action(event: dict[str, Any], con=None) -> dict[str, Any]:
     """群里的通过 / 修改。没有负责人就不外发。"""
     action = event.get("action") if isinstance(event.get("action"), dict) else {}
@@ -2779,12 +3216,12 @@ def handle_review_action(event: dict[str, Any], con=None) -> dict[str, Any]:
             value = {}
     if not isinstance(value, dict):
         value = {}
-    form = action.get("form_value") if isinstance(action.get("form_value"), dict) else {}
     operator = event.get("operator") if isinstance(event.get("operator"), dict) else {}
     by = str(operator.get("open_id") or "").strip()
     act = str(value.get("act") or "").strip()
     slug = str(value.get("slug") or "").strip()
     team = str(value.get("team") or "").strip()
+    message_id = _review_message_id(event if isinstance(event, dict) else {})
     if not slug or not team:
         return {"toast": {"type": "error", "content": "这张卡缺了部门信息"}, "ok": False, "source": "card_action"}
 
@@ -2807,16 +3244,24 @@ def handle_review_action(event: dict[str, Any], con=None) -> dict[str, Any]:
             card = render_review_card(team=team, slug=slug, body=body, status=status)
             return _review_response("请到 Mesh 修改页改字", card, level="info")
         if act == "approve":
-            owner = owner_open_id(team)
-            save_review(con, slug, team, body, "approved", by)
+            # 外发放到后台，先把本卡回写成「已通过」，避免飞书 3s 超时丢状态。
+            out = approve_review(con, slug, team, by=by, background_send=True)
             if own:
                 con.commit()
-            if owner:
-                send_feishu_text(open_id=owner, text=body)
-                card = render_review_card(team=team, slug=slug, body=body, status="approved")
-                return _review_response("已发给负责人", card)
-            card = render_review_card(team=team, slug=slug, body=body, status="approved")
-            return _review_response("已通过。这个部门还没有负责人，所以没有外发", card, level="info")
+            card = render_review_card(
+                team=team,
+                slug=slug,
+                body=body,
+                status="approved" if out.get("ok") else (saved.get("status") or "draft"),
+            )
+            _patch_review_card(message_id, card)
+            if out.get("duplicate"):
+                return _review_response("已经通过过了，没有再发一条", card, level="info")
+            if out.get("sent"):
+                return _review_response("已通过，对照卡已发测试接收人并同步到群", card)
+            if out.get("ok"):
+                return _review_response("已通过，但没有可发送的接收人/群", card, level="info")
+            return _review_response(str(out.get("error") or "通过失败"), card, ok=False)
         card = render_review_card(team=team, slug=slug, body=body, status=status)
         return _review_response("没有这个操作", card, ok=False)
     finally:
@@ -2945,6 +3390,17 @@ def send_feishu_card(*, open_id: str, card: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def send_feishu_card_to_chat(*, chat_id: str, card: dict[str, Any]) -> dict[str, Any]:
+    from .agent import feishu_api
+
+    return feishu_api.send_message(
+        receive_id=chat_id,
+        receive_id_type="chat_id",
+        msg_type="interactive",
+        content=card,
+    )
+
+
 def _has_signal(compare: dict[str, Any]) -> bool:
     if compare.get("signal_count"):
         return True
@@ -3008,6 +3464,7 @@ def notify_compare(
     period_label: str = "",
     con=None,
 ) -> dict[str, Any]:
+    """新期上线/Preview 后：生成对照简报审核卡，先发群 + 测试接收人。"""
     if not enabled():
         return {"status": "skipped", "reason": "disabled"}
     if not _has_signal(compare):
@@ -3016,52 +3473,70 @@ def notify_compare(
     if con is not None and _notify_state(con, slug) == fingerprint:
         return {"status": "skipped", "reason": "unchanged", "fingerprint": fingerprint}
     blocks, _, _ = _linked_blocks(compare)
-    texts: list[str] = []
-    cards: list[dict] = []
+    review_cards: list[dict[str, Any]] = []
+    teams_sent: list[str] = []
     for team, _, _ in blocks:
-        plan_text = render_plan_text(compare, team=team, slug=slug, period_label=period_label)
-        if not plan_text:
+        body = generate_sync_brief(
+            compare, team=team, slug=slug, period_label=period_label
+        )
+        if not body.strip():
             continue
-        texts.append(plan_text)
-        if card_enabled():
-            plan_card = render_plan_card(compare, team=team, slug=slug, period_label=period_label)
-            if plan_card:
-                cards.append(plan_card)
-    if not texts:
+        if con is not None:
+            try:
+                save_review(con, slug, team, body, "draft")
+            except Exception as exc:
+                _log.warning("save review draft failed team=%s: %s", team, exc)
+        review_cards.append(
+            render_review_card(team=team, slug=slug, body=body, status="draft")
+        )
+        teams_sent.append(team)
+    if not review_cards:
         return {"status": "skipped", "reason": "empty"}
+
     oids = notify_open_ids()
+    chats = notify_chat_ids()
     sent: list[str] = []
     errors: list[str] = []
+
     for oid in oids:
         try:
-            if cards:
-                for plan_card in cards:
-                    send_feishu_card(open_id=oid, card=plan_card)
-            else:
-                for plan_text in texts:
-                    send_feishu_text(open_id=oid, text=plan_text)
-            sent.append(oid)
+            for card in review_cards:
+                send_feishu_card(open_id=oid, card=card)
+            sent.append(f"open:{oid}")
         except Exception as e:
-            _log.warning("crm_dept_notify feishu failed open_id=%s: %s", oid, e)
-            if cards:
-                try:
-                    for plan_text in texts:
-                        send_feishu_text(open_id=oid, text=plan_text)
-                    sent.append(oid)
-                    continue
-                except Exception as e2:
-                    e = e2
-            errors.append(f"{oid}:{str(e)[:120]}")
+            _log.warning("crm_dept_notify feishu open_id failed %s: %s", oid, e)
+            errors.append(f"open:{oid}:{str(e)[:120]}")
+
+    for chat_id in chats:
+        try:
+            for card in review_cards:
+                send_feishu_card_to_chat(chat_id=chat_id, card=card)
+            sent.append(f"chat:{chat_id}")
+        except Exception as e:
+            _log.warning("crm_dept_notify feishu chat failed %s: %s", chat_id, e)
+            errors.append(f"chat:{chat_id}:{str(e)[:120]}")
+
     payload = {
         "recipients": sent,
+        "teams": teams_sent,
         "hit_count": compare.get("hit_count"),
         "signal_count": compare.get("signal_count"),
     }
     if sent and not errors:
         if con is not None:
             _save_fingerprint(con, slug, fingerprint)
+            try:
+                con.commit()
+            except Exception:
+                pass
         return {"status": "sent", **payload}
     if sent and errors:
+        if con is not None and sent:
+            _save_fingerprint(con, slug, fingerprint)
+            try:
+                con.commit()
+            except Exception:
+                pass
         return {"status": "partial", "errors": errors, **payload}
     return {"status": "failed", "errors": errors or ["no_recipients"]}
 

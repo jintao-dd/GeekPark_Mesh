@@ -125,19 +125,26 @@ def test_notify_goes_to_test_open_id(monkeypatch):
     text = mod.render_notify_text(compare, slug="2026-12-03", period_label="12.03")
     assert "编辑部" in text and "韩乾源" in text and "海外联动" in text
 
-    captured = {}
+    captured = []
 
-    def _cap(*, open_id, text):
-        captured["open_id"] = open_id
-        captured["text"] = text
+    def _cap_card(**kw):
+        captured.append(kw)
         return {"ok": True}
 
-    monkeypatch.setattr(mod, "send_feishu_text", _cap)
+    monkeypatch.setenv("MESH_CRM_DEPT_SYNC_LLM", "0")
+    monkeypatch.setattr(mod, "send_feishu_card", _cap_card)
+    monkeypatch.setattr(mod, "send_feishu_card_to_chat", _cap_card)
     monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test_me"])
-    res = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03")
+    monkeypatch.setattr(mod, "notify_chat_ids", lambda: ["oc_test_group"])
+    res = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03", con=con)
     assert res["status"] == "sent"
-    assert captured["open_id"] == "ou_test_me"
-    assert "韩乾源" in captured["text"]
+    assert any(x.get("open_id") == "ou_test_me" for x in captured)
+    assert any(x.get("chat_id") == "oc_test_group" for x in captured)
+    blob = str(captured)
+    assert "韩乾源" in blob
+    assert "通过并发送" in blob
+    draft = mod.load_review(con, "2026-12-03", "编辑部")
+    assert draft.get("status") == "draft" and "韩乾源" in (draft.get("body") or "")
 
 
 def test_run_for_issue_attaches_draft_sidecar(monkeypatch):
@@ -659,10 +666,16 @@ def test_card_keeps_one_dept_sentence_and_splits_next_steps(monkeypatch):
     assert len(beijing) == 1 and beijing[0]["kind"] == "open"
 
 
-def test_review_save_and_approve_without_owner(monkeypatch):
+def test_review_save_and_approve_sends_test_receiver(monkeypatch):
     con = _con()
     sent = []
-    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(kw) or {"ok": True})
+    chats = []
+    monkeypatch.setattr(mod, "send_feishu_card", lambda **kw: sent.append(kw) or {"ok": True})
+    monkeypatch.setattr(
+        mod, "send_feishu_card_to_chat", lambda **kw: chats.append(kw) or {"ok": True}
+    )
+    monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test_receiver"])
+    monkeypatch.setattr(mod, "notify_chat_ids", lambda: ["oc_test_group"])
     body = "给编辑部\n\n**韩乾源**\n原来的话。\n\n**李四**\n另一段。"
     mod.save_review(con, "2026-12-02", "编辑部", body, "draft")
     saved = mod.save_review_people(
@@ -677,13 +690,23 @@ def test_review_save_and_approve_without_owner(monkeypatch):
     assert "改过的话" in stored and "原来的话" not in stored
     card = mod.render_review_card(team="编辑部", slug="2026-12-02", body=stored, status="draft")
     assert "通过并发送" in str(card)
+    assert "开发群" in str(card) or "测试接收人" in str(card)
     assert "open_url" in str(card)
     url = mod.review_page_url("2026-12-02", "编辑部")
     assert "/admin/crm-dept/2026-12-02/review?" in url and "team=" in url
+    owner_card = mod.render_owner_card(team="编辑部", slug="2026-12-02", body=stored)
+    assert "mesh_fb_good" in str(owner_card) and "crm_dept_sync" in str(owner_card)
     approved = mod.approve_review(con, "2026-12-02", "编辑部", by="ou_test")
-    assert approved["ok"] is True and approved["sent"] is False
-    assert sent == []
+    assert approved["ok"] is True and approved["sent"] is True
+    assert approved["owner"] == "ou_test_receiver"
+    assert approved["chats"] == ["oc_test_group"]
+    assert len(sent) == 1 and sent[0]["open_id"] == "ou_test_receiver"
+    assert len(chats) == 1 and chats[0]["chat_id"] == "oc_test_group"
+    assert "改过的话" in str(sent[0]["card"]) and "改过的话" in str(chats[0]["card"])
     assert mod.load_review(con, "2026-12-02", "编辑部")["status"] == "approved"
+    again = mod.approve_review(con, "2026-12-02", "编辑部", by="ou_test")
+    assert again.get("duplicate") is True and again.get("sent") is False
+    assert len(sent) == 1 and len(chats) == 1
 
 
 def test_company_mention_links_the_one_person_in_crm():
@@ -811,8 +834,11 @@ def _sample_compare(sides):
 def test_new_colleague_sends_again_but_whitespace_does_not(monkeypatch):
     con = _con()
     sent = []
-    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(1) or {"ok": True})
+    monkeypatch.setenv("MESH_CRM_DEPT_SYNC_LLM", "0")
+    monkeypatch.setattr(mod, "send_feishu_card", lambda **kw: sent.append(1) or {"ok": True})
+    monkeypatch.setattr(mod, "send_feishu_card_to_chat", lambda **kw: sent.append(1) or {"ok": True})
     monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test"])
+    monkeypatch.setattr(mod, "notify_chat_ids", lambda: [])
     first = mod.notify_compare(_sample_compare(["连冉"]), slug="s", period_label="s", con=con)
     second = mod.notify_compare(_sample_compare(["连冉", "张勇毅"]), slug="s", period_label="s", con=con)
     third = mod.notify_compare(_sample_compare(["张勇毅", "连冉 "]), slug="s", period_label="s", con=con)
@@ -833,8 +859,11 @@ def test_unchanged_compare_does_not_notify_twice(monkeypatch):
            VALUES (1,1,'编辑部','["韩乾源"]','见了韩乾源','weekly',0)"""
     )
     sent = []
-    monkeypatch.setattr(mod, "send_feishu_text", lambda **kw: sent.append(kw["text"]) or {"ok": True})
+    monkeypatch.setenv("MESH_CRM_DEPT_SYNC_LLM", "0")
+    monkeypatch.setattr(mod, "send_feishu_card", lambda **kw: sent.append(kw) or {"ok": True})
+    monkeypatch.setattr(mod, "send_feishu_card_to_chat", lambda **kw: sent.append(kw) or {"ok": True})
     monkeypatch.setattr(mod, "notify_open_ids", lambda: ["ou_test"])
+    monkeypatch.setattr(mod, "notify_chat_ids", lambda: [])
     compare = mod.compare_issue_items(con, 1)
     first = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03", con=con)
     second = mod.notify_compare(compare, slug="2026-12-03", period_label="12.03", con=con)

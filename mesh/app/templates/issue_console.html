@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ issue.display_date }} · 周报后台</title>
 <link rel="icon" href="/static/assets/mesh_logo.png">
-<link rel="stylesheet" href="/static/console.css?v=busy-cancel-1">
+<link rel="stylesheet" href="/static/console.css?v=upload-queue-2">
 </head>
 <body>
 
@@ -88,8 +88,15 @@
     <h3>拖到这里，或点击选择</h3>
     <p>放入后按<strong>文件名</strong>自动识别团队；<code>内容聚合报告</code> / <code>数据聚合</code> 等混合包归「内容中心·数据聚合」。命名不准时在下方列表里改选即可</p>
     <div class="kinds"><span>文档 docx / pdf / txt / csv / ics</span><span>编辑部请选：沟通记录 / 选题表 / 周例会</span><span>大会/活动复盘选：公司大会</span><span>录音录屏请先转写后再放入</span></div>
-    <div class="rej" id="rej"></div>
   </div>
+  <div class="upload-queue" id="uploadQueue" hidden>
+    <div class="uq-head">
+      <div class="uq-sum" id="uqSum">准备上传</div>
+      <button type="button" class="ghost uq-cancel" id="uqCancel" hidden title="已成功放入的会保留；正在传和还在排队的会停掉">取消还未上传的</button>
+    </div>
+    <ul class="uq-list" id="uqList"></ul>
+  </div>
+  <div class="rej" id="rej"></div>
   </form>
 
   <details class="more" style="margin-top:18px">
@@ -393,6 +400,6 @@ window.MESHADMIN = {
 };
 </script>
 <script src="/static/dialog.js?v=mesh-dlg-2"></script>
-<script src="/static/console.js?v=docx-client-strip-1"></script>
+<script src="/static/console.js?v=upload-queue-2"></script>
 </body>
 </html>

@@ -361,6 +361,7 @@ function clearSourceRowsUi(opts) {
   if (!box.querySelector('.note')) {
     box.insertAdjacentHTML('beforeend', '<div class="note">还没有放入任何材料。</div>');
   }
+  resetUploadQueuePanel();
   // 后端已删条目；同步前端状态，避免仍以为可挖掘/可上线
   A.hasItems = false;
   A.nItems = 0;
@@ -436,91 +437,517 @@ async function stripDocxMediaClient(file) {
   });
 }
 
-async function buildUploadFormData(files) {
-  const fd = new FormData();
-  // 保留表单里非 file 字段（若有）
-  if (upform) {
-    [...upform.querySelectorAll('input,select,textarea')].forEach((el) => {
-      if (!el.name || el.type === 'file') return;
-      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
-      fd.append(el.name, el.value);
-    });
+const UPLOAD_MAX_BYTES = 80 * 1024 * 1024;
+const UPLOAD_TIMEOUT_MS = 180000;
+
+const uqBox = $('#uploadQueue');
+const uqList = $('#uqList');
+const uqSum = $('#uqSum');
+const uqCancelBtn = $('#uqCancel');
+const rejBox = $('#rej');
+
+/** @type {{id:string,file:File,name:string,status:string,msg:string,pct:number,el:HTMLElement|null}[]} */
+let uploadQueue = [];
+let uploadBusy = false;
+let uploadCancelRest = false;
+/** @type {XMLHttpRequest|null} */
+let uploadActiveXhr = null;
+let uploadSeq = 0;
+
+function appendFormExtras(fd) {
+  if (!upform) return;
+  [...upform.querySelectorAll('input,select,textarea')].forEach((el) => {
+    if (!el.name || el.type === 'file') return;
+    if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
+    fd.append(el.name, el.value);
+  });
+}
+
+function httpUploadError(status) {
+  if (status === 413) return '文件过大（网关拒绝）';
+  if (status === 499) return '上传中断（网关超时），可重试或先去掉大图';
+  if (status === 502 || status === 503 || status === 504) return '服务器暂时不可用，请稍后重试';
+  if (status >= 500) return '服务器错误 HTTP ' + status;
+  if (status === 401 || status === 403) return '没有上传权限';
+  return '上传失败 HTTP ' + status;
+}
+
+function setRej(lines) {
+  if (!rejBox) return;
+  const arr = (lines || []).filter(Boolean);
+  if (!arr.length) {
+    rejBox.classList.remove('on');
+    rejBox.innerHTML = '';
+    return;
   }
-  let stripped = 0;
-  for (const f of files) {
-    try {
-      const out = await stripDocxMediaClient(f);
-      if (out !== f) stripped += 1;
-      fd.append('files', out, out.name);
-    } catch (e) {
-      // 去图失败则仍传原文件（服务端会再兜底）
-      fd.append('files', f, f.name);
+  rejBox.classList.add('on');
+  rejBox.innerHTML = arr.map((t) => `<div>${escHtml(t)}</div>`).join('');
+}
+
+function refreshUploadSummary() {
+  if (!uqSum) return;
+  const total = uploadQueue.length;
+  const done = uploadQueue.filter((x) => x.status === 'ok').length;
+  const fail = uploadQueue.filter((x) => x.status === 'fail').length;
+  const cancel = uploadQueue.filter((x) => x.status === 'cancel').length;
+  const run = uploadQueue.some((x) => ['prep', 'up', 'parse'].includes(x.status));
+  const wait = uploadQueue.filter((x) => x.status === 'wait').length;
+  let text = total ? `${done}/${total} 完成` : '准备上传';
+  if (fail) text += ` · ${fail} 失败`;
+  if (cancel) text += ` · ${cancel} 已取消`;
+  if (run) text += wait ? ` · 排队还剩 ${wait} 个` : ' · 正在传当前文件';
+  else if (wait) text += ` · 排队 ${wait}`;
+  uqSum.textContent = text;
+  // 只在还有「排队未传」时显示；全部成功/失败后必须隐藏
+  if (uqCancelBtn) {
+    const showCancel = uploadBusy && wait > 0 && !uploadCancelRest;
+    uqCancelBtn.hidden = !showCancel;
+  }
+}
+
+function resetUploadQueuePanel() {
+  uploadQueue.forEach((x) => { try { x.el && x.el.remove(); } catch (_) {} });
+  uploadQueue = [];
+  if (uqList) uqList.innerHTML = '';
+  if (uqBox) uqBox.hidden = true;
+  if (uqCancelBtn) uqCancelBtn.hidden = true;
+  setRej([]);
+  if (uqSum) uqSum.textContent = '准备上传';
+}
+
+/** 本批结束后：成功项收起；只留失败便于重试。 */
+function pruneFinishedUploadQueue() {
+  if (uploadBusy) return;
+  const keep = [];
+  uploadQueue.forEach((x) => {
+    if (x.status === 'fail') {
+      keep.push(x);
+      return;
+    }
+    try { x.el && x.el.remove(); } catch (_) {}
+  });
+  uploadQueue = keep;
+  if (!uploadQueue.length) {
+    if (uqBox) uqBox.hidden = true;
+    if (uqCancelBtn) uqCancelBtn.hidden = true;
+  }
+  refreshUploadSummary();
+}
+
+function uploadNameKey(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.(docx|pdf|txt|md|csv|ics|json|html)$/i, '');
+}
+
+/** 下方「已放入」里移除一条后，同步去掉队列里对应的成功项。 */
+function syncUploadQueueAfterSourceRemoved(row) {
+  if (uploadBusy) return;
+  const title = (row && row.querySelector && row.querySelector('.nm b')
+    ? row.querySelector('.nm b').textContent
+    : '') || '';
+  const key = uploadNameKey(title);
+  const nLeft = document.querySelectorAll('#frows .frow').length;
+  if (nLeft === 0) {
+    resetUploadQueuePanel();
+    return;
+  }
+  if (!key) {
+    refreshUploadSummary();
+    return;
+  }
+  uploadQueue = uploadQueue.filter((x) => {
+    const same = uploadNameKey(x.name) === key
+      || uploadNameKey(x.name).includes(key)
+      || key.includes(uploadNameKey(x.name));
+    if (same && (x.status === 'ok' || x.status === 'cancel')) {
+      try { x.el && x.el.remove(); } catch (_) {}
+      return false;
+    }
+    return true;
+  });
+  if (!uploadQueue.length && uqBox) uqBox.hidden = true;
+  refreshUploadSummary();
+}
+
+function paintUploadItem(item) {
+  if (!item.el) return;
+  item.el.className = 'uq-item is-' + ({
+    wait: 'wait',
+    prep: 'run',
+    up: 'run',
+    parse: 'run',
+    ok: 'ok',
+    fail: 'fail',
+    cancel: 'cancel',
+  }[item.status] || 'wait');
+  const st = item.el.querySelector('.uq-st');
+  const meta = item.el.querySelector('.uq-meta');
+  const bar = item.el.querySelector('.uq-bar');
+  const barI = bar && bar.querySelector('i');
+  const acts = item.el.querySelector('.uq-acts');
+  const labels = {
+    wait: '等待',
+    prep: '准备中…',
+    up: item.pct > 0 ? `上传中 ${item.pct}%` : '上传中…',
+    parse: '解析入库中…',
+    ok: '成功',
+    fail: '失败',
+    cancel: '已取消',
+  };
+  if (st) st.textContent = labels[item.status] || item.status;
+  if (meta) {
+    meta.textContent = item.msg || '';
+    meta.hidden = !item.msg;
+  }
+  if (bar && barI) {
+    const showBar = item.status === 'up' || item.status === 'parse' || item.status === 'prep';
+    bar.hidden = !showBar;
+    if (item.status === 'up' && item.pct > 0) {
+      bar.classList.remove('is-indeterminate');
+      barI.style.width = Math.max(2, Math.min(100, item.pct)) + '%';
+    } else if (showBar) {
+      bar.classList.add('is-indeterminate');
+      barI.style.width = '';
     }
   }
-  return { fd, stripped };
+  if (acts) {
+    acts.innerHTML = '';
+    if (item.status === 'fail') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '重试';
+      btn.addEventListener('click', () => retryUploadItem(item.id));
+      acts.appendChild(btn);
+    }
+  }
+  refreshUploadSummary();
 }
+
+function ensureUploadQueueVisible() {
+  if (uqBox) uqBox.hidden = false;
+}
+
+function addUploadItems(files) {
+  ensureUploadQueueVisible();
+  const added = [];
+  for (const file of files) {
+    const id = 'uq-' + (++uploadSeq);
+    const li = document.createElement('li');
+    li.className = 'uq-item is-wait';
+    li.dataset.uqId = id;
+    li.innerHTML = `
+      <div class="uq-name" title="${escHtml(file.name)}">${escHtml(file.name)}</div>
+      <div class="uq-st">等待</div>
+      <div class="uq-acts"></div>
+      <div class="uq-bar is-indeterminate" hidden><i></i></div>
+      <div class="uq-meta" hidden></div>`;
+    if (uqList) uqList.appendChild(li);
+    const item = {
+      id,
+      file,
+      name: file.name || '未命名',
+      status: 'wait',
+      msg: '',
+      pct: 0,
+      el: li,
+    };
+    uploadQueue.push(item);
+    added.push(item);
+  }
+  refreshUploadSummary();
+  return added;
+}
+
+/** 带进度回调的单文件上传 */
+function uploadOneFile(file, { onProgress, onParse } = {}) {
+  return new Promise((resolve) => {
+    const fd = new FormData();
+    appendFormExtras(fd);
+    fd.append('files', file, file.name);
+    const xhr = new XMLHttpRequest();
+    uploadActiveXhr = xhr;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (uploadActiveXhr === xhr) uploadActiveXhr = null;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { xhr.abort(); } catch (_) {}
+      finish({ ok: false, error: '超时（超过 180 秒），可重试', timeout: true });
+    }, UPLOAD_TIMEOUT_MS);
+
+    xhr.open('POST', upform.action);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('X-Mesh-Ajax', '1');
+    xhr.upload.onprogress = (ev) => {
+      if (!onProgress) return;
+      if (!ev.lengthComputable) {
+        onProgress(-1);
+        return;
+      }
+      onProgress(Math.round((ev.loaded / Math.max(1, ev.total)) * 100));
+    };
+    xhr.upload.onload = () => {
+      if (onProgress) onProgress(100);
+      if (onParse) onParse();
+    };
+    xhr.onabort = () => finish({ ok: false, error: '已取消', aborted: true });
+    xhr.onerror = () => finish({ ok: false, error: '网络错误，请检查连接后重试' });
+    xhr.onload = () => {
+      let j = null;
+      try { j = JSON.parse(xhr.responseText || ''); } catch (_) {}
+      const status = xhr.status;
+      if (status < 200 || status >= 300) {
+        const detail = (j && j.errors && j.errors[0] && j.errors[0].error)
+          || (j && j.error)
+          || httpUploadError(status);
+        finish({ ok: false, error: String(detail), status, json: j });
+        return;
+      }
+      if (!j || !j.ok) {
+        const detail = (j && j.errors && j.errors[0] && j.errors[0].error)
+          || (j && j.error === 'empty' ? '没有读到有效文件' : (j && j.error))
+          || '上传未成功';
+        finish({ ok: false, error: String(detail), json: j, status });
+        return;
+      }
+      finish({ ok: true, json: j, status });
+    };
+    xhr.send(fd);
+  });
+}
+
+async function processUploadItem(item) {
+  if (!item || item.status === 'ok') return;
+  if (uploadCancelRest) {
+    item.status = 'cancel';
+    item.msg = '已取消';
+    paintUploadItem(item);
+    return;
+  }
+  const raw = item.file;
+  if (!raw || !(raw.size > 0)) {
+    item.status = 'fail';
+    item.msg = '空文件';
+    paintUploadItem(item);
+    return;
+  }
+  if (raw.size > UPLOAD_MAX_BYTES) {
+    item.status = 'fail';
+    item.msg = `超过 80MB（${Math.round(raw.size / 1024 / 1024)}MB），请压缩或拆分后重试`;
+    paintUploadItem(item);
+    return;
+  }
+
+  item.status = 'prep';
+  item.msg = /\.docx$/i.test(raw.name || '') && raw.size >= 1.5 * 1024 * 1024
+    ? '正在去掉内嵌图…'
+    : '准备中…';
+  item.pct = 0;
+  paintUploadItem(item);
+
+  let file = raw;
+  let stripped = false;
+  try {
+    const out = await stripDocxMediaClient(raw);
+    if (out !== raw) {
+      stripped = true;
+      file = out;
+      item.msg = '已去掉内嵌图，开始上传…';
+      paintUploadItem(item);
+    }
+  } catch (_) {
+    file = raw;
+  }
+
+  if (uploadCancelRest) {
+    item.status = 'cancel';
+    item.msg = '已取消';
+    paintUploadItem(item);
+    return;
+  }
+
+  item.status = 'up';
+  item.msg = stripped ? '已去图，上传中…' : '';
+  item.pct = 0;
+  paintUploadItem(item);
+
+  const result = await uploadOneFile(file, {
+    onProgress: (pct) => {
+      if (item.status !== 'up' && item.status !== 'parse') return;
+      item.status = 'up';
+      item.pct = pct < 0 ? 0 : pct;
+      paintUploadItem(item);
+    },
+    onParse: () => {
+      item.status = 'parse';
+      item.pct = 100;
+      item.msg = '服务端解析入库中…';
+      paintUploadItem(item);
+    },
+  });
+
+  if (result.aborted) {
+    item.status = 'cancel';
+    item.msg = '已取消';
+    paintUploadItem(item);
+    return;
+  }
+  if (!result.ok) {
+    item.status = 'fail';
+    item.msg = result.error || '上传失败';
+    paintUploadItem(item);
+    return;
+  }
+  const j = result.json || {};
+  if (j.partial && j.errors && j.errors.length && !(j.sources || []).length) {
+    item.status = 'fail';
+    item.msg = j.errors[0].error || '没有读到有效内容';
+    paintUploadItem(item);
+    return;
+  }
+  item.status = 'ok';
+  item.msg = stripped ? '已放入（上传前已去图）' : '';
+  item.pct = 100;
+  paintUploadItem(item);
+  if (j.sources && j.sources.length) {
+    prependSources(j.sources);
+    A.sourcesDirty = true;
+  }
+}
+
+async function drainUploadQueue() {
+  if (uploadBusy) return;
+  uploadBusy = true;
+  uploadCancelRest = false;
+  drop && drop.classList.add('busy', 'uploading');
+  const h = $('#drop h3');
+  if (h) h.textContent = '正在逐个放入文件…';
+  refreshUploadSummary();
+
+  try {
+    while (true) {
+      const next = uploadQueue.find((x) => x.status === 'wait');
+      if (!next) break;
+      if (uploadCancelRest) {
+        uploadQueue.filter((x) => x.status === 'wait').forEach((x) => {
+          x.status = 'cancel';
+          x.msg = '已取消';
+          paintUploadItem(x);
+        });
+        break;
+      }
+      if (h) h.textContent = `正在放入：${next.name}`;
+      refreshUploadSummary();
+      await processUploadItem(next);
+    }
+  } finally {
+    uploadBusy = false;
+    uploadActiveXhr = null;
+    if (h) h.textContent = DROP_IDLE;
+    drop && drop.classList.remove('busy', 'uploading');
+    const ok = uploadQueue.filter((x) => x.status === 'ok').length;
+    const fail = uploadQueue.filter((x) => x.status === 'fail').length;
+    const cancel = uploadQueue.filter((x) => x.status === 'cancel').length;
+    const failMsgs = uploadQueue
+      .filter((x) => x.status === 'fail')
+      .map((x) => `${x.name}：${x.msg || '失败'}`);
+    setRej(failMsgs.slice(0, 8));
+    if (ok && !fail && !cancel) toast(`已放入 ${ok} 个来源，类型与团队已自动识别`);
+    else if (ok || fail || cancel) {
+      let msg = `完成：成功 ${ok}`;
+      if (fail) msg += ` · 失败 ${fail}`;
+      if (cancel) msg += ` · 取消 ${cancel}`;
+      toast(msg, fail ? 7000 : 4000);
+    }
+    // 全部成功则收起进度条；有失败则留下失败行方便重试
+    if (!fail) pruneFinishedUploadQueue();
+    else refreshUploadSummary();
+  }
+}
+
+function enqueueFiles(fileList) {
+  if (!A.canWrite) return;
+  if (!upform) return;
+  const files = [...(fileList || [])].filter(Boolean);
+  if (!files.length) return;
+  if (uploadBusy) {
+    toast('正在上传中，请等本批结束后再拖入', 4000);
+    return;
+  }
+  setRej([]);
+  addUploadItems(files);
+  drainUploadQueue();
+}
+
+async function retryUploadItem(id) {
+  const item = uploadQueue.find((x) => x.id === id);
+  if (!item || item.status !== 'fail') return;
+  if (uploadBusy) {
+    item.status = 'wait';
+    item.msg = '将在本批结束后重试';
+    item.pct = 0;
+    paintUploadItem(item);
+    return;
+  }
+  item.status = 'wait';
+  item.msg = '';
+  item.pct = 0;
+  paintUploadItem(item);
+  setRej([]);
+  drainUploadQueue();
+}
+
+function cancelUploadRest() {
+  if (!uploadBusy) return;
+  const waiting = uploadQueue.filter((x) => x.status === 'wait').length;
+  if (!waiting) {
+    toast('没有还在排队的文件', 2500);
+    refreshUploadSummary();
+    return;
+  }
+  uploadCancelRest = true;
+  // 只取消排队中的；当前正在传的这一份继续传完（避免半截入库）
+  uploadQueue.filter((x) => x.status === 'wait').forEach((x) => {
+    x.status = 'cancel';
+    x.msg = '已取消（未上传）';
+    paintUploadItem(x);
+  });
+  refreshUploadSummary();
+  toast(`已取消 ${waiting} 个还未上传的文件；当前这份会传完`, 4000);
+}
+
+if (uqCancelBtn) uqCancelBtn.addEventListener('click', cancelUploadRest);
 
 async function submitUpload() {
   if (!A.canWrite) return;
-  if (!upform || !fi || !fi.files || !fi.files.length) return;
-  if (drop && drop.classList.contains('uploading')) return;
-  const h = $('#drop h3');
+  if (!fi || !fi.files || !fi.files.length) return;
   const files = [...fi.files];
-  const nFiles = files.length;
-  if (h) h.textContent = `正在准备 ${nFiles} 个文件…`;
-  drop && drop.classList.add('busy', 'uploading');
-  try {
-    const { fd, stripped } = await buildUploadFormData(files);
-    if (stripped && h) h.textContent = `已去掉图片，正在上传 ${nFiles} 个文件…`;
-    else if (h) h.textContent = `正在放入 ${nFiles} 个文件…`;
-    const r = await fetch(upform.action, {
-      method: 'POST',
-      body: fd,
-      headers: { Accept: 'application/json', 'X-Mesh-Ajax': '1' },
-      credentials: 'same-origin',
-    });
-    let j = null;
-    try { j = await r.json(); } catch (_) {}
-    if (!r.ok || !j || !j.ok) {
-      const detail = (j && j.errors && j.errors[0] && j.errors[0].error) || '';
-      const err = (j && j.error === 'empty')
-        ? (detail || '没有读到有效文件')
-        : ((j && j.error) || detail || ('上传失败 HTTP ' + r.status));
-      toast(err, 6000);
-      return;
-    }
-    prependSources(j.sources || []);
-    A.sourcesDirty = true; // 新增素材后需重挖，避免「生成预览」误跳过挖掘
-    let msg = `已放入 ${j.saved} 个来源，类型与团队已自动识别`;
-    if (stripped) msg += `（上传前已去掉 ${stripped} 个文档的内嵌图）`;
-    if (j.partial && j.errors && j.errors.length) {
-      msg += `；${j.errors.length} 个跳过（${(j.errors[0].error || '').slice(0, 40)}）`;
-    }
-    toast(msg, j.partial || stripped ? 6000 : 3000);
-  } catch (e) {
-    toast('上传失败：' + (e.message || e));
-  } finally {
-    if (h) h.textContent = DROP_IDLE;
-    drop && drop.classList.remove('busy', 'uploading');
-    try { fi.value = ''; } catch (_) {}
-  }
+  try { fi.value = ''; } catch (_) {}
+  enqueueFiles(files);
 }
 
 if (drop && fi) {
-  drop.onclick = e => { if (e.target.closest('.rej') || e.target === fi) return; fi.click(); };
+  drop.onclick = e => {
+    if (e.target.closest('.rej') || e.target.closest('.upload-queue') || e.target === fi) return;
+    if (uploadBusy) {
+      toast('正在上传中，请稍候或点「取消剩余」', 3000);
+      return;
+    }
+    fi.click();
+  };
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', e => {
     e.preventDefault(); drop.classList.remove('over');
     if (!e.dataTransfer.files.length) return;
-    try {
-      const dt = new DataTransfer();
-      [...e.dataTransfer.files].forEach(f => dt.items.add(f));
-      fi.files = dt.files;
-    } catch (_) {
-      fi.files = e.dataTransfer.files;
-    }
-    submitUpload();
+    enqueueFiles([...e.dataTransfer.files]);
   });
   fi.addEventListener('change', () => { if (fi.files.length) submitUpload(); });
 }
@@ -889,7 +1316,10 @@ function bindMeshConfirms(root) {
             return;
           }
           const row = form.closest('.frow');
-          if (row) row.remove();
+          if (row) {
+            syncUploadQueueAfterSourceRemoved(row);
+            row.remove();
+          }
           refreshSourceCount();
           A.sourcesDirty = true;
           if (btn) btn.disabled = false;

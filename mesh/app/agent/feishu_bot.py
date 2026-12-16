@@ -1631,6 +1631,8 @@ def _parse_card_action(event: dict[str, Any]) -> dict[str, Any] | None:
         "text": q,
         "turn_id": turn_id or None,
         "card_kind": card_kind,
+        "slug": str(value.get("slug") or "").strip(),
+        "team": str(value.get("team") or "").strip(),
         "feishu_open_id": open_id,
         "display": display,
         "inherit_chrome": inherit_chrome,
@@ -1679,6 +1681,29 @@ def _feedback_card_response(
         return None
 
 
+def _crm_dept_sync_feedback_card(
+    *,
+    slug: str,
+    team: str,
+    sentiment: str,
+) -> dict[str, Any] | None:
+    """海外对照外发卡：反馈后锁住 👍/👎。"""
+    if not (slug and team):
+        return None
+    from .. import db as dbmod
+    from ..crm_dept_notify import load_review, render_owner_card
+
+    done = "good" if str(sentiment or "").lower() in ("good", "ok", "up") else "bad"
+    con = dbmod.connect()
+    try:
+        body = str(load_review(con, slug, team).get("body") or "")
+    finally:
+        con.close()
+    if not body.strip():
+        return None
+    return render_owner_card(team=team, slug=slug, body=body, feedback_done=done)
+
+
 def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
     """卡片 👍/👎 反馈：落库，不跑 Ask；成功后回写锁态卡。"""
     from .. import db as dbmod
@@ -1696,9 +1721,15 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
     mid = str(payload.get("inbound_message_id") or "").strip()
     dedup_key = f"card_fb:{mid}:{turn_id or ''}:{sentiment}:{note[:40]}"
     thanks = "感谢认可 👍" if sentiment == "good" else "已收到反馈，我们会留意"
-    # 小纸条推送常无 qa_log 正文；勿拿最近 Ask turn 盖掉原文。仅 Mesh 答卡回写锁态。
+    # 小纸条 / 海外对照推送常无 qa_log 正文；勿拿最近 Ask turn 盖掉原文。仅 Mesh 答卡回写锁态。
     locked = None
-    if card_kind != "sv_note":
+    if card_kind == "crm_dept_sync":
+        locked = _crm_dept_sync_feedback_card(
+            slug=str(payload.get("slug") or ""),
+            team=str(payload.get("team") or ""),
+            sentiment=sentiment,
+        )
+    elif card_kind != "sv_note":
         locked = _feedback_card_response(
             turn_id=turn_id, sentiment=sentiment, card_kind=card_kind
         )
@@ -1713,37 +1744,46 @@ def _handle_card_feedback(payload: dict[str, Any]) -> dict[str, Any]:
         if locked:
             out_dup["card"] = {"type": "raw", "data": locked}
         return out_dup
-    con = dbmod.connect()
-    try:
-        out = qa_log.apply_card_feedback(
-            con,
-            open_id=open_id,
-            turn_id=turn_id,
-            note=note,
-            by=open_id,
-            sentiment=sentiment,
-        )
-        con.commit()
-    except Exception as e:
-        log.warning("card feedback persist failed: %s", e)
+    out: dict[str, Any] = {"ok": True, "turn_id": turn_id}
+    if card_kind not in ("sv_note", "crm_dept_sync"):
+        con = dbmod.connect()
         try:
-            con.rollback()
-        except Exception:
-            pass
-        return {
-            "toast": {"type": "error", "content": "反馈没记下，请稍后重试"},
-            "ok": False,
-            "reason": "feedback_persist_failed",
-            "source": "card_action",
-        }
-    finally:
-        con.close()
-    # 落库后若第一次没拿到正文，再用落库 turn_id 重建一次（仅 Mesh 答卡）
-    if not locked and card_kind != "sv_note":
-        locked = _feedback_card_response(
-            turn_id=int(out.get("turn_id") or 0) or turn_id,
-            sentiment=sentiment,
-            card_kind=card_kind,
+            out = qa_log.apply_card_feedback(
+                con,
+                open_id=open_id,
+                turn_id=turn_id,
+                note=note,
+                by=open_id,
+                sentiment=sentiment,
+            )
+            con.commit()
+        except Exception as e:
+            log.warning("card feedback persist failed: %s", e)
+            try:
+                con.rollback()
+            except Exception:
+                pass
+            return {
+                "toast": {"type": "error", "content": "反馈没记下，请稍后重试"},
+                "ok": False,
+                "reason": "feedback_persist_failed",
+                "source": "card_action",
+            }
+        finally:
+            con.close()
+        # 落库后若第一次没拿到正文，再用落库 turn_id 重建一次（仅 Mesh 答卡）
+        if not locked:
+            locked = _feedback_card_response(
+                turn_id=int(out.get("turn_id") or 0) or turn_id,
+                sentiment=sentiment,
+                card_kind=card_kind,
+            )
+    elif note:
+        _elog(
+            "crm/sv feedback note card=%s slug=%s note=%s",
+            card_kind,
+            payload.get("slug") or "",
+            note[:80],
         )
     _elog(
         "card feedback ok=%s turn_id=%s sentiment=%s note=%s locked=%s",

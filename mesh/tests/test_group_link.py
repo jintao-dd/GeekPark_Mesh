@@ -789,3 +789,297 @@ def test_deliver_replies_once(monkeypatch):
     assert "Prometheus" in sent[0][1]
     assert "对上了 CRM" not in sent[0][1]
     assert second["reason"] == "already"
+
+
+def test_review_keeps_every_chat_and_does_not_send(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute(
+        """CREATE TABLE feishu_group_msg_log(
+             id INTEGER PRIMARY KEY, chat_name TEXT, speaker_name TEXT,
+             speaker_type TEXT, msg_type TEXT, text TEXT,
+             msg_create_time TEXT, created_at TEXT
+           )"""
+    )
+    rows = [
+        (1, "甲群", "甲", "user", "text", "找做机器人的人", "", "2026-11-26 10:00:00"),
+        (2, "甲群", "甲", "user", "text", "还有传感器的", "", "2026-11-26 10:01:00"),
+        (3, "乙群", "乙", "user", "image", "", "", "2026-11-27 09:00:00"),
+        (4, "丙群", "丙", "user", "text", "太早了", "", "2026-11-24 23:00:00"),
+    ]
+    con.executemany(
+        """INSERT INTO feishu_group_msg_log(
+             id, chat_name, speaker_name, speaker_type, msg_type, text,
+             msg_create_time, created_at
+           ) VALUES (?,?,?,?,?,?,?,?)""",
+        rows,
+    )
+    group_link.ensure_tables(con)
+    con.execute(
+        """INSERT INTO group_link_judgments(
+             log_id, chat_id, chat_name, speaker_open_id, speaker_name,
+             kind, quote, surface, conditions_json, context_note,
+             status, reason, created_at
+           ) VALUES (1,'','甲群','','甲','seek','找做机器人的人','','[]','','matched','','2026-11-26 10:00:01')"""
+    )
+    sent = []
+    monkeypatch.setattr(group_link, "_send_reply", lambda *a, **k: sent.append(a))
+    snap = group_link.review_snapshot(
+        con,
+        now=datetime(2026, 11, 27, 14, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
+    )
+    assert snap["groups"] == 2
+    assert snap["n"] == 3
+    assert snap["people"] == 2
+    names = [chat["name"] for chat in snap["chats"]]
+    assert names == ["甲群", "乙群"]
+    jia = snap["chats"][0]
+    assert jia["runs"][0]["speaker"] == "甲"
+    assert len(jia["runs"][0]["messages"]) == 2
+    assert jia["runs"][0]["messages"][0]["mark"] == "找人"
+    assert snap["chats"][1]["runs"][0]["messages"][0]["body"] == "图片"
+    assert snap["chats"][1]["runs"][0]["messages"][0]["quiet"] is True
+    assert sent == []
+    assert snap["follows"] == []
+    assert snap["item_hits"] == []
+
+
+def _follow_con():
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute(
+        """CREATE TABLE feishu_group_msg_log(
+             id INTEGER PRIMARY KEY, message_id TEXT, chat_name TEXT, text TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_people(
+             notion_id TEXT PRIMARY KEY, display_name TEXT, aliases TEXT, headline TEXT,
+             sector TEXT, location TEXT, company_names TEXT,
+             last_touched TEXT, interaction_count TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_companies(
+             notion_id TEXT PRIMARY KEY, name TEXT, aliases TEXT,
+             one_liner TEXT, sector TEXT, stage TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_interactions(
+             notion_id TEXT PRIMARY KEY, people_names TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE crm_field_changes(
+             id INTEGER PRIMARY KEY, entity_kind TEXT, notion_id TEXT,
+             record_name TEXT, field TEXT, old_value TEXT, new_value TEXT,
+             change_type TEXT, source_edited_at TEXT, created_at TEXT
+           )"""
+    )
+    con.execute(
+        """CREATE TABLE item_facts(
+             item_id INTEGER, issue_slug TEXT, primary_name TEXT, owner_team TEXT,
+             text_snippet TEXT, entities_json TEXT
+           )"""
+    )
+    group_link.ensure_tables(con)
+    return con
+
+
+def test_crm_change_replies_to_open_demand_and_records_item(monkeypatch):
+    con = _follow_con()
+    con.execute(
+        "INSERT INTO feishu_group_msg_log(id, message_id, chat_name, text) VALUES (1,'om_1','同步','软件')"
+    )
+    con.execute(
+        """INSERT INTO group_link_demands(
+             log_id, chat_id, speaker_open_id, speaker_name,
+             conditions_json, quote, expires_at, created_at
+           ) VALUES (1,'oc','ou','杜','["软件相关的"]','软件相关的','2099-01-01 00:00:00','2026-11-27 10:00:00')"""
+    )
+    con.execute(
+        """INSERT INTO crm_people(
+             notion_id, display_name, aliases, headline, sector, location, company_names
+           ) VALUES ('p1','Ada','','','软件','','')"""
+    )
+    con.execute(
+        """INSERT INTO item_facts(item_id, issue_slug, primary_name, owner_team, text_snippet, entities_json)
+           VALUES (9,'2026-11-25','Ada','编辑部','','[]')"""
+    )
+    con.execute(
+        """INSERT INTO crm_field_changes(
+             id, entity_kind, notion_id, record_name, field, old_value, new_value, change_type, created_at
+           ) VALUES (5,'people','p1','Ada','sector','','软件','update','2026-11-27 12:00:00')"""
+    )
+    sent = []
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: True)
+
+    def _reply(**kwargs):
+        sent.append(kwargs)
+
+    monkeypatch.setattr("app.agent.feishu_api.reply_message", _reply)
+    first = group_link.follow_crm_changes(con, after_id=4)
+    assert first["demands"] == 1
+    assert first["items"] == 1
+    assert first["sent"] == 1
+    assert sent[0]["message_id"] == "om_1"
+    assert "Ada" in sent[0]["content"]["text"]
+    assert "测试记录" in sent[0]["content"]["text"]
+    assert sent[0]["uuid"].startswith("glink-d-")
+    item = con.execute("SELECT owner_team, crm_name FROM group_link_item_candidates").fetchone()
+    assert item["owner_team"] == "编辑部"
+    assert item["crm_name"] == "Ada"
+    second = group_link.follow_crm_changes(con, after_id=4)
+    assert second["demands"] == 0
+    assert second["items"] == 0
+    assert second["sent"] == 0
+    assert len(sent) == 1
+
+
+def test_follow_ignores_unrelated_change_expired_demand_and_short_name(monkeypatch):
+    con = _follow_con()
+    con.execute(
+        """INSERT INTO group_link_demands(
+             log_id, chat_id, speaker_open_id, speaker_name,
+             conditions_json, quote, expires_at, created_at
+           ) VALUES (1,'oc','ou','杜','["软件"]','软件','2020-01-01 00:00:00','2020-01-01 00:00:00')"""
+    )
+    con.execute(
+        """INSERT INTO crm_people(
+             notion_id, display_name, sector
+           ) VALUES ('p1','Ada','软件'), ('p2','AI','models')"""
+    )
+    con.execute(
+        """INSERT INTO item_facts(item_id, issue_slug, primary_name, owner_team, text_snippet, entities_json)
+           VALUES (3,'s','Other','编辑部','available now','[]')"""
+    )
+    con.execute(
+        """INSERT INTO crm_field_changes(
+             id, entity_kind, notion_id, field, change_type, created_at
+           ) VALUES
+           (1,'people','p1','email','update','2026-11-27 12:00:00'),
+           (2,'people','p2','display_name','update','2026-11-27 12:01:00')"""
+    )
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: True)
+    out = group_link.follow_crm_changes(con, after_id=0)
+    assert out["demands"] == 0
+    assert out["items"] == 0
+    assert con.execute("SELECT COUNT(*) AS c FROM group_link_item_candidates").fetchone()["c"] == 0
+
+
+def test_follow_holds_reply_when_echo_off(monkeypatch):
+    con = _follow_con()
+    con.execute(
+        "INSERT INTO feishu_group_msg_log(id, message_id, chat_name, text) VALUES (1,'om_1','同步','软件')"
+    )
+    con.execute(
+        """INSERT INTO group_link_demands(
+             log_id, chat_id, speaker_open_id, speaker_name,
+             conditions_json, quote, expires_at, created_at
+           ) VALUES (1,'oc','ou','杜','["软件"]','软件','2099-01-01 00:00:00','2026-11-27 10:00:00')"""
+    )
+    con.execute(
+        "INSERT INTO crm_people(notion_id, display_name, sector) VALUES ('p1','Ada','软件')"
+    )
+    con.execute(
+        """INSERT INTO crm_field_changes(
+             id, entity_kind, notion_id, field, change_type, created_at
+           ) VALUES (1,'people','p1','sector','update','2026-11-27 12:00:00')"""
+    )
+    sent = []
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: False)
+    monkeypatch.setattr("app.agent.feishu_api.reply_message", lambda **k: sent.append(k))
+    out = group_link.follow_crm_changes(con, after_id=0)
+    assert out["demands"] == 1
+    assert out["sent"] == 0
+    assert sent == []
+    delivery = con.execute("SELECT delivery FROM group_link_demand_follows").fetchone()["delivery"]
+    assert delivery == "held"
+
+
+def test_publish_cross_records_name_and_company_demand_once(monkeypatch):
+    con = _follow_con()
+    con.execute("CREATE TABLE issues(id INTEGER PRIMARY KEY, slug TEXT)")
+    con.execute(
+        """CREATE TABLE items(
+             id INTEGER PRIMARY KEY, issue_id INTEGER, text TEXT, raw_snippet TEXT,
+             entities TEXT, owner_team TEXT, team TEXT, blocked INTEGER, merged_into INTEGER
+           )"""
+    )
+    con.execute("INSERT INTO issues(id, slug) VALUES (7,'2026-11-25')")
+    con.execute(
+        """INSERT INTO items(id, issue_id, text, entities, owner_team, blocked)
+           VALUES
+           (1, 7, '这周见了 Ada Lee', '["Ada Lee"]', '硅谷', 0),
+           (2, 7, '编辑部正在了解 AI 领域相关的公司', '[]', '编辑部', 0),
+           (3, 7, '活动报道里提到了 AI 硬件', '[]', '编辑部', 0)"""
+    )
+    con.execute(
+        """INSERT INTO crm_people(notion_id, display_name, sector)
+           VALUES ('p1','Ada Lee','')"""
+    )
+    con.execute(
+        """INSERT INTO crm_companies(notion_id, name, aliases, one_liner, sector, stage)
+           VALUES ('c1','Nex','','','AI','')"""
+    )
+    sent = []
+    monkeypatch.setattr("app.agent.feishu_api.reply_message", lambda **k: sent.append(k))
+
+    def classify(text: str) -> list[str]:
+        if "正在了解" in text:
+            return ["AI"]
+        return []
+
+    first = group_link.cross_published_issue(con, 7, classify=classify)
+    assert first["names"] == 1
+    assert first["demands"] == 1
+    assert first["companies"] == 1
+    rows = con.execute(
+        "SELECT crm_name, owner_team, delivery FROM group_link_item_candidates ORDER BY id"
+    ).fetchall()
+    assert [r["crm_name"] for r in rows] == ["Ada Lee", "Nex"]
+    assert rows[0]["delivery"] == "held"
+    assert rows[1]["owner_team"] == "编辑部"
+    second = group_link.cross_published_issue(con, 7, classify=classify)
+    assert second["names"] == 0
+    assert second["companies"] == 0
+    assert con.execute("SELECT COUNT(*) AS c FROM group_link_item_candidates").fetchone()["c"] == 2
+    assert sent == []
+
+
+def test_later_company_hits_item_demand_without_sending(monkeypatch):
+    con = _follow_con()
+    group_link.ensure_tables(con)
+    con.execute(
+        """INSERT INTO group_link_item_demands(
+             item_id, issue_id, issue_slug, owner_team, conditions_json, quote, created_at
+           ) VALUES (2, 7, '2026-11-25', '编辑部', '["AI"]', '正在了解 AI', '2026-11-27 12:00:00')"""
+    )
+    con.execute(
+        """INSERT INTO crm_companies(notion_id, name, aliases, one_liner, sector, stage)
+           VALUES ('c2','Beta','','','AI','')"""
+    )
+    con.execute(
+        """INSERT INTO crm_field_changes(
+             id, entity_kind, notion_id, field, change_type, created_at
+           ) VALUES (1,'companies','c2','sector','update','2026-11-27 13:00:00')"""
+    )
+    sent = []
+    monkeypatch.setattr(group_link, "echo_enabled", lambda: True)
+    monkeypatch.setattr("app.agent.feishu_api.reply_message", lambda **k: sent.append(k))
+    out = group_link.follow_crm_changes(con, after_id=0)
+    assert out["items"] == 1
+    assert out["sent"] == 0
+    assert sent == []
+    row = con.execute(
+        "SELECT crm_name, owner_team, delivery FROM group_link_item_candidates"
+    ).fetchone()
+    assert row["crm_name"] == "Beta"
+    assert row["owner_team"] == "编辑部"
+    assert row["delivery"] == "held"
+    again = group_link.follow_crm_changes(con, after_id=0)
+    assert again["items"] == 0

@@ -97,8 +97,30 @@ h1 .thin{font-weight:300;color:var(--ink2)}
 .drop p{color:var(--ink3);font-size:14px;margin:0 0 6px}
 .drop .kinds{display:inline-flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
 .drop .kinds span{font-family:var(--mono);font-size:11px;color:var(--ink3);background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 11px}
-.rej{margin:16px auto 0;max-width:520px;font-size:13px;color:var(--warn);background:var(--warn2);border-radius:12px;padding:10px 14px;display:none;text-align:left}
+.rej{margin:16px auto 0;max-width:720px;font-size:13px;color:var(--warn);background:var(--warn2);border-radius:12px;padding:10px 14px;display:none;text-align:left}
 .rej.on{display:block}
+.upload-queue{margin-top:14px;border:1px solid var(--line);border-radius:16px;background:#fff;overflow:hidden}
+.upload-queue[hidden]{display:none!important}
+.uq-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);background:#FAFCF8}
+.uq-sum{font-size:13.5px;color:var(--ink2);font-weight:500}
+.uq-cancel{font-size:13px;padding:4px 10px;flex:none}
+.uq-list{list-style:none;margin:0;padding:0;max-height:280px;overflow:auto}
+.uq-item{display:grid;grid-template-columns:1fr auto;gap:10px 14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);font-size:13px}
+.uq-item:first-child{border-top:0}
+.uq-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.uq-meta{grid-column:1/-1;font-size:12px;color:var(--ink4);line-height:1.45}
+.uq-item.is-wait .uq-st{color:var(--ink4)}
+.uq-item.is-run .uq-st{color:var(--mesh-d)}
+.uq-item.is-ok .uq-st{color:var(--mesh)}
+.uq-item.is-fail .uq-st,.uq-item.is-fail .uq-meta{color:var(--warn)}
+.uq-item.is-cancel .uq-st{color:var(--ink4)}
+.uq-st{font-size:12.5px;white-space:nowrap;flex:none}
+.uq-acts{display:flex;gap:8px;align-items:center}
+.uq-acts button{font:inherit;font-size:12.5px;color:var(--mesh-d);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+.uq-acts button:hover{color:var(--mesh)}
+.uq-bar{grid-column:1/-1;height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.uq-bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#6FA82A,#0AA79F);transition:width .15s linear}
+.uq-bar.is-indeterminate>i{width:32%;animation:dropBar 1.45s cubic-bezier(.45,0,.2,1) infinite}
 .demo{text-align:center;margin-top:18px;font-size:13px;color:var(--ink4)}
 .demo a{color:var(--tiff);text-decoration:none;border-bottom:1px solid transparent}
 .demo a:hover{border-color:var(--tiff)}

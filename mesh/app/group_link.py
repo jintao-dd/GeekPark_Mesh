@@ -7,6 +7,7 @@ import os
 import re
 import threading
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any, Callable
 
 log = logging.getLogger("mesh.group_link")
@@ -109,9 +110,67 @@ def ensure_tables(con) -> None:
           expires_at TEXT, created_at TEXT
         )"""
     )
+    con.execute(
+        f"""CREATE TABLE IF NOT EXISTS group_link_demand_follows(
+          id {pk},
+          demand_id INTEGER NOT NULL,
+          log_id INTEGER,
+          crm_kind TEXT,
+          notion_id TEXT,
+          crm_name TEXT,
+          crm_key TEXT,
+          fact TEXT,
+          delivery TEXT,
+          created_at TEXT
+        )"""
+    )
+    con.execute(
+        f"""CREATE TABLE IF NOT EXISTS group_link_item_candidates(
+          id {pk},
+          notion_id TEXT,
+          crm_kind TEXT,
+          crm_name TEXT,
+          crm_key TEXT,
+          item_id INTEGER,
+          issue_slug TEXT,
+          primary_name TEXT,
+          owner_team TEXT,
+          delivery TEXT,
+          created_at TEXT
+        )"""
+    )
+    con.execute(
+        f"""CREATE TABLE IF NOT EXISTS group_link_item_demands(
+          id {pk},
+          item_id INTEGER UNIQUE,
+          issue_id INTEGER,
+          issue_slug TEXT,
+          owner_team TEXT,
+          conditions_json TEXT,
+          quote TEXT,
+          created_at TEXT
+        )"""
+    )
+    con.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS idx_gl_follow_once
+           ON group_link_demand_follows(demand_id, crm_key)"""
+    )
+    con.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS idx_gl_item_once
+           ON group_link_item_candidates(notion_id, item_id, crm_key)"""
+    )
     if getattr(con, "dialect", "sqlite") == "postgresql":
-        for table in ("group_link_judgments", "group_link_candidates", "group_link_demands"):
+        for table in (
+            "group_link_judgments",
+            "group_link_candidates",
+            "group_link_demands",
+            "group_link_demand_follows",
+            "group_link_item_candidates",
+            "group_link_item_demands",
+        ):
             _repair_serial(con, table)
+    if not _has_column(con, "group_link_item_candidates", "delivery"):
+        con.execute("ALTER TABLE group_link_item_candidates ADD COLUMN delivery TEXT")
     if not _has_column(con, "group_link_judgments", "echoed_at"):
         con.execute("ALTER TABLE group_link_judgments ADD COLUMN echoed_at TEXT")
 
@@ -1498,6 +1557,179 @@ def schedule(log_id: int | None, chat_name: str) -> None:
     threading.Thread(target=_run, name="mesh-group-link", daemon=True).start()
 
 
+def window_start(now: datetime | None = None) -> datetime:
+    """上海时区，从两天前那天的零点算到现在。"""
+    tz = ZoneInfo("Asia/Shanghai")
+    current = now or datetime.now(tz)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=tz)
+    else:
+        current = current.astimezone(tz)
+    day = current.date() - timedelta(days=2)
+    return datetime(day.year, day.month, day.day, tzinfo=tz)
+
+
+def review_mark(kind: str, status: str) -> str:
+    kind = (kind or "").strip().lower()
+    status = (status or "").strip().lower()
+    if kind == "named" and status == "matched":
+        return "点名"
+    if kind == "named":
+        return "先不推"
+    if kind == "seek" and status == "matched":
+        return "找人"
+    if kind == "seek":
+        return "未对上"
+    if kind == "continue":
+        return "接着"
+    if kind == "none":
+        return "闲聊"
+    if status == "held":
+        return "先不推"
+    return ""
+
+
+_QUIET_TYPE = {
+    "image": "图片",
+    "file": "文件",
+    "audio": "语音",
+    "media": "媒体",
+    "sticker": "表情",
+    "post": "富文本",
+    "interactive": "卡片",
+    "merge_forward": "合并转发",
+}
+
+
+def _clock(ts: str) -> str:
+    s = str(ts or "").strip()
+    if len(s) >= 16 and s[4] == "-" and s[7] == "-":
+        return f"{s[5:7]}.{s[8:10]}  {s[11:16]}"
+    return s
+
+
+def _line_body(text: str, msg_type: str) -> tuple[str, bool]:
+    body = str(text or "").strip()
+    if body:
+        return body, False
+    kind = str(msg_type or "").strip().lower()
+    return _QUIET_TYPE.get(kind, kind or "无文字"), True
+
+
+def load_messages_since(con, since: str) -> list[dict]:
+    rows = con.execute(
+        """SELECT id, chat_name, speaker_name, speaker_type, msg_type, text,
+                  COALESCE(NULLIF(msg_create_time, ''), created_at) AS ts
+           FROM feishu_group_msg_log
+           WHERE COALESCE(NULLIF(msg_create_time, ''), created_at) >= ?
+           ORDER BY COALESCE(NULLIF(msg_create_time, ''), created_at), id""",
+        (since,),
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        body, quiet = _line_body(item.get("text") or "", item.get("msg_type") or "")
+        item["body"] = body
+        item["quiet"] = quiet
+        item["clock"] = _clock(item.get("ts") or "")
+        item["mark"] = ""
+        out.append(item)
+    return out
+
+
+def attach_review_marks(con, rows: list[dict]) -> None:
+    """只读已有判定，标在原句旁边。不新判，不发飞书。"""
+    ensure_tables(con)
+    ids = [int(row["id"]) for row in rows if row.get("id") is not None]
+    found: dict[int, str] = {}
+    if ids:
+        ph = ",".join("?" for _ in ids)
+        recs = con.execute(
+            f"""SELECT log_id, kind, status FROM group_link_judgments
+                WHERE log_id IN ({ph})""",
+            tuple(ids),
+        ).fetchall()
+        for rec in recs:
+            item = dict(rec)
+            found[int(item["log_id"])] = review_mark(item.get("kind") or "", item.get("status") or "")
+    for row in rows:
+        if row.get("id") is None:
+            continue
+        row["mark"] = found.get(int(row["id"]), "")
+
+
+def arrange_transcript(rows: list[dict]) -> list[dict]:
+    order: list[str] = []
+    buckets: dict[str, list[dict]] = {}
+    for row in rows:
+        name = str(row.get("chat_name") or "").strip() or "未命名群"
+        if name not in buckets:
+            order.append(name)
+            buckets[name] = []
+        buckets[name].append(row)
+    chats = []
+    for name in order:
+        messages = buckets[name]
+        runs: list[dict] = []
+        for msg in messages:
+            speaker = str(msg.get("speaker_name") or "").strip() or "未署名"
+            if runs and runs[-1]["speaker"] == speaker:
+                runs[-1]["messages"].append(msg)
+            else:
+                runs.append({"speaker": speaker, "messages": [msg]})
+        speakers: list[str] = []
+        seen: set[str] = set()
+        for run in runs:
+            if run["speaker"] in seen:
+                continue
+            seen.add(run["speaker"])
+            speakers.append(run["speaker"])
+        chats.append({
+            "name": name,
+            "n": len(messages),
+            "speakers": speakers,
+            "runs": runs,
+            "first": _clock(messages[0].get("ts") or "") if messages else "",
+            "last": _clock(messages[-1].get("ts") or "") if messages else "",
+        })
+    chats.sort(key=lambda chat: (-int(chat["n"]), str(chat["name"])))
+    return chats
+
+
+def review_snapshot(con, *, now: datetime | None = None) -> dict:
+    start = window_start(now)
+    tz = ZoneInfo("Asia/Shanghai")
+    current = now or datetime.now(tz)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=tz)
+    else:
+        current = current.astimezone(tz)
+    since = start.strftime("%Y-%m-%d %H:%M:%S")
+    rows = load_messages_since(con, since)
+    attach_review_marks(con, rows)
+    chats = arrange_transcript(rows)
+    people = {
+        str(row.get("speaker_name") or "").strip()
+        for row in rows
+        if str(row.get("speaker_name") or "").strip()
+    }
+    try:
+        loop = recent_loop(con)
+    except Exception:
+        log.warning("group_link recent loop failed", exc_info=True)
+        loop = {"follows": [], "item_hits": []}
+    return {
+        "chats": chats,
+        "n": len(rows),
+        "groups": len(chats),
+        "people": len(people),
+        "since_label": start.strftime("%m.%d"),
+        "until_label": current.strftime("%m.%d"),
+        "follows": loop["follows"],
+        "item_hits": loop["item_hits"],
+    }
+
+
 def list_recent(con, *, limit: int = 30) -> list[dict]:
     ensure_tables(con)
     rows = con.execute(
@@ -1514,3 +1746,635 @@ def list_recent(con, *, limit: int = 30) -> list[dict]:
         d["candidates"] = [dict(x) for x in cands]
         out.append(d)
     return out
+
+
+_FOLLOW_FIELDS = {
+    "people": frozenset({
+        "display_name", "aliases", "headline", "sector", "company_names", "location",
+    }),
+    "companies": frozenset({"name", "aliases", "one_liner", "sector", "stage"}),
+    "interactions": frozenset({"people_names", "title", "date_start", "interact_type"}),
+}
+
+
+def _name_pieces(raw: str) -> list[str]:
+    parts: list[str] = []
+    for piece in re.split(r"[,，/、|]", raw or ""):
+        name = piece.strip()
+        if len(name) >= 2 and name not in parts:
+            parts.append(name)
+    return parts
+
+
+def _changed_subjects(con, changes: list[dict]) -> list[dict]:
+    """这一轮同步里，值得拿去对需求和过闸条目的人或公司。"""
+    people_ids: set[str] = set()
+    company_ids: set[str] = set()
+    for change in changes:
+        kind = str(change.get("entity_kind") or "")
+        field = str(change.get("field") or "")
+        notion_id = str(change.get("notion_id") or "")
+        if not notion_id or field not in _FOLLOW_FIELDS.get(kind, ()):
+            continue
+        if kind == "people":
+            people_ids.add(notion_id)
+        elif kind == "companies":
+            company_ids.add(notion_id)
+        elif kind == "interactions":
+            row = con.execute(
+                "SELECT people_names FROM crm_interactions WHERE notion_id=?",
+                (notion_id,),
+            ).fetchone()
+            names = _name_pieces(str(dict(row).get("people_names") or "") if row else "")
+            for name in names:
+                found = con.execute(
+                    "SELECT notion_id FROM crm_people WHERE LOWER(display_name)=LOWER(?) LIMIT 1",
+                    (name,),
+                ).fetchone()
+                if found:
+                    people_ids.add(str(dict(found).get("notion_id") or ""))
+    subjects: list[dict] = []
+    for notion_id in people_ids:
+        if not notion_id:
+            continue
+        row = con.execute(
+            """SELECT notion_id, display_name, aliases, headline, sector, location,
+                      company_names, last_touched, interaction_count
+               FROM crm_people WHERE notion_id=?""",
+            (notion_id,),
+        ).fetchone()
+        if not row:
+            continue
+        person = dict(row)
+        name = str(person.get("display_name") or "").strip()
+        if not name:
+            continue
+        subjects.append({
+            "crm_kind": "person",
+            "notion_id": notion_id,
+            "crm_name": name,
+            "names": _name_pieces(name) + _name_pieces(str(person.get("aliases") or "")),
+            "blob": "\n".join(str(person.get(col) or "") for col in _SEEK_COLS),
+            "fact": _person_fact(person),
+        })
+    for notion_id in company_ids:
+        row = con.execute(
+            """SELECT notion_id, name, aliases, one_liner, sector, stage
+               FROM crm_companies WHERE notion_id=?""",
+            (notion_id,),
+        ).fetchone()
+        if not row:
+            continue
+        company = dict(row)
+        name = str(company.get("name") or "").strip()
+        if not name:
+            continue
+        subjects.append({
+            "crm_kind": "company",
+            "notion_id": notion_id,
+            "crm_name": name,
+            "names": _name_pieces(name) + _name_pieces(str(company.get("aliases") or "")),
+            "blob": "\n".join(
+                str(company.get(col) or "")
+                for col in ("name", "aliases", "one_liner", "sector", "stage")
+            ),
+            "fact": _company_fact(company),
+        })
+    return subjects
+
+
+def _person_subject(person: dict) -> dict | None:
+    name = str(person.get("display_name") or "").strip()
+    if not name:
+        return None
+    return {
+        "crm_kind": "person",
+        "notion_id": str(person.get("notion_id") or ""),
+        "crm_name": name,
+        "names": _name_pieces(name) + _name_pieces(str(person.get("aliases") or "")),
+        "blob": "\n".join(str(person.get(col) or "") for col in _SEEK_COLS),
+        "fact": _person_fact(person),
+    }
+
+
+def _company_subject(company: dict) -> dict | None:
+    name = str(company.get("name") or "").strip()
+    if not name:
+        return None
+    return {
+        "crm_kind": "company",
+        "notion_id": str(company.get("notion_id") or ""),
+        "crm_name": name,
+        "names": _name_pieces(name) + _name_pieces(str(company.get("aliases") or "")),
+        "blob": "\n".join(
+            str(company.get(col) or "")
+            for col in ("name", "aliases", "one_liner", "sector", "stage")
+        ),
+        "fact": _company_fact(company),
+    }
+
+
+def _exact_subjects(con, surface: str) -> list[dict]:
+    """条目里写出的名字，只收 CRM 里全名或整个别名对上的档案。"""
+    s = (surface or "").strip()
+    if len(s) < 2 or s in _GENERIC:
+        return []
+    found: list[dict] = []
+    people = _safe_rows(
+        con,
+        """SELECT notion_id, display_name, aliases, headline, sector, location,
+                  company_names, last_touched, interaction_count
+           FROM crm_people
+           WHERE """ + _ci("display_name") + " OR " + _ci("aliases"),
+        (_like(s), _like(s)),
+    )
+    for person in people:
+        if _name_exact(person, s, "display_name") or _name_exact(person, s, "aliases"):
+            subject = _person_subject(person)
+            if subject:
+                found.append(subject)
+    companies = _safe_rows(
+        con,
+        """SELECT notion_id, name, aliases, one_liner, sector, stage
+           FROM crm_companies
+           WHERE """ + _ci("name") + " OR " + _ci("aliases"),
+        (_like(s), _like(s)),
+    )
+    for company in companies:
+        if _name_exact(company, s, "name") or _name_exact(company, s, "aliases"):
+            subject = _company_subject(company)
+            if subject:
+                found.append(subject)
+    return found
+
+
+_ITEM_DEMAND_SYSTEM = """你在读一条已经过闸的周报条目。
+它是不是在说某个团队正在找、正在了解、想接触某一类公司？
+只根据这条原文。报道、活动、名单里提到某个行业，但并不是在找这类公司，kind=none。
+kind=seek 时，conditions 只写原文里的方向词，不要整句。
+只输出 JSON：{"kind":"seek","conditions":[]} 或 {"kind":"none","conditions":[]}。"""
+
+
+def _classify_item_demand(text: str) -> list[str]:
+    from . import llm
+
+    body = (text or "").strip()
+    if not body:
+        return []
+    try:
+        data = llm.call(
+            _ITEM_DEMAND_SYSTEM,
+            body[:800],
+            max_tokens=400,
+            json_mode=True,
+            task="default",
+        )
+    except Exception:
+        log.warning("group_link item demand classify failed", exc_info=True)
+        return []
+    if not isinstance(data, dict) or str(data.get("kind") or "") != "seek":
+        return []
+    return _grounded_conditions(_parse_conditions(data.get("conditions")), body)
+
+
+def _item_names(item: dict) -> list[str]:
+    names: list[str] = []
+    raw_entities = item.get("entities")
+    if isinstance(raw_entities, str):
+        try:
+            parsed = json.loads(raw_entities or "[]")
+        except (TypeError, ValueError):
+            parsed = []
+    elif isinstance(raw_entities, list):
+        parsed = raw_entities
+    else:
+        parsed = []
+    for piece in list(parsed) + [item.get("primary_name") or ""]:
+        for name in _name_pieces(str(piece or "")):
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def _save_item_demand(con, item: dict, conditions: list[str]) -> None:
+    quote = str(item.get("text") or "")[:240]
+    existed = con.execute(
+        "SELECT id FROM group_link_item_demands WHERE item_id=?",
+        (int(item["item_id"]),),
+    ).fetchone()
+    payload = (
+        int(item.get("issue_id") or 0),
+        item.get("issue_slug") or "",
+        item.get("owner_team") or "",
+        json.dumps(conditions, ensure_ascii=False),
+        quote,
+        _stamp(),
+        int(item["item_id"]),
+    )
+    if existed:
+        con.execute(
+            """UPDATE group_link_item_demands
+               SET issue_id=?, issue_slug=?, owner_team=?, conditions_json=?, quote=?, created_at=?
+               WHERE item_id=?""",
+            payload,
+        )
+        return
+    con.execute(
+        """INSERT INTO group_link_item_demands(
+             issue_id, issue_slug, owner_team, conditions_json, quote, created_at, item_id
+           ) VALUES (?,?,?,?,?,?,?)""",
+        payload,
+    )
+
+
+def _match_companies_for_item(con, item: dict, conditions: list[str]) -> int:
+    groups = _lexical_groups(con, conditions)
+    if not groups:
+        return 0
+    rows = _safe_rows(
+        con,
+        """SELECT notion_id, name, aliases, one_liner, sector, stage FROM crm_companies""",
+        (),
+    )
+    added = 0
+    for row in rows:
+        subject = _company_subject(row)
+        if not subject or not _blob_matches(subject["blob"], groups):
+            continue
+        if _record_item_hit(con, subject, item, subject["crm_name"]):
+            added += 1
+    return added
+
+
+def cross_published_issue(con, issue_id: int, *, classify: Callable[[str], list[str]] | None = None) -> dict:
+    """发布这一期：过闸条目对现有 CRM。只记候选，不发飞书。"""
+    ensure_tables(con)
+    judge = classify or _classify_item_demand
+    issue = con.execute(
+        "SELECT id, slug FROM issues WHERE id=?",
+        (int(issue_id),),
+    ).fetchone()
+    if not issue:
+        return {"items": 0, "names": 0, "demands": 0, "companies": 0}
+    slug = str(dict(issue).get("slug") or "")
+    try:
+        rows = con.execute(
+            """SELECT id, text, raw_snippet, entities, owner_team, team
+               FROM items
+               WHERE issue_id=? AND COALESCE(blocked,0)=0 AND merged_into IS NULL""",
+            (int(issue_id),),
+        ).fetchall()
+    except Exception:
+        log.warning("group_link cross read items failed", exc_info=True)
+        return {"items": 0, "names": 0, "demands": 0, "companies": 0}
+    names = 0
+    demands = 0
+    companies = 0
+    for row in rows:
+        item = dict(row)
+        text = str(item.get("text") or item.get("raw_snippet") or "").strip()
+        owner = str(item.get("owner_team") or item.get("team") or "").strip()
+        packed = {
+            "item_id": int(item["id"]),
+            "issue_id": int(issue_id),
+            "issue_slug": slug,
+            "owner_team": owner,
+            "primary_name": text[:80],
+            "text": text,
+            "entities": item.get("entities"),
+        }
+        seen: set[str] = set()
+        for surface in _item_names(packed):
+            for subject in _exact_subjects(con, surface):
+                mark = f"{subject['crm_kind']}:{subject['notion_id']}"
+                if mark in seen:
+                    continue
+                seen.add(mark)
+                if _record_item_hit(con, subject, packed, subject["crm_name"]):
+                    names += 1
+        try:
+            conds = _useful_conditions(judge(text) or [])
+        except Exception:
+            log.warning("group_link item demand failed item=%s", item.get("id"), exc_info=True)
+            conds = []
+        if conds:
+            _save_item_demand(con, packed, conds)
+            demands += 1
+            companies += _match_companies_for_item(con, packed, conds)
+        else:
+            con.execute(
+                "DELETE FROM group_link_item_demands WHERE item_id=?",
+                (int(item["id"]),),
+            )
+    con.commit()
+    return {"items": len(rows), "names": names, "demands": demands, "companies": companies}
+
+
+def _match_item_demands(con, subjects: list[dict]) -> int:
+    """CRM 后来的公司，去对发布时留下的条目需求。"""
+    try:
+        demands = [dict(row) for row in con.execute("SELECT * FROM group_link_item_demands").fetchall()]
+    except Exception:
+        return 0
+    grouped: dict[tuple[str, ...], list[list[str]]] = {}
+    added = 0
+    companies = [s for s in subjects if s.get("crm_kind") == "company"]
+    for demand in demands:
+        conds = _useful_conditions(_load_conditions(demand.get("conditions_json")))
+        if not conds:
+            continue
+        key = tuple(conds)
+        if key not in grouped:
+            grouped[key] = _lexical_groups(con, conds)
+        groups = grouped[key]
+        if not groups:
+            continue
+        item = {
+            "item_id": demand.get("item_id"),
+            "issue_slug": demand.get("issue_slug") or "",
+            "primary_name": str(demand.get("quote") or "")[:80],
+            "owner_team": demand.get("owner_team") or "",
+        }
+        for subject in companies:
+            if not _blob_matches(str(subject.get("blob") or ""), groups):
+                continue
+            if _record_item_hit(con, subject, item, subject.get("crm_name") or ""):
+                added += 1
+    return added
+
+
+def _open_demands(con) -> list[dict]:
+    now = _stamp()
+    rows = con.execute(
+        """SELECT * FROM group_link_demands
+           WHERE COALESCE(expires_at, '') >= ?
+           ORDER BY id""",
+        (now,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _record_demand_hit(con, demand: dict, subject: dict) -> bool:
+    key = str(subject.get("crm_name") or "").casefold()
+    if not key:
+        return False
+    existed = con.execute(
+        "SELECT id FROM group_link_demand_follows WHERE demand_id=? AND crm_key=?",
+        (int(demand["id"]), key),
+    ).fetchone()
+    if existed:
+        return False
+    con.execute(
+        """INSERT INTO group_link_demand_follows(
+             demand_id, log_id, crm_kind, notion_id, crm_name, crm_key,
+             fact, delivery, created_at
+           ) VALUES (?,?,?,?,?,?,?,?,?)""",
+        (
+            int(demand["id"]),
+            int(demand.get("log_id") or 0),
+            subject.get("crm_kind") or "",
+            subject.get("notion_id") or "",
+            subject.get("crm_name") or "",
+            key,
+            subject.get("fact") or "",
+            "pending" if echo_enabled() else "held",
+            _stamp(),
+        ),
+    )
+    return True
+
+
+def _match_demands(con, subjects: list[dict]) -> int:
+    demands = _open_demands(con)
+    grouped: dict[tuple[str, ...], list[list[str]]] = {}
+    added = 0
+    for demand in demands:
+        conds = _useful_conditions(_load_conditions(demand.get("conditions_json")))
+        if not conds:
+            continue
+        key = tuple(conds)
+        if key not in grouped:
+            grouped[key] = _lexical_groups(con, conds)
+        groups = grouped[key]
+        if not groups:
+            continue
+        for subject in subjects:
+            if not _blob_matches(str(subject.get("blob") or ""), groups):
+                continue
+            if _record_demand_hit(con, demand, subject):
+                added += 1
+    return added
+
+
+def _record_item_hit(con, subject: dict, item: dict, name: str) -> bool:
+    item_id = item.get("item_id")
+    if item_id is None:
+        return False
+    key = name.casefold()
+    existed = con.execute(
+        """SELECT id FROM group_link_item_candidates
+           WHERE notion_id=? AND item_id=? AND crm_key=?""",
+        (subject.get("notion_id") or "", int(item_id), key),
+    ).fetchone()
+    if existed:
+        return False
+    con.execute(
+        """INSERT INTO group_link_item_candidates(
+             notion_id, crm_kind, crm_name, crm_key, item_id, issue_slug,
+             primary_name, owner_team, delivery, created_at
+           ) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (
+            subject.get("notion_id") or "",
+            subject.get("crm_kind") or "",
+            subject.get("crm_name") or "",
+            key,
+            int(item_id),
+            item.get("issue_slug") or "",
+            item.get("primary_name") or "",
+            item.get("owner_team") or "",
+            "held",
+            _stamp(),
+        ),
+    )
+    return True
+
+
+def _item_name_hits(con, name: str) -> list[dict]:
+    if len(name) < 2:
+        return []
+    short = bool(_SHORT_LATIN.fullmatch(name))
+    try:
+        if short:
+            rows = con.execute(
+                """SELECT item_id, issue_slug, primary_name, owner_team, text_snippet, entities_json
+                   FROM item_facts
+                   WHERE LOWER(COALESCE(primary_name,''))=LOWER(?)
+                   LIMIT 20""",
+                (name,),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                """SELECT item_id, issue_slug, primary_name, owner_team, text_snippet, entities_json
+                   FROM item_facts
+                   WHERE LOWER(COALESCE(primary_name,''))=LOWER(?)
+                      OR LOWER(COALESCE(text_snippet,'')) LIKE LOWER(?)
+                      OR LOWER(COALESCE(entities_json,'')) LIKE LOWER(?)
+                   LIMIT 40""",
+                (name, _like(name), _like(name)),
+            ).fetchall()
+    except Exception:
+        return []
+    hits = []
+    for row in rows:
+        item = dict(row)
+        primary = str(item.get("primary_name") or "")
+        if short:
+            if primary.casefold() == name.casefold():
+                hits.append(item)
+            continue
+        blob = "\n".join([
+            primary,
+            str(item.get("entities_json") or ""),
+            str(item.get("text_snippet") or ""),
+        ])
+        if primary.casefold() != name.casefold() and not _term_in_text(blob, name):
+            continue
+        hits.append(item)
+    return hits
+
+
+def _match_items(con, subjects: list[dict]) -> int:
+    added = 0
+    for subject in subjects:
+        seen: set[tuple[int, str]] = set()
+        for name in subject.get("names") or []:
+            for item in _item_name_hits(con, name):
+                item_id = int(item.get("item_id") or 0)
+                mark = (item_id, name.casefold())
+                if not item_id or mark in seen:
+                    continue
+                seen.add(mark)
+                if _record_item_hit(con, subject, item, name):
+                    added += 1
+    return added
+
+
+def _follow_text(demand: dict, hits: list[dict]) -> str:
+    quote = str(demand.get("quote") or "").strip()
+    conds = _useful_conditions(_load_conditions(demand.get("conditions_json")))
+    label = quote or "」「".join(conds) or "这条需求"
+    lines = [
+        "群联动 · 找人",
+        f"之前的「{label}」现在对上了 {len(hits)} 条。",
+        "",
+    ]
+    lines.extend(_candidate_lines([
+        {"crm_name": hit.get("crm_name") or "", "fact": hit.get("fact") or ""}
+        for hit in hits
+    ]))
+    lines += ["", _FOOT]
+    return "\n".join(lines).strip()
+
+
+def _deliver_demand_follows(con) -> int:
+    """把还没发出去的需求回执，回在原来那条群消息下面。"""
+    if not echo_enabled():
+        return 0
+    rows = [
+        dict(row)
+        for row in con.execute(
+            """SELECT f.id, f.demand_id, f.log_id, f.crm_name, f.fact,
+                      d.quote, d.conditions_json, m.message_id
+               FROM group_link_demand_follows f
+               JOIN group_link_demands d ON d.id = f.demand_id
+               LEFT JOIN feishu_group_msg_log m ON m.id = f.log_id
+               WHERE f.delivery='pending'
+               ORDER BY f.id"""
+        ).fetchall()
+    ]
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["demand_id"]), []).append(row)
+    sent = 0
+    for demand_id, hits in grouped.items():
+        batch = hits[:SHORTLIST_MAX]
+        message_id = str(batch[0].get("message_id") or "").strip()
+        ids = [int(hit["id"]) for hit in batch]
+        if not message_id:
+            con.execute(
+                f"UPDATE group_link_demand_follows SET delivery='held' WHERE id IN ({','.join('?' for _ in ids)})",
+                tuple(ids),
+            )
+            continue
+        text = _follow_text(batch[0], batch)
+        try:
+            from .agent import feishu_api
+
+            feishu_api.reply_message(
+                message_id=message_id,
+                msg_type="text",
+                content={"text": text[:3500]},
+                uuid=f"glink-d-{demand_id}-{max(ids)}"[:50],
+            )
+        except Exception:
+            log.warning("group_link demand follow failed demand=%s", demand_id, exc_info=True)
+            continue
+        con.execute(
+            f"UPDATE group_link_demand_follows SET delivery='sent' WHERE id IN ({','.join('?' for _ in ids)})",
+            tuple(ids),
+        )
+        sent += 1
+    return sent
+
+
+def follow_crm_changes(con, *, after_id: int = 0) -> dict:
+    """CRM 这一轮同步的新变动：对上还挂着的需求就回原消息；对上过闸条目只记候选。"""
+    ensure_tables(con)
+    try:
+        changes = [
+            dict(row)
+            for row in con.execute(
+                "SELECT * FROM crm_field_changes WHERE id>? ORDER BY id",
+                (int(after_id),),
+            ).fetchall()
+        ]
+    except Exception:
+        log.warning("group_link read crm changes failed", exc_info=True)
+        return {"changes": 0, "subjects": 0, "demands": 0, "items": 0, "sent": 0}
+    subjects = _changed_subjects(con, changes)
+    demands = _match_demands(con, subjects)
+    items = _match_items(con, subjects) + _match_item_demands(con, subjects)
+    sent = _deliver_demand_follows(con)
+    con.commit()
+    return {
+        "changes": len(changes),
+        "subjects": len(subjects),
+        "demands": demands,
+        "items": items,
+        "sent": sent,
+    }
+
+
+def recent_loop(con, *, limit: int = 20) -> dict:
+    """页面上看后半环。不发飞书。"""
+    ensure_tables(con)
+    follows = [
+        dict(row)
+        for row in con.execute(
+            """SELECT f.crm_name, f.fact, f.delivery, f.created_at, d.quote, d.speaker_name
+               FROM group_link_demand_follows f
+               LEFT JOIN group_link_demands d ON d.id=f.demand_id
+               ORDER BY f.id DESC LIMIT ?""",
+            (int(limit),),
+        ).fetchall()
+    ]
+    items = [
+        dict(row)
+        for row in con.execute(
+            """SELECT crm_name, primary_name, owner_team, issue_slug, created_at
+               FROM group_link_item_candidates
+               ORDER BY id DESC LIMIT ?""",
+            (int(limit),),
+        ).fetchall()
+    ]
+    return {"follows": follows, "item_hits": items}
