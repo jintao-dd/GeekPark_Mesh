@@ -1,0 +1,44 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'relations' %}
+{% set kg_title = '关系' %}
+{% set kg_crumb = '关系' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>关系</h1>
+    <p>实体间知识关系。当前由已上线周报关系卡派生（derived）。</p>
+  </div>
+</div>
+<form class="kg-filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="搜索标题 / 实体">
+  <select name="type">
+    <option value="">全部类型</option>
+    {% for t in types %}
+    <option value="{{ t.id }}" {% if typ==t.id %}selected{% endif %}>{{ t.label }}</option>
+    {% endfor %}
+  </select>
+  <button class="kg-btn" type="submit">筛选</button>
+</form>
+<div class="kg-panel">
+  <div class="kg-table-wrap">
+    <table class="kg-table">
+      <thead><tr><th>关系</th><th>类型</th><th>起点</th><th>终点</th><th>置信度</th><th>期</th><th></th></tr></thead>
+      <tbody>
+      {% for r in relations %}
+        <tr>
+          <td>{{ (r.title or '')[:48] }}{% if (r.title or '')|length>48 %}…{% endif %}</td>
+          <td><span class="kg-badge {{ 'warn' if r.weak else 'ok' }}">{{ r.type_label }}</span></td>
+          <td><a href="/admin/kg/entities/{{ r.source_entity|urlencode }}">{{ r.source_name }}</a></td>
+          <td><a href="/admin/kg/entities/{{ r.target_entity|urlencode }}">{{ r.target_name }}</a></td>
+          <td class="kg-mono">{{ '%.0f'|format((r.confidence or 0)*100) }}%</td>
+          <td class="kg-mono">{{ r.issue_slug }}</td>
+          <td><a href="/admin/kg/graph?focus={{ r.source_entity|urlencode }}&edge={{ r.id|urlencode }}">图谱</a></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="kg-empty">暂无关系。先上线含关系卡的周报。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

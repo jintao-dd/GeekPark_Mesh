@@ -1,6 +1,13 @@
 """GeekPark Mesh · 数据接入（文件解析 + RSS 抓取）"""
 import re, json, csv, io, os, datetime, html as _html
+import logging
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree as ET
+
+_log = logging.getLogger("mesh.ingest")
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 # 数据类型（与交接文档 §3 一致）
 SOURCE_TYPES = {
@@ -12,18 +19,36 @@ SOURCE_TYPES = {
     "T6": "各团队例会文档（妙记纪要 / 工作周报 / 会议转写 DOCX/TXT）",
     "T7": "外部媒体（RSS 自动抓取，仅用于'外部在热聊，我们还没碰'）",
     "T8": "主体名单（客户/意向、社群成员、投资在看 CSV）",
-    "T9": "活动档案素材（复盘文档）",
+    "T9": "公司大会 / 活动档案（大会材料、活动复盘文档）",
     "T10": "Global Partnership 团队工作周报（DOCX）",
     "T11": "视频号周数据（后台导出 CSV）",
     "T12": "音频播客单期文档（DOCX/TXT）",
     "T13": "内容中心·数据聚合（混合多类型，系统按段分别抽取）",
 }
 AGG_STYPE = "T13"
+AGG_TEAM = "内容中心·数据聚合"
+
+
+def is_aggregation_source(*, stype: str = "", team: str = "", channel: str = "") -> bool:
+    """仅内容中心混合包需要拆段/混挂确认。
+
+    其他来源上传时选了哪个团队，就是该团队提供的内容，不因「长文只拆 1 段」拦预览。
+    channel=aggregator 不能单独作依据（单团队纪要也可能被标成 aggregator）。
+    """
+    if (stype or "").strip() == AGG_STYPE:
+        return True
+    if (team or "").strip() == AGG_TEAM:
+        return True
+    return False
+
+
 TEAMS = [
     "编辑部", "商业化团队", "硅谷 BD 团队", "Global Partnership 团队", "英文站",
-    "品牌创意团队", "社群", "投资团队", "音频播客团队", "视频号团队",
+    "品牌创意团队", "公司大会", "海外拓展", "社群", "投资团队", "音频播客团队", "视频号团队",
     "CEO / 总裁办", "外部媒体", "内容中心·数据聚合", "其他",
 ]
+# 「海外拓展」：飞书挂在品牌创意部下，业务上是独立周报/同事队（思琪/Sean/胡清远）。
+# parent_team=品牌创意团队 仅用于「问品牌创意时仍纳入该子队人员」，见 dept_team_map。
 
 # 编辑部在 UI 拆成三种材料（owner 仍归「编辑部」）
 EDITORIAL_PICKS = {
@@ -40,6 +65,8 @@ TEAM_DEFAULT_STYPE = {
     "Global Partnership 团队": "T10",
     "英文站": "T5",
     "品牌创意团队": "T6",
+    "公司大会": "T9",  # 大会材料 / 活动复盘档案
+    "海外拓展": "T3",  # 海外关系/CRM，与硅谷 BD 同口径材料类型
     "社群": "T4",
     "投资团队": "T8",
     "音频播客团队": "T12",
@@ -58,7 +85,7 @@ SOURCE_PICKS = list(EDITORIAL_PICKS.keys()) + [
 STYPE_DEFAULT_TEAM = {
     "T1": "编辑部", "T2": "编辑部", "T3": "硅谷 BD 团队", "T4": "社群",
     "T5": "英文站", "T6": "编辑部", "T7": "外部媒体", "T8": "投资团队",
-    "T9": "品牌创意团队", "T10": "Global Partnership 团队", "T11": "视频号团队",
+    "T9": "公司大会", "T10": "Global Partnership 团队", "T11": "视频号团队",
     "T12": "音频播客团队", "T13": "内容中心·数据聚合",
 }
 
@@ -153,7 +180,7 @@ def _match_stype(name: str, text: str, *, filename_only: bool = False) -> str:
         ("T4", ("朋友圈", "群聊", "私域", "社群聊天")),
         ("T5", ("视频号脚本", "脚本库", "已发布", "中文站", "英文站")),
         ("T8", ("主体名单", "意向客户", "在看名单", "客户名单")),
-        ("T9", ("活动档案", "活动复盘", "复盘文档")),
+        ("T9", ("公司大会", "大会材料", "活动档案", "活动复盘", "复盘文档", "AGI 大会", "AGI大会")),
         ("T7", ("外部媒体", "36氪", "虎嗅", "晚点", "财新")),
         ("T6", ("例会", "妙记", "周报", "会议纪要", "会议转写", "讨论", "工作进展")),
     ]
@@ -174,6 +201,8 @@ def _match_team(name: str, text: str, *, filename_only: bool = False) -> str:
         ("英文站", ("英文站", "geekpark.media", "geekpark english", "about.geekpark", "极客公园英文站")),
         ("商业化团队", ("商业化", "广告销售")),
         ("品牌创意团队", ("品牌创意", "品牌部")),
+        ("公司大会", ("公司大会", "大会材料", "活动档案", "活动复盘", "AGI 大会", "AGI大会", "极客公园大会")),
+        ("海外拓展", ("海外拓展", "海外 BD", "海外关系")),
         ("社群", ("社群", "私域运营")),
         ("投资团队", ("投资团队", "投资部")),
         ("音频播客团队", ("音频播客", "播客第", "播客 ·", "播客", "podcast")),
@@ -238,25 +267,114 @@ def _decode_bytes(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _docx_media_stats(data: bytes) -> dict:
+    """统计 docx 内嵌媒体（不读二进制内容）。"""
+    n_files = 0
+    n_bytes = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for info in zf.infolist():
+                name = (info.filename or "").replace("\\", "/")
+                if name.startswith("word/media/") or name.startswith("word/embeddings/"):
+                    n_files += 1
+                    n_bytes += int(info.file_size or 0)
+    except Exception:
+        return {"media_files": 0, "media_bytes": 0}
+    return {"media_files": n_files, "media_bytes": n_bytes}
+
+
+def _docx_text_skip_media(data: bytes) -> str:
+    """只解析 word/document.xml 抽正文，完全不加载嵌入图片/附件。
+
+    大图妙记/社群导出用 python-docx 整包加载会极慢甚至拖垮上传（nginx 499）。
+    """
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = set(zf.namelist())
+        if "word/document.xml" not in names:
+            raise ValueError("docx 缺少 word/document.xml")
+        xml = zf.read("word/document.xml")
+    root = ET.fromstring(xml)
+    parts: list[str] = []
+    for p in root.iter(f"{_W_NS}p"):
+        texts = [((t.text or "") + (t.tail or "")) for t in p.iter(f"{_W_NS}t")]
+        line = "".join(texts).strip()
+        if line:
+            parts.append(line)
+    # 表格单元格若未被上面段落覆盖，再扫一遍 tbl（通常已在 p 里）
+    if not parts:
+        for t in root.iter(f"{_W_NS}t"):
+            s = (t.text or "").strip()
+            if s:
+                parts.append(s)
+    return "\n".join(parts)
+
+
+def _docx_text_python_docx(data: bytes) -> str:
+    """回退：python-docx（仍可能因大图变慢，仅 XML 路径失败时用）。"""
+    import docx
+
+    d = docx.Document(io.BytesIO(data))
+    parts: list[str] = []
+    for p in d.paragraphs:
+        if p.text.strip():
+            parts.append(p.text)
+    for t in d.tables:
+        for row in t.rows:
+            cells = [c.text.strip() for c in row.cells]
+            if any(cells):
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
+
+
 def read_upload(filename: str, data: bytes) -> tuple[str, dict]:
     """把上传文件转成纯文本；返回 (text, meta)"""
     ext = Path(filename).suffix.lower()
     meta = {"ext": ext, "size": len(data)}
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".svg"):
+        meta["error"] = "不支持单独上传图片；请用含文字的 docx/txt/md（docx 内嵌图会自动忽略）"
+        meta["skipped"] = "image"
+        return "", meta
     if ext == ".docx":
+        media = _docx_media_stats(data)
+        meta.update(media)
         try:
-            import docx
-            d = docx.Document(io.BytesIO(data))
-            parts = []
-            for p in d.paragraphs:
-                if p.text.strip(): parts.append(p.text)
-            for t in d.tables:
-                for row in t.rows:
-                    cells = [c.text.strip() for c in row.cells]
-                    if any(cells): parts.append(" | ".join(cells))
-            return "\n".join(parts), meta
-        except Exception as e:
-            meta["error"] = f"docx 解析失败：{e}"
-            return "", meta
+            text = _docx_text_skip_media(data)
+            meta["docx_parser"] = "document_xml"
+            if media.get("media_files"):
+                meta["media_skipped"] = True
+            return text, meta
+        except Exception as e1:
+            media_bytes = int(media.get("media_bytes") or 0)
+            # 大图文档禁止回退 python-docx（会堵死单 worker，客户端表现为 499）
+            if media_bytes >= 2_000_000 or int(media.get("media_files") or 0) >= 8:
+                _log.warning(
+                    "docx xml parse failed on media-heavy file name=%s size=%s media=%s: %s",
+                    filename,
+                    len(data),
+                    media,
+                    e1,
+                )
+                meta["error"] = (
+                    f"docx 解析失败（含图约 {media_bytes // 1024}KB）。"
+                    "请另存为无图版或粘贴文本后重试。"
+                )
+                meta["docx_xml_error"] = str(e1)[:160]
+                return "", meta
+            _log.warning(
+                "docx xml parse failed name=%s size=%s media=%s: %s; fallback python-docx",
+                filename,
+                len(data),
+                media,
+                e1,
+            )
+            try:
+                text = _docx_text_python_docx(data)
+                meta["docx_parser"] = "python_docx_fallback"
+                meta["docx_xml_error"] = str(e1)[:160]
+                return text, meta
+            except Exception as e2:
+                meta["error"] = f"docx 解析失败：{e2}"
+                return "", meta
     if ext in (".txt", ".md", ".log"):
         return _decode_bytes(data), meta
     if ext == ".csv":
@@ -274,6 +392,9 @@ def read_upload(filename: str, data: bytes) -> tuple[str, dict]:
         return parse_ics(_decode_bytes(data)), meta
     if ext in (".html", ".htm"):
         return html_to_text(_decode_bytes(data)), meta
+    if ext == ".pdf":
+        meta["error"] = "暂不支持 PDF，请导出为 docx 或粘贴文本"
+        return "", meta
     meta["error"] = "不支持的格式（支持 docx/txt/md/csv/json/ics/html）"
     return "", meta
 

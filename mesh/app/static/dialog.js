@@ -77,6 +77,21 @@
     if (r) r(value);
   }
 
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatBody(raw) {
+    // 允许调用方直接传 HTML（含 <br>）；纯文本则转义并保留换行
+    var s = String(raw || "");
+    if (/<[a-z][\s\S]*>/i.test(s)) return s;
+    return escapeHtml(s).replace(/\r\n|\r|\n/g, "<br>");
+  }
+
   function open(opts) {
     ensure();
     return new Promise(function (resolve) {
@@ -90,7 +105,7 @@
       mode = opts.mode || "confirm";
       expect = opts.expect || "";
       titleEl.textContent = opts.title || "";
-      bodyEl.innerHTML = opts.body || "";
+      bodyEl.innerHTML = formatBody(opts.body || "");
       bodyEl.hidden = !opts.body;
       errEl.hidden = true;
       errEl.textContent = "";
@@ -100,7 +115,7 @@
       okBtn.classList.toggle("danger", !!opts.danger);
       if (mode === "prompt") {
         inputWrap.hidden = false;
-        inputEl.value = "";
+        inputEl.value = opts.value != null ? String(opts.value) : "";
         inputEl.placeholder = opts.placeholder || "";
       } else {
         inputWrap.hidden = true;
@@ -109,8 +124,10 @@
       root.hidden = false;
       root.classList.add("on");
       requestAnimationFrame(function () {
-        if (mode === "prompt") inputEl.focus();
-        else okBtn.focus();
+        if (mode === "prompt") {
+          inputEl.focus();
+          try { inputEl.select(); } catch (_) {}
+        } else okBtn.focus();
       });
     });
   }

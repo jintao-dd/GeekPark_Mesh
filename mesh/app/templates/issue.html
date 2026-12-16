@@ -1,14 +1,14 @@
 {% extends "base.html" %}
-{% block title %}GeekPark Mesh · 周报 · {{ issue.display_date }}{% endblock %}
+{% block title %}GeekPark Mesh · {{ issue.display_date }}{% endblock %}
 {% block bodyattrs %} data-num="a"{% endblock %}
 {% macro flagstyle(label) -%}style="background:{{ flag_colors.get(label, '#344054') }}"{%- endmacro %}
 {% macro tipattr(rows) -%}data-tip="{% for r in rows %}{{ r.k|e }}::{{ r.v|e }}{% if not loop.last %}||{% endif %}{% endfor %}"{%- endmacro %}
 {% macro tools(big=False) %}
 <div class="tools">
   {% if not big %}<button class="sbtn" type="button" aria-label="搜索" id="navSbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>{% endif %}
-  <div class="search{% if big %} big{% endif %}">{% if big %}<svg class="spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8zM19 14l.9 2.6L22.5 17.5l-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9zM4.5 15l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></svg>{% endif %}<input type="search" placeholder="{{ '搜人、搜公司、搜关键词，或直接问一句话…' if big else '搜索…' }}" aria-label="搜索" autocomplete="off">{% if big %}<span class="kbd">/</span>{% endif %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
+  <div class="search{% if big %} big{% endif %}">{% if big %}<svg class="spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8zM19 14l.9 2.6L22.5 17.5l-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9zM4.5 15l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></svg>{% endif %}<input type="search" placeholder="{{ '搜人、搜公司、搜关键词…' if big else '搜索…' }}" aria-label="搜索" autocomplete="off">{% if big %}<span class="kbd">/</span>{% endif %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
   <div class="search"><button class="calbtn" type="button" data-pop="cal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>往期</button>
-    <div class="pop" data-pop="cal"><div class="ph"><b>往期周报</b><a href="/archive" style="font-size:12px;color:var(--tif)">全部</a></div>{% for it in archive_list %}<a class="iss{% if it.slug==issue.slug %} cur{% endif %}" href="/{{ it.slug }}">{{ it.display_date }} <small>{{ '本期' if it.slug==issue.slug else '' }}</small></a>{% endfor %}</div></div>
+    <div class="pop" data-pop="cal"><div class="ph"><b>往期周报</b><a href="/archive" style="font-size:12px;color:var(--tif)">全部</a></div><div class="pop-iss-list">{% for it in archive_list %}<a class="iss{% if it.slug==issue.slug %} cur{% endif %}" href="/{{ it.slug }}{% if preview and it.slug==issue.slug and it.status!='published' %}?preview=1{% endif %}">{{ it.display_date }} <small>{{ '本期' if it.slug==issue.slug else '' }}</small></a>{% endfor %}</div></div></div>
   {% if user %}
     {% if perms.write %}<div class="search"><button class="calbtn" type="button" id="{{ 'editToggle' if big else 'editToggleNav' }}"{% if not big %} onclick="document.getElementById('editToggle').click()"{% endif %}>编辑</button></div>{% endif %}
     {% if perms.console %}
@@ -20,7 +20,7 @@
 {% endmacro %}
 {% block body %}
 <nav class="nav"><div class="wrap">
-  <a class="brand" href="#top"><img src="/static/assets/mesh_logo.png" alt="GeekPark Mesh" class="logo"><small>周报 · {{ issue.display_date }}</small></a>
+  <a class="brand" href="#top"><img src="/static/assets/mesh_logo.png" alt="GeekPark Mesh" class="logo"><small>{{ issue.display_date }}</small></a>
   <div class="menu" id="menu">
     <a href="#rel">可同步的关系</a><a href="#who">接触过的人和公司</a><a href="#what">关注了什么</a><a href="#next">日程与计划</a><a href="#views">沟通中的看法</a>
     <span class="sep"></span><a href="#gap">本期未汇入</a><a href="#src">原始来源</a>
@@ -37,6 +37,17 @@
     </div>
     <div class="kpis">{% for k in d.kpis %}<div class="kpi"><b data-path="kpis.{{ loop.index0 }}.n">{{ k.n }}</b><span data-path="kpis.{{ loop.index0 }}.label">{{ k.label }}</span></div>{% endfor %}</div>
     {% if preview %}<p class="note preview-note" id="previewNote" style="color:#B45309" hidden>预览模式：显示的是草稿，读者仍看到上一版上线内容。{% if perms.publish %} 改完后点下方「{% if issue.status == 'published' %}重新上线{% else %}确认上线{% endif %}」。{% else %} 上线需管理员确认。{% endif %}</p>{% endif %}
+    {% if preview and preview_building %}
+    <p class="note" id="buildingNote" style="color:#B45309;margin-top:8px">后台仍在生成要点卡 / 草稿 / 关系。可先浏览；完成后将自动刷新。生成完成前请暂缓大改（可能被覆盖）。确认上线需等生成完成。
+      {% if perms.write %}<button type="button" class="ghost" id="cancelPreviewBuild" style="margin-left:10px;vertical-align:baseline">取消生成并回素材页</button>{% endif %}
+    </p>
+    {% endif %}
+    {% if preview and preview_gate_stale %}
+    <p class="note" id="gateStaleNote" style="color:#B45309;margin-top:8px">素材已重新挖掘或结构变更，进预览检查已失效。请回素材页重新点「生成预览」后再上线。人工改字不影响上线。</p>
+    {% endif %}
+    {% if preview and dup_rel_warnings %}
+    <p class="note" id="dupRelNote" style="color:#B45309;margin-top:8px">有 {{ dup_rel_warnings }} 张疑似重复的关系卡（已标 Warning），请发布前确认保留哪些。</p>
+    {% endif %}
   </div>
 </main></div>
 <main class="wrap">
@@ -44,15 +55,23 @@
   <section id="rel">
     <div class="sec-h"><div class="hrow"><img class="num" src="/static/assets/num_1.png" alt="1"><h2>可同步的关系</h2><span class="k">权重最高</span></div><p>被不止一个团队碰到，或一个团队碰到、另一个明显用得上。只列各团队各自的事实，不给建议。<strong>实线团队标签</strong>表示该团队本期有具体记录；<strong>虚线「→ 团队」</strong>表示建议该团队关注、内容可能与其相关。</p></div>
     <div class="cards" data-addable="relations">
-    {% for r in d.relations %}
-      <div class="card" data-path="relations.{{ loop.index0 }}">
-        <span class="flag" {{ flagstyle(r.label) }} data-path="relations.{{ loop.index0 }}.label" title="单击换标签，双击改文字">{{ r.label }}</span>
-        <p class="t" data-path="relations.{{ loop.index0 }}.title">{{ r.title }}</p>
-        <p class="b" data-path="relations.{{ loop.index0 }}.body">{{ r.body }}</p>
-        {% if r.details %}<div class="detail"><ul>{% set ri=loop.index0 %}{% for li in r.details %}<li data-path="relations.{{ ri }}.details.{{ loop.index0 }}">{{ li }}</li>{% endfor %}</ul></div>{% endif %}
-        <div class="srcs">{% set ri=loop.index0 %}{% for s in r.sources %}<p><span class="lab">来源</span><span data-path="relations.{{ ri }}.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div>
-        <div class="deps">{% set ri=loop.index0 %}{% for t in r.teams %}<span class="dep{% if t.startswith('→') or t.startswith('->') %} dep-sug{% endif %}" data-path="relations.{{ ri }}.teams.{{ loop.index0 }}">{{ t }}</span>{% endfor %}</div>
+    {% for item in relations_view %}
+      {% set r = item.rel %}{% set ri = item.index %}{% set tier = (r.decision_tier or '')|lower %}
+      {# 进草稿即读者可见；skip 不展示。按强度排序，ri 为原数组下标。 #}
+      {% if tier != 'skip' %}
+      <div class="card" data-path="relations.{{ ri }}">
+        <span class="flag" {{ flagstyle(r.label) }} data-path="relations.{{ ri }}.label" title="单击换标签，双击改文字">{{ r.label }}</span>
+        {% if preview and r.decision_tier %}<span class="tier" style="font-size:11px;opacity:.65;margin-left:6px">{{ r.decision_tier }}</span>{% endif %}
+        {% if preview and r._draft_warning == 'suspected_duplicate' %}
+        <span class="tier" style="font-size:11px;color:#B45309;margin-left:6px" title="与「{{ (r._dup_peer_titles or [])|join('、') }}」可能讲同一件事">Warning · 疑似重复</span>
+        {% endif %}
+        <p class="t" data-path="relations.{{ ri }}.title">{{ r.title }}</p>
+        {% if r.body %}<p class="b" data-path="relations.{{ ri }}.body">{{ r.body }}</p>{% endif %}
+        {% if r.details %}<div class="detail"><ul>{% for li in r.details %}<li data-path="relations.{{ ri }}.details.{{ loop.index0 }}">{{ li }}</li>{% endfor %}</ul></div>{% endif %}
+        <div class="srcs">{% for s in r.sources %}<p><span class="lab">来源</span><span data-path="relations.{{ ri }}.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div>
+        <div class="deps">{% for t in r.teams %}<span class="dep{% if t.startswith('→') or t.startswith('->') %} dep-sug{% endif %}" data-path="relations.{{ ri }}.teams.{{ loop.index0 }}">{{ t }}</span>{% endfor %}</div>
       </div>
+      {% endif %}
     {% endfor %}
     </div>
   </section>
@@ -78,7 +97,7 @@
           {% endfor %}
           {% if c.note %}<p class="note" style="margin-top:10px" data-path="contacts.{{ ci }}.note">{{ c.note }}</p>{% endif %}
         </div>
-        <div class="srcs">{% for s in c.sources %}<p><span class="lab">来源</span><span data-path="contacts.{{ ci }}.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div>
+        <div class="srcs">{% for s in c.sources %}<p><span class="lab">来源</span><span data-path="contacts.{{ ci }}.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div>
       </div>
     {% endfor %}
     </div>
@@ -99,7 +118,7 @@
       </div>
       {% endfor %}
     </div>
-    <div class="srcs">{% for s in d.keywords.sources %}<p><span class="lab">来源</span><span data-path="keywords.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div></div>
+    <div class="srcs">{% for s in d.keywords.sources %}<p><span class="lab">来源</span><span data-path="keywords.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div></div>
   </section>
 
   <section id="next">
@@ -118,12 +137,12 @@
       </div>
       {% endfor %}
     </div>
-    <div class="srcs">{% for s in d.plans.sources %}<p><span class="lab">来源</span><span data-path="plans.sources.{{ loop.index0 }}">{{ s }}</span></p>{% endfor %}</div></div>
+    <div class="srcs">{% for s in d.plans.sources %}<p><span class="lab">来源</span><span data-path="plans.sources.{{ loop.index0 }}">{{ s|urlize(target='_blank', rel='noopener noreferrer') }}</span></p>{% endfor %}</div></div>
   </section>
 
   <section id="views">
     <div class="sec-h"><div class="hrow"><img class="num" src="/static/assets/num_5.png" alt="5"><h2>沟通中提到的看法</h2><span class="k">非结论 · 不追溯发言人</span></div><p>以下来自各团队例会和对话记录里顺口说到的判断，只是当时的一种看法，不代表公司或团队结论，也不对应到任何具体的人。放在这里是因为它们可能对别的团队有启发。</p></div>
-    <div class="list">{% for v in d.views %}<div class="row"><div class="l j" data-path="views.{{ loop.index0 }}.topic">{{ v.topic }}</div><div class="r"><span data-path="views.{{ loop.index0 }}.text">{{ v.text }}</span><div class="s"><span class="lab">来源</span><span data-path="views.{{ loop.index0 }}.source">{{ v.source }}</span></div></div></div>{% endfor %}</div>
+    <div class="list">{% for v in d.views %}<div class="row"><div class="l j" data-path="views.{{ loop.index0 }}.topic">{{ v.topic }}</div><div class="r"><span data-path="views.{{ loop.index0 }}.text">{{ v.text|urlize(target='_blank', rel='noopener noreferrer') }}</span><div class="s"><span class="lab">来源</span><span data-path="views.{{ loop.index0 }}.source">{{ v.source|urlize(target='_blank', rel='noopener noreferrer') }}</span></div></div></div>{% endfor %}</div>
   </section>
 
   <section id="gap">
@@ -141,3 +160,7 @@
 <div class="endmark"><svg viewBox="0 0 120 120" width="64" height="64" fill="none" stroke="#8CC43A" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M60 14 C63 30 68 40 74 46 C82 47 92 48 104 49 C94 56 88 62 82 68 C84 78 86 88 88 100 C78 94 70 89 60 84 C50 89 42 94 32 100 C34 88 36 78 38 68 C32 62 26 56 16 49 C28 48 38 47 46 46 C52 40 57 30 60 14 Z" transform="rotate(-6 60 60)"/></svg><div class="cp">© GEEKPARK</div></div>
 </div></footer>
 {% endblock %}
+
+
+
+

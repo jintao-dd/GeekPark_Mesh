@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}CRM 审核 · {{ team }} · {{ slug }}{% endblock %}
+{% block head %}
+<style>
+.crm-review{
+  --panel:#F7F8F6;
+  --edge:#D8DDD6;
+  max-width:1280px;margin:0 auto;padding:28px 24px 96px;
+}
+.crm-review .top{
+  display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;
+  margin-bottom:22px;
+}
+.crm-review .eyebrow{
+  margin:0 0 8px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink3);font-weight:700;
+}
+.crm-review h1{
+  margin:0;font-size:clamp(28px,3.2vw,40px);line-height:1.15;letter-spacing:-.02em;color:var(--deep);
+}
+.crm-review h1 span{display:block;color:var(--ink2);font-weight:500;font-size:.58em;margin-top:8px;letter-spacing:0}
+.crm-review .lede{margin:10px 0 0;max-width:36em;color:var(--ink3);font-size:14.5px;line-height:1.55}
+.crm-review .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.crm-review .status{
+  display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;
+  border:1px solid var(--line);background:#fff;font-size:12.5px;font-weight:700;color:var(--ink2);
+}
+.crm-review .status.ok{background:#F4FAEC;border-color:#C9E3A3;color:#166534}
+.crm-review .status.pend{background:#FFFBEB;border-color:#FDE68A;color:#B45309}
+.crm-review .grid{
+  display:grid;grid-template-columns:minmax(280px,.92fr) minmax(360px,1.08fr);gap:18px;align-items:start;
+}
+@media (max-width:980px){.crm-review .grid{grid-template-columns:1fr}}
+.crm-review .panel{
+  background:#fff;border:1px solid var(--edge);border-radius:18px;overflow:hidden;
+  box-shadow:0 10px 28px rgba(20,56,47,.04);
+}
+.crm-review .panel-h{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+  padding:16px 18px;border-bottom:1px solid var(--line);background:var(--panel);
+}
+.crm-review .panel-h h2{margin:0;font-size:15px;font-weight:800;color:var(--deep);letter-spacing:.02em}
+.crm-review .panel-h small{color:var(--ink3);font-size:12.5px}
+.crm-review .panel-b{padding:8px 10px 14px;max-height:calc(100vh - 220px);overflow:auto}
+.crm-review .src,.crm-review .person{
+  margin:10px;padding:14px 14px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;
+}
+.crm-review .src:hover,.crm-review .person:focus-within{border-color:#C9E3A3;background:#FCFFF8}
+.crm-review .name{margin:0 0 8px;font-size:15px;font-weight:800;color:var(--ink)}
+.crm-review .dept{margin:0 0 10px;font-size:13.5px;color:var(--ink2);line-height:1.55}
+.crm-review .fact{
+  margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--panel);
+  font-size:13px;line-height:1.55;color:var(--ink2);
+}
+.crm-review .fact b{color:var(--deep);font-weight:700}
+.crm-review .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.crm-review .links a{
+  font-size:12px;font-weight:700;color:var(--deep);text-decoration:none;
+  padding:4px 10px;border-radius:999px;border:1px solid #C9E3A3;background:#F4FAEC;
+}
+.crm-review .links a:hover{filter:brightness(.97)}
+.crm-review label{
+  display:block;margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--ink3);
+}
+.crm-review textarea{
+  width:100%;min-height:148px;resize:vertical;box-sizing:border-box;
+  border:1px solid var(--line);border-radius:12px;padding:12px 12px;
+  font:inherit;font-size:14px;line-height:1.55;color:var(--ink);background:#fff;
+}
+.crm-review textarea:focus{outline:2px solid rgba(20,56,47,.18);border-color:var(--deep)}
+.crm-review .foot{
+  position:sticky;bottom:0;margin-top:18px;padding:14px 16px;border:1px solid var(--edge);
+  border-radius:16px;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);
+  display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+}
+.crm-review .foot .hint{font-size:13px;color:var(--ink3)}
+.crm-review .foot .hint b{color:var(--ink2)}
+.crm-review .empty{padding:28px 18px;color:var(--ink3);font-size:14px}
+</style>
+{% endblock %}
+{% block body %}
+{% include "adm_top.html" %}
+<div class="crm-review" id="crmReview"
+     data-slug="{{ slug }}"
+     data-team="{{ team }}">
+  <div class="top">
+    <div>
+      <p class="eyebrow">CRM 部门卡 · 审核</p>
+      <h1>{{ team }}<span>{{ period_label or slug }} · 发出去之前先改这里</span></h1>
+      <p class="lede">左边是出处。右边是即将发给负责人的正文。保存只改审核稿；通过之后，有负责人才会外发。</p>
+    </div>
+    <div class="actions">
+      <span class="status {% if status == 'approved' %}ok{% else %}pend{% endif %}" id="statusPill">
+        {% if status == 'approved' %}已通过，未外发{% else %}待审核{% endif %}
+      </span>
+      <a class="btn" href="{{ preview_url }}" target="_blank" rel="noopener">打开预览</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="panel" aria-label="出处">
+      <div class="panel-h">
+        <h2>出处</h2>
+        <small>周报与 CRM 原句</small>
+      </div>
+      <div class="panel-b">
+        {% if sources %}
+          {% for src in sources %}
+          <article class="src">
+            <h3 class="name">{{ src.title }}</h3>
+            {% if src.dept %}<p class="dept">{{ src.dept }}</p>{% endif %}
+            {% for fact in src.facts %}
+            <p class="fact">
+              <b>{% if fact.kind == 'open' %}还没做完{% elif fact.kind == 'next' %}下一步{% elif fact.kind == 'background' %}背景{% else %}判断{% endif %}{% if fact.day %} · {{ fact.day }}{% endif %}</b>
+              {{ fact.text }}
+            </p>
+            {% endfor %}
+            {% if src.urls %}
+            <div class="links">
+              {% for url in src.urls %}
+              <a href="{{ url }}" target="_blank" rel="noopener">纪要 / 链接</a>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </article>
+          {% endfor %}
+        {% else %}
+          <p class="empty">这一期还没有对得上的出处。</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="panel" aria-label="发出去的正文">
+      <div class="panel-h">
+        <h2>发出去的正文</h2>
+        <small id="savedAt">{% if updated_at %}上次保存 {{ updated_at }}{% else %}还没保存过{% endif %}</small>
+      </div>
+      <div class="panel-b" id="peopleList">
+        {% if people %}
+          {% for person in people %}
+          <article class="person">
+            <label>{{ person.title }}</label>
+            <textarea data-i="{{ loop.index0 }}" spellcheck="false">{{ person.text }}</textarea>
+          </article>
+          {% endfor %}
+        {% else %}
+          <p class="empty">没有可改的段落。</p>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <div class="foot">
+    <div class="hint">改完先 <b>保存</b>。确认无误再 <b>通过</b>。测试期通过后会发对照卡给测试接收人，并同步到开发群（带 👍/👎）；飞书卡和本页不要各点一次。</div>
+    <div class="actions">
+      <button class="btn" type="button" id="btnSave">保存</button>
+      <button class="btn pri" type="button" id="btnApprove">通过并发送</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  const root = document.getElementById("crmReview");
+  const slug = root.dataset.slug;
+  const team = root.dataset.team;
+  const statusPill = document.getElementById("statusPill");
+  const savedAt = document.getElementById("savedAt");
+  const toast = (msg) => {
+    const el = document.getElementById("toast");
+    if (!el) { alert(msg); return; }
+    el.textContent = msg;
+    el.classList.add("show");
+    setTimeout(() => el.classList.remove("show"), 2200);
+  };
+  const peoplePayload = () =>
+    Array.from(document.querySelectorAll("#peopleList textarea")).map((el) => el.value.trim());
+
+  async function post(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error((data && (data.error || data.detail)) || ("HTTP " + res.status));
+    }
+    return data;
+  }
+
+  document.getElementById("btnSave").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    btn.classList.add("is-busy");
+    try {
+      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review?team=${encodeURIComponent(team)}`, {
+        people: peoplePayload(),
+        team: team,
+      });
+      statusPill.textContent = data.status === "approved" ? "已通过，未外发" : "待审核";
+      statusPill.className = "status " + (data.status === "approved" ? "ok" : "pend");
+      savedAt.textContent = data.updated_at ? ("上次保存 " + data.updated_at) : "已保存";
+      toast("已保存，还没有外发");
+    } catch (err) {
+      toast("保存失败：" + (err.message || err));
+    } finally {
+      btn.classList.remove("is-busy");
+    }
+  });
+
+  document.getElementById("btnApprove").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    btn.classList.add("is-busy");
+    try {
+      await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review?team=${encodeURIComponent(team)}`, {
+        people: peoplePayload(),
+        team: team,
+      });
+      const data = await post(`/api/admin/crm-dept/${encodeURIComponent(slug)}/review/approve?team=${encodeURIComponent(team)}`, {
+        team: team,
+      });
+      statusPill.textContent = data.sent ? "已发给负责人" : "已通过，未外发";
+      statusPill.className = "status ok";
+      toast(data.sent ? "已发给负责人" : "已通过。还没有负责人，所以没有外发");
+    } catch (err) {
+      toast("通过失败：" + (err.message || err));
+    } finally {
+      btn.classList.remove("is-busy");
+    }
+  });
+})();
+</script>
+{% endblock %}

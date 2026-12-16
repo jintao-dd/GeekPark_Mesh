@@ -1,0 +1,57 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'entities' %}
+{% set kg_title = '实体' %}
+{% set kg_crumb = '实体' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>实体</h1>
+    <p>统一管理企业知识实体。列表数据来自 <span class="kg-mono">entities</span> 表。</p>
+  </div>
+  <div class="kg-actions">
+    <button type="button" class="kg-btn pri" disabled title="写入接口待接">新建实体</button>
+  </div>
+</div>
+<form class="kg-filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="搜索名称 / 别名">
+  <select name="kind">
+    <option value="">全部类型</option>
+    {% for k in kinds %}
+    <option value="{{ k }}" {% if kind==k %}selected{% endif %}>{{ k }}</option>
+    {% endfor %}
+  </select>
+  <button class="kg-btn" type="submit">筛选</button>
+</form>
+<div class="kg-panel">
+  <div class="kg-table-wrap">
+    <table class="kg-table">
+      <thead><tr><th>名称</th><th>类型</th><th>别名</th><th>首次出现</th><th></th></tr></thead>
+      <tbody>
+      {% for e in entities %}
+        <tr>
+          <td>
+            {% if e.db_id %}
+            <a href="/admin/kg/entities/by-id/{{ e.db_id }}">{{ e.name }}</a>
+            {% else %}
+            <a href="/admin/kg/entities/{{ e.id|urlencode }}">{{ e.name }}</a>
+            {% endif %}
+          </td>
+          <td><span class="kg-badge muted">{{ e.kind_label }}</span></td>
+          <td class="kg-muted">{{ e.aliases[:3]|join('、') or '—' }}</td>
+          <td class="kg-mono">{{ e.first_issue or '—' }}</td>
+          <td>
+            {% if e.db_id %}
+            <a href="/admin/kg/graph?focus_db_id={{ e.db_id }}">图谱</a>
+            {% else %}
+            <a href="/admin/kg/graph?focus={{ e.id|urlencode }}">图谱</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="kg-empty">没有匹配的实体</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,93 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'overview' %}
+{% set kg_title = '工作台' %}
+{% set kg_crumb = '工作台' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>工作台</h1>
+    <p>企业知识资产总览。实体来自库表，关系由已上线周报派生；标注 mock 的模块仍为前端原型。</p>
+  </div>
+  <div class="kg-actions">
+    <a class="kg-btn pri" href="/admin/kg/graph">打开图谱探索</a>
+    <a class="kg-btn" href="/admin/kg/governance">数据治理</a>
+  </div>
+</div>
+
+<div class="kg-grid kg-grid-3" style="margin-bottom:1rem">
+  {% for k in stats.kpis %}
+  <div class="kg-kpi">
+    <div class="label">{{ k.label }}{% if k.source != 'live' %}<span class="kg-source-tag">{{ k.source }}</span>{% endif %}</div>
+    <div class="value">{{ k.value }}{% if k.suffix %}{{ k.suffix }}{% endif %}</div>
+    <div class="hint">{{ k.hint }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="kg-grid kg-grid-overview">
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>资产增长（示意）</h2><span class="kg-muted" style="font-size:12px">derived</span></div>
+    <div class="kg-panel-b">
+      <div class="kg-spark" aria-hidden="true">
+        {% set mx = stats.growth_max or 1 %}
+        {% for g in stats.growth %}
+        <i title="{{ g.label }}" style="height:{{ (g.value / mx * 100)|round }}%"></i>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>实体类型分布</h2></div>
+    <div class="kg-panel-b">
+      {% set total = stats.kind_total or 1 %}
+      <div class="kg-bars">
+        {% for row in stats.kind_dist[:8] %}
+        <div class="kg-bar-row">
+          <span>{{ row.id }}</span>
+          <div class="kg-bar-track"><div class="kg-bar-fill" style="width:{{ (row.value / total * 100)|round }}%;background:{{ row.color }}"></div></div>
+          <b>{{ row.value }}</b>
+        </div>
+        {% else %}
+        <div class="kg-empty">暂无实体</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="kg-grid kg-grid-3" style="margin-top:1rem">
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>最近实体</h2><a class="kg-btn ghost" href="/admin/kg/entities">全部</a></div>
+    <div class="kg-panel-b">
+      <ul class="kg-list">
+        {% for e in stats.recent_entities %}
+        <li><a href="/admin/kg/entities/{{ e.id|urlencode }}">{{ e.name }}</a><span class="meta">{{ e.kind_label }}</span></li>
+        {% else %}<li class="kg-muted">暂无</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>最近关系</h2><a class="kg-btn ghost" href="/admin/kg/relations">全部</a></div>
+    <div class="kg-panel-b">
+      <ul class="kg-list">
+        {% for r in stats.recent_relations %}
+        <li><span>{{ (r.title or '')[:36] }}{% if (r.title or '')|length > 36 %}…{% endif %}</span><span class="meta">{{ r.type_label }}</span></li>
+        {% else %}<li class="kg-muted">暂无</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="kg-panel">
+    <div class="kg-panel-h"><h2>质量提醒</h2><a class="kg-btn ghost" href="/admin/kg/governance">处理</a></div>
+    <div class="kg-panel-b">
+      <ul class="kg-list">
+        {% for a in stats.alerts %}
+        <li>
+          <span>{{ (a.title or '')[:40] }}{% if (a.title or '')|length > 40 %}…{% endif %}<span class="kg-source-tag">{{ a.source }}</span></span>
+          <span class="kg-badge {{ 'warn' if a.severity=='medium' else 'info' }}">{{ a.kind }}</span>
+        </li>
+        {% else %}<li class="kg-muted">暂无异常</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

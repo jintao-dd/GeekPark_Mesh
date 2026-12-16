@@ -2,16 +2,95 @@
 {% block body %}
 <div class="adm">
 {% with nav='issues' %}{% include "adm_top.html" %}{% endwith %}
-<h1>各期</h1>
-<p class="muted" style="max-width:720px;line-height:1.6">管理后台从这里开始。点「修改源数据」进入某一期制作；读者页「往期」只显示<strong>已上线</strong>的期。
-{% if perms.write %}流程：新建 → 放素材 → 生成预览 → 管理员确认上线{% if perms.edm %} → <a href="/admin/edm">EDM</a>{% endif %}。{% endif %}</p>
+
+{% set _pages = pages|default(1) %}
+{% set _page = page|default(1) %}
+{% set _total = total|default(issues|length) %}
+{% set _ps = page_size|default(10) %}
+
+<header class="adm-page-head" data-reveal data-reveal-delay="0">
+  <h1>各期</h1>
+  <p>打开某一期继续制作。读者页往期只显示已上线内容。{% if perms.write %}流程：新建 → 放素材 → 生成预览 → 确认上线{% if perms.edm %} → <a href="/admin/edm">EDM</a>{% endif %}。{% endif %}</p>
+</header>
+
 {% if flash_err %}<p class="tag pend" style="display:inline-block;margin:0 0 14px">{{ flash_err }}</p>{% endif %}
 
-<h2>已有各期</h2>
-<table><tr><th>期</th><th>状态</th><th>更新时间</th><th>发布时间</th><th></th></tr>
+{% if perms.write %}
+<div class="adm-bento">
+  <div class="adm-tile" data-reveal data-reveal-delay="60">
+    <h2>新建下一期</h2>
+    <form class="box grid2" method="post" action="/admin/issue/new">
+      <div><label class="muted">期号（URL，默认 {{ suggest.slug }}）</label><input type="text" name="slug" required value="{{ suggest.slug }}" placeholder="2026-08-31"></div>
+      <div><label class="muted">版本号</label><input type="text" name="version" value="{{ suggest.version }}"></div>
+      <div style="align-self:end"><button class="btn pri" type="submit">创建并进入这一期</button></div>
+    </form>
+  </div>
+  <aside class="adm-tile adm-tile-note" data-reveal data-reveal-delay="120">
+    <b>上线时自动记日期</b>
+    期号默认用今天；发布日期在确认上线时记为当天，无需手填。
+  </aside>
+</div>
+{% endif %}
+
+<section class="adm-panel" data-reveal data-reveal-delay="160">
+<div class="adm-section-head">
+  <h2>期列表</h2>
+  <p class="muted">共 {{ _total }} 期{% if _total > _ps %} · 第 {{ _page }} / {{ _pages }} 页{% endif %}</p>
+</div>
+<div class="adm-panel-body">
+
+{% if issues %}
+<div class="adm-issue-board">
+{% for i in issues %}
+  <article class="adm-issue-card" data-reveal data-reveal-delay="{{ 200 + (loop.index0 * 70) }}" data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}">
+    <div>
+      <div class="title">
+        {% if perms.console %}<a href="/admin/issue/{{ i.slug }}{% if not perms.write %}?step=2{% endif %}">{{ i.display_date }}</a>{% else %}{{ i.display_date }}{% endif %}
+        {% if i.status=='published' %}<span class="tag ok">已上线</span>{% else %}<span class="tag pend">草稿</span>{% endif %}
+      </div>
+      <div class="adm-issue-meta">
+        <span class="mono">{{ i.slug }}</span>
+        <span>更新 {{ i.updated_at }}</span>
+        <span>发布 {{ i.published_at or '—' }}</span>
+        {% if i.status=='published' and i.embedding_label %}<span>向量 {{ i.embedding_label }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="issue-acts">
+      {% if perms.write %}
+      <a class="btn" href="/admin/issue/{{ i.slug }}">修改源数据</a>
+      {% elif perms.console %}
+      <a class="btn" href="/admin/issue/{{ i.slug }}?step=2">进入审校</a>
+      {% endif %}
+      {% if i.status=='published' %}
+      <a class="btn btn-view" href="/{{ i.slug }}">查看</a>
+      {% elif perms.write and i.has_preview %}
+      <a class="btn btn-view" href="/{{ i.slug }}?preview=1">查看</a>
+      {% elif perms.write %}
+      <span class="btn is-disabled btn-view" title="请先生成预览">暂无预览</span>
+      {% endif %}
+      {% if perms.publish %}
+        {% if i.status=='published' %}
+        <form method="post" action="/admin/issue/{{ i.slug }}/unpublish" class="js-unpublish" data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}"><button class="btn" type="submit">撤回上线</button></form>
+        {% elif i.can_go_live %}
+        <form method="post" action="/admin/issue/{{ i.slug }}/publish" class="js-publish" data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}"><input type="hidden" name="confirm" value=""><button class="btn pri-live" type="submit">上线</button></form>
+        {% else %}
+        <span class="btn is-disabled pub-slot" title="{{ i.publish_hint or '请先生成预览并完成检查' }}">上线</span>
+        {% endif %}
+      {% endif %}
+      {% if (i.status=='published' and perms.delete_published) or (i.status!='published' and perms.delete_draft) %}
+      <form method="post" action="/admin/issue/{{ i.slug }}/delete" class="js-delete-issue" data-label="{{ i.display_date }}" data-slug="{{ i.slug }}" data-published="{{ '1' if i.status=='published' else '0' }}"><input type="hidden" name="confirm_slug" value=""><button class="btn danger" type="submit">删除本期</button></form>
+      {% endif %}
+    </div>
+  </article>
+{% endfor %}
+</div>
+
+<div class="adm-table-wrap">
+<table><tr><th>期</th><th>状态</th><th>向量</th><th>更新时间</th><th>发布时间</th><th></th></tr>
 {% for i in issues %}<tr data-slug="{{ i.slug }}" data-label="{{ i.display_date }}" data-can-delete-draft="{{ '1' if perms.delete_draft else '0' }}">
-  <td>{% if perms.console %}<a href="/admin/issue/{{ i.slug }}{% if not perms.write %}?step=2{% endif %}"><b>{{ i.display_date }}</b></a>{% else %}<b>{{ i.display_date }}</b>{% endif %} <span class="muted">{{ i.slug }}</span></td>
+  <td>{% if perms.console %}<a href="/admin/issue/{{ i.slug }}{% if not perms.write %}?step=2{% endif %}"><b>{{ i.display_date }}</b></a>{% else %}<b>{{ i.display_date }}</b>{% endif %}</td>
   <td class="col-status">{% if i.status=='published' %}<span class="tag ok">已上线</span>{% else %}<span class="tag pend">草稿</span>{% endif %}</td>
+  <td class="col-embed muted">{% if i.status=='published' and i.embedding_label %}{{ i.embedding_label }}{% else %}—{% endif %}</td>
   <td class="col-updated">{{ i.updated_at }}</td>
   <td class="col-published">{{ i.published_at or '—' }}</td>
   <td class="acts">
@@ -52,16 +131,19 @@
   </td>
 </tr>{% endfor %}
 </table>
-
-{% if perms.write %}
-<h2>新建下一期</h2>
-<p class="muted">期号默认用今天日期；发布日期在<strong>确认上线</strong>时自动记为当天，无需手填。</p>
-<form class="box grid2" method="post" action="/admin/issue/new">
-<div><label class="muted">期号（URL，默认 {{ suggest.slug }}）</label><input type="text" name="slug" required value="{{ suggest.slug }}" placeholder="2026-08-31"></div>
-<div><label class="muted">版本号</label><input type="text" name="version" value="{{ suggest.version }}"></div>
-<div style="align-self:end"><button class="btn pri" type="submit">创建并进入这一期</button></div>
-</form>
+</div>
+{% else %}
+<div class="adm-empty">暂无各期。{% if perms.write %}用上方表单创建下一期。{% endif %}</div>
 {% endif %}
+
+{% if _pages > 1 %}
+<div class="adm-pager">
+  {% if _page > 1 %}<a class="btn" href="/admin/issues?page={{ _page - 1 }}&page_size={{ _ps }}">上一页</a>{% endif %}
+  {% if _page < _pages %}<a class="btn" href="/admin/issues?page={{ _page + 1 }}&page_size={{ _ps }}">下一页</a>{% endif %}
+</div>
+{% endif %}
+</div>
+</section>
 </div>
 <script>
 (function () {
@@ -71,7 +153,7 @@
     });
   }
 
-  function replacePubForm(tr, status, publishedAt) {
+  function replacePubForm(tr, status, publishedAt, skipTwin) {
     var acts = tr.querySelector('.issue-acts');
     if (!acts) return;
     var slug = tr.dataset.slug || '';
@@ -113,6 +195,12 @@
 
     var del = acts.querySelector('.js-delete-issue');
     if (del) del.dataset.published = status === 'published' ? '1' : '0';
+
+    if (!skipTwin && slug) {
+      document.querySelectorAll('tr[data-slug="' + CSS.escape(slug) + '"], .adm-issue-card[data-slug="' + CSS.escape(slug) + '"]').forEach(function (twin) {
+        if (twin !== tr) replacePubForm(twin, status, publishedAt, true);
+      });
+    }
   }
 
   function bindDelete(form) {
@@ -152,8 +240,9 @@
         if (!r.ok || data.ok === false) {
           throw new Error((data && data.error) || ('HTTP ' + r.status));
         }
-        var tr = form.closest('tr');
-        if (tr) tr.remove();
+        document.querySelectorAll('[data-slug="' + CSS.escape(slug) + '"]').forEach(function (el) {
+          if (el.matches('tr, .adm-issue-card')) el.remove();
+        });
       } catch (err) {
         if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
         await MeshDialog.alert({ title: '删除失败', body: String(err.message || err) });
@@ -161,20 +250,34 @@
     });
   }
 
+  async function askConfirm(opts) {
+    try {
+      if (window.MeshDialog && MeshDialog.confirm) {
+        return await MeshDialog.confirm(opts);
+      }
+    } catch (err) {
+      console.warn('MeshDialog.confirm failed', err);
+    }
+    return window.confirm((opts && opts.title ? opts.title + '\n' : '') + (opts && opts.body ? String(opts.body).replace(/<br\s*\/?>/gi, '\n') : ''));
+  }
+
   function bindPublish(form) {
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
+      e.stopPropagation();
+      if (form.dataset.submitting === '1') return;
       var slug = form.dataset.slug || '';
       var label = form.dataset.label || slug;
-      var ok = await MeshDialog.confirm({
+      var btn = form.querySelector('button[type="submit"]');
+      var ok = await askConfirm({
         title: '确认上线',
         body: '上线后读者可见「' + esc(label) + '」。此操作不可撤回。',
         okText: '确认上线',
         cancelText: '取消',
       });
       if (!ok) return;
-      var btn = form.querySelector('button[type="submit"]');
-      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
+      form.dataset.submitting = '1';
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.textContent = '上线中…'; }
       try {
         var body = new URLSearchParams();
         var r = await fetch(form.action, {
@@ -191,11 +294,21 @@
         if (!r.ok || data.ok === false) {
           throw new Error((data && data.error) || ('HTTP ' + r.status));
         }
-        var tr = form.closest('tr');
-        if (tr) replacePubForm(tr, 'published', data.published_at || '');
+        var host = form.closest('tr, .adm-issue-card');
+        if (host) replacePubForm(host, 'published', data.published_at || '');
+        else location.reload();
       } catch (err) {
-        if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
-        await MeshDialog.alert({ title: '上线失败', body: String(err.message || err) });
+        form.dataset.submitting = '0';
+        if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); btn.textContent = '上线'; }
+        try {
+          if (window.MeshDialog && MeshDialog.alert) {
+            await MeshDialog.alert({ title: '上线失败', body: String(err.message || err) });
+          } else {
+            alert('上线失败：' + String(err.message || err));
+          }
+        } catch (_) {
+          alert('上线失败：' + String(err.message || err));
+        }
       }
     });
   }
@@ -223,8 +336,8 @@
         var data = {};
         try { data = await r.json(); } catch (_) {}
         if (!r.ok || data.ok === false) throw new Error((data && data.error) || ('HTTP ' + r.status));
-        var tr = form.closest('tr');
-        if (tr) replacePubForm(tr, 'draft', '');
+        var host = form.closest('tr, .adm-issue-card');
+        if (host) replacePubForm(host, 'draft', '');
       } catch (err) {
         if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
         await MeshDialog.alert({ title: '撤回失败', body: String(err.message || err) });

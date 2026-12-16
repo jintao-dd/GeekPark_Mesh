@@ -1,0 +1,31 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'sources' %}
+{% set kg_title = '数据接入' %}
+{% set kg_crumb = '数据接入' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>数据接入</h1>
+    <p>知识数据来源与同步状态。周报素材为 live；外部通道含 mock 占位。</p>
+  </div>
+  <div class="kg-actions"><button class="kg-btn pri" disabled title="待接">新增数据源</button></div>
+</div>
+<div class="kg-panel">
+  <div class="kg-table-wrap">
+    <table class="kg-table">
+      <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>最近同步</th><th>数据标记</th></tr></thead>
+      <tbody>
+      {% for s in sources %}
+        <tr>
+          <td>{{ s.name }}</td>
+          <td class="kg-mono">{{ s.type }}</td>
+          <td><span class="kg-badge {{ 'ok' if s.status=='connected' else 'info' }}">{{ s.status }}</span></td>
+          <td class="kg-mono">{{ s.last_sync or '—' }}</td>
+          <td><span class="kg-source-tag">{{ s.source }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

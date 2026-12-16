@@ -1,0 +1,151 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'graph' %}
+{% set kg_title = '图谱探索' %}
+{% set kg_crumb = '图谱探索' %}
+{% block head %}
+<link rel="stylesheet" href="/static/kg/explorer.css?v=kg-ad2">
+<style>
+  body.kg-app .kg-content { padding: 0; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  body.kg-app .kg-main { min-height:0; }
+  body.kg-app .kg-top { display:none; }
+  body.kg-collapsed .kg-shell { grid-template-columns: var(--kg-side-sm) minmax(0,1fr); }
+  .kg-island-miss {
+    margin: 1rem 1.25rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid rgba(196,163,90,0.35);
+    border-radius: 10px;
+    background: rgba(196,163,90,0.08);
+    color: #e8efe6;
+    font-size: 0.88rem;
+  }
+  .kg-island-miss a { color: inherit; }
+</style>
+{% if not use_legacy and graph_island.ok %}
+  {% for href in graph_island.css %}
+  <link rel="stylesheet" href="{{ href }}">
+  {% endfor %}
+{% endif %}
+{% endblock %}
+{% block kg_body %}
+{% if use_legacy and fallback_reason == 'island_build_missing' %}
+<div class="kg-island-miss" role="status">
+  Vue Graph Island 构建产物缺失，已降级到旧 ESM。请在
+  <span class="kg-mono">mesh/frontend/kg-islands</span> 执行
+  <span class="kg-mono">npm run build</span> 后刷新；或继续使用
+  <a href="?legacy=1">legacy=1</a> 强制旧版。
+</div>
+{% endif %}
+
+{% if use_legacy %}
+{# —— Legacy ESM path (CDN Cytoscape + static/kg/graph/*); mutually exclusive with Island —— #}
+<section class="kgx" id="kgExplorer" data-kgx data-kg-runtime="legacy" aria-label="Mesh KG Spatial Explorer">
+  <div class="kgx-stage{% if not graph.nodes %} is-empty{% endif %}" id="kgStage">
+    <div id="kgCy" role="img" aria-label="知识图谱空间画布"></div>
+
+    <header class="kgx-chrome">
+      <div class="kgx-identity">
+        <button type="button" class="kgx-iconbtn" id="kgxNavToggle" title="导航" aria-label="切换导航">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7h16M4 12h10M4 17h16" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        </button>
+        <div>
+          <div class="kgx-kicker">Spatial Intelligence</div>
+          <h1>图谱探索</h1>
+        </div>
+      </div>
+      <div class="kgx-metrics" aria-label="子图规模">
+        <div><strong id="kgCountNodes">{{ graph.meta.node_count }}</strong><span>nodes</span></div>
+        <div><strong id="kgCountEdges">{{ graph.meta.edge_count }}</strong><span>edges</span></div>
+        {% if graph.meta.live_nodes is defined %}
+        <div class="is-live"><strong>{{ graph.meta.live_nodes }}</strong><span>live</span></div>
+        <div><strong>{{ graph.meta.derived_nodes }}</strong><span>derived</span></div>
+        {% endif %}
+      </div>
+    </header>
+
+    <div class="kgx-floatbar" role="toolbar" aria-label="探索工具">
+      <div class="kgx-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16.2 16.2 20 20" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <input id="kgGraphSearch" type="search" placeholder="搜索实体" autocomplete="off">
+        <button type="button" id="kgGraphSearchBtn">定位</button>
+      </div>
+      <div class="kgx-sep"></div>
+      <select id="kgKindFilter" aria-label="实体类型" title="实体类型">
+        <option value="">实体</option>
+        {% for k in kinds %}
+        <option value="{{ k }}" {% if k in kinds_selected %}selected{% endif %}>{{ k }}</option>
+        {% endfor %}
+      </select>
+      <select id="kgRelFilter" aria-label="关系类型" title="关系类型">
+        <option value="">关系</option>
+        {% for t in ontology_rel_types %}
+        <option value="{{ t.id }}" {% if t.id in rel_types_selected %}selected{% endif %}>{{ t.label }}</option>
+        {% endfor %}
+      </select>
+      <div class="kgx-sep"></div>
+      <div class="kgx-seg" data-kg-layouts>
+        <button type="button" class="is-on" data-kg-layout="cose" title="力导向">力</button>
+        <button type="button" data-kg-layout="concentric" title="同心">同</button>
+        <button type="button" data-kg-layout="breadthfirst" title="层次">层</button>
+        <button type="button" data-kg-layout="circle" title="环形">环</button>
+      </div>
+      <div class="kgx-sep"></div>
+      <button type="button" class="kgx-tool" id="kgExpandSelected" title="展开关联">展开</button>
+      <button type="button" class="kgx-tool" id="kgCollapseSelected" title="折叠展开">折叠</button>
+      <button type="button" class="kgx-tool" id="kgPathMode" title="路径探索">路径</button>
+      <button type="button" class="kgx-tool" id="kgFit" title="适配画布">适配</button>
+      <button type="button" class="kgx-tool" id="kgClearFocus" title="重置焦点">重置</button>
+      <button type="button" class="kgx-tool" id="kgFullscreen" title="全屏">全屏</button>
+    </div>
+
+    <div class="kgx-toast" id="kgStatus" hidden></div>
+    <div class="kgx-pathchip" id="kgPathChip" hidden></div>
+    <div class="kgx-hovercard" id="kgHoverCard" hidden></div>
+    <canvas id="kgMinimap" class="kgx-minimap" width="160" height="104" aria-label="缩略图"></canvas>
+    <div class="kgx-hint">滚轮缩放 · 拖拽平移 · 悬停预览 · 点击聚焦 · legacy</div>
+
+    {% if not graph.nodes %}
+    <div class="kg-graph-overlay"><p>暂无图谱数据。请先上线含关系卡的周报。</p></div>
+    {% endif %}
+  </div>
+
+  <aside class="kgx-inspector" id="kgInspector" aria-label="知识检查器">
+    <div class="kgx-inspector-inner">
+      <div class="kg-detail-card" id="kgDetail"></div>
+      <div class="kgx-legend">
+        <div class="kgx-legend-h">图例</div>
+        <div class="kg-legend-grid">
+          {% for k,c in kind_colors.items() %}
+          <span class="kg-legend-item"><i style="background:{{ c }}"></i>{{ k }}</span>
+          {% endfor %}
+        </div>
+        <p class="kg-footnote">边 derived · 虚线弱关系 · 标签按需显现</p>
+      </div>
+    </div>
+  </aside>
+</section>
+<script type="application/json" id="kgGraphData">{{ graph|tojson }}</script>
+
+{% else %}
+{# —— Vue Island path (npm Cytoscape bundled); exclusive with legacy —— #}
+<div
+  id="kg-island-graph"
+  data-kg-island="graph"
+  data-kg-runtime="island"
+  style="display:flex;flex:1;min-height:0;height:100%;flex-direction:column;"
+></div>
+<script type="application/json" id="kgGraphBootstrap">{{ graph_bootstrap|tojson }}</script>
+<script type="application/json" id="kgKindColors">{{ kind_colors|tojson }}</script>
+{% endif %}
+{% endblock %}
+{% block kg_scripts %}
+{% if use_legacy %}
+<script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script type="module" src="/static/kg/graph/main.js?v=kg-ad2"></script>
+{% elif graph_island.ok %}
+<script type="module" src="{{ graph_island.js }}"></script>
+{% else %}
+<script>
+  console.error("[Mesh KG] graph island missing and legacy not selected", {{ fallback_reason|tojson }});
+</script>
+{% endif %}
+{% endblock %}

@@ -1,20 +1,52 @@
-{# 后台顶栏：身份一行 + 少量导航，不堆「继续制作」这类含糊入口 #}
-<div class="adm-top">
+{# 后台侧栏壳：按任务分组，移动端抽屉 #}
+<button type="button" class="adm-nav-toggle" aria-label="打开后台导航" aria-expanded="false" aria-controls="admSide"><span></span></button>
+<div class="adm-scrim" aria-hidden="true"></div>
+<aside class="adm-side" id="admSide" aria-label="后台导航">
+  <a class="adm-side-brand" href="/">
+    <img src="/static/assets/mesh_logo.png" alt="">
+    <span class="meta"><b>Mesh</b><span>周报后台</span></span>
+  </a>
+  <nav class="adm-side-nav">
+    {% if perms.console %}
+    <div class="adm-side-group">知识图谱</div>
+    <a href="/admin/kg"><span class="dot"></span>KG 工作台</a>
+    <div class="adm-side-group">制作</div>
+    <a href="/admin/issues"{% if nav == 'issues' %} class="on"{% endif %}><span class="dot"></span>各期</a>
+    {% if perms.edm %}
+    <a href="/admin/edm"{% if nav == 'edm' %} class="on"{% endif %}><span class="dot"></span>EDM</a>
+    {% endif %}
+    {% if perms.push %}
+    <div class="adm-side-group">触达</div>
+    <a href="/admin/push"{% if nav == 'push' %} class="on"{% endif %}><span class="dot"></span>推送</a>
+    <a href="/admin/push/logs"{% if nav == 'push_logs' %} class="on"{% endif %}><span class="dot"></span>推送记录</a>
+    {% endif %}
+    {% endif %}
+    {% if perms.sv_push %}
+    {% if not perms.push %}<div class="adm-side-group">触达</div>{% endif %}
+    <a href="/admin/sv-push"{% if nav == 'sv_push' %} class="on"{% endif %}><span class="dot"></span>硅谷小纸条</a>
+    {% endif %}
+    {% if perms.console %}
+    <div class="adm-side-group">质量</div>
+    <a href="/admin/eval"{% if nav == 'eval' %} class="on"{% endif %}><span class="dot"></span>评测</a>
+    <a href="/admin/qa"{% if nav == 'qa' %} class="on"{% endif %}><span class="dot"></span>问答质量</a>
+    {% endif %}
+    {% if perms.sysadmin %}
+    <div class="adm-side-group">系统</div>
+    <a href="/admin/users"{% if nav == 'users' %} class="on"{% endif %}><span class="dot"></span>账号</a>
+    <a href="/admin/prompts"{% if nav == 'prompts' %} class="on"{% endif %}><span class="dot"></span>提示词</a>
+    <a href="/admin/models"{% if nav == 'models' %} class="on"{% endif %}><span class="dot"></span>模型</a>
+    <a href="/admin/open"{% if nav == 'open' %} class="on"{% endif %}><span class="dot"></span>开放 API</a>
+    {% endif %}
+  </nav>
+  <div class="adm-side-foot">
+    <div class="adm-side-who"><b>{{ user.d }}</b>{{ perms.role_cn }}</div>
+    <a href="/logout" class="quiet">退出登录</a>
+  </div>
+</aside>
+{# 兼容旧页：保留轻量顶栏信息，CSS 在有侧栏时隐藏 #}
+<div class="adm-top" hidden>
   <a href="/"><img src="/static/assets/mesh_logo.png" style="height:60px" alt="GeekPark Mesh"></a>
   <div>
     <div class="adm-who"><b>{{ user.d }}</b>{{ perms.role_cn }}</div>
-    <nav class="adm-nav" aria-label="后台导航">
-      {% if perms.console %}
-      <a href="/admin/issues"{% if nav == 'issues' %} class="on"{% endif %}>各期</a>
-      {% if perms.edm %}
-      <a href="/admin/edm"{% if nav == 'edm' %} class="on"{% endif %}>EDM</a>
-      {% endif %}
-      {% endif %}
-      {% if perms.sysadmin %}
-      <a href="/admin/users"{% if nav == 'users' %} class="on"{% endif %}>账号</a>
-      <a href="/admin/prompts"{% if nav == 'prompts' %} class="on"{% endif %}>提示词</a>
-      {% endif %}
-      <a href="/logout" class="quiet">退出</a>
-    </nav>
   </div>
 </div>

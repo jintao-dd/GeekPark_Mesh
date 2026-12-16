@@ -1,0 +1,45 @@
+/* Motion primitives for Vue Islands — consume --kg-motion-* tokens */
+
+.kg-m-fade-enter-active,
+.kg-m-fade-leave-active {
+  transition: opacity var(--kg-motion-ui, 220ms) var(--kg-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.kg-m-fade-enter-from,
+.kg-m-fade-leave-to {
+  opacity: 0;
+}
+
+.kg-m-drawer-enter-active,
+.kg-m-drawer-leave-active {
+  transition:
+    transform var(--kg-motion-panel, 300ms) var(--kg-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--kg-motion-panel, 300ms) var(--kg-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.kg-m-drawer-enter-from,
+.kg-m-drawer-leave-to {
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+.kg-m-modal-enter-active,
+.kg-m-modal-leave-active {
+  transition:
+    opacity var(--kg-motion-panel, 300ms) var(--kg-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform var(--kg-motion-panel, 300ms) var(--kg-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.kg-m-modal-enter-from,
+.kg-m-modal-leave-to {
+  opacity: 0;
+  transform: scale(0.98) translateY(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-m-fade-enter-active,
+  .kg-m-fade-leave-active,
+  .kg-m-drawer-enter-active,
+  .kg-m-drawer-leave-active,
+  .kg-m-modal-enter-active,
+  .kg-m-modal-leave-active {
+    transition-duration: 1ms !important;
+  }
+}

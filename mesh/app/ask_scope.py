@@ -11,11 +11,13 @@ from . import db, ingest
 class AskScope:
     """一次问答的检索与权限范围。"""
 
-    channel: str = "web"  # web | feishu_dm | feishu_group
+    channel: str = "web"  # web | feishu_dm | feishu_group | harness | push
     slug: str = ""
     team: str = ""
     date_from: str | None = None
     date_to: str | None = None
+    # True：强制不限时间；默认问答已不限时间，仅在需覆盖显式收窄时用
+    date_all: bool = False
     user_id: int | None = None
     feishu_open_id: str = ""
     chat_id: str = ""
@@ -27,15 +29,18 @@ class AskScope:
     @property
     def scope_key(self) -> str:
         """会话隔离键：每人 / 每群 / 每话题线程 独立。"""
+        from .agent.models import OPEN_ID_DM_CHANNELS
+
         if self.channel == "feishu_group":
             base = f"feishu:grp:{self.chat_id or 'unknown'}"
-        elif self.channel == "feishu_dm":
+        elif self.channel in OPEN_ID_DM_CHANNELS:
             base = f"feishu:dm:{self.feishu_open_id or self.user_id or 'unknown'}"
         else:
             base = f"web:u{self.user_id or 0}"
+        # 真实飞书私聊不靠 web_session_id 切会话；harness/push 可带 session 隔离
         if self.thread_id:
             base += f":t{self.thread_id}"
-        elif self.web_session_id:
+        elif self.web_session_id and self.channel != "feishu_dm":
             base += f":s{self.web_session_id}"
         if self.slug:
             base += f":issue{self.slug}"

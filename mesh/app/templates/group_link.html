@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>两日群录</title>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --mute: #6e6e73;
+    --line: #d2d2d7;
+    --paper: #f5f5f7;
+    --black: #000;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .hero {
+    min-height: 100vh;
+    background: var(--black);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 18vh 7vw 9vh;
+  }
+  .eyebrow {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+  }
+  h1 {
+    margin: 20px 0 28px;
+    font-size: clamp(72px, 11vw, 148px);
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 0.88;
+  }
+  .lede {
+    max-width: 38em;
+    margin: 0;
+    font-size: 19px;
+    line-height: 1.5;
+    color: rgba(255,255,255,.72);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 200px));
+    gap: 48px;
+    margin-top: 80px;
+  }
+  .num {
+    font-size: clamp(40px, 5vw, 64px);
+    font-weight: 500;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .cap {
+    margin-top: 8px;
+    font-size: 12px;
+    letter-spacing: 0.18em;
+    color: rgba(255,255,255,.5);
+  }
+  .bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 28px;
+    padding: 16px 7vw;
+    background: rgba(245,245,247,.88);
+    backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid rgba(0,0,0,.08);
+  }
+  .index {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .index a {
+    font-size: 13px;
+    text-decoration: none;
+    letter-spacing: -0.01em;
+  }
+  .index a:hover { text-decoration: underline; }
+  .index .count {
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+    margin-left: 6px;
+  }
+  .find {
+    flex: 0 0 auto;
+    width: 200px;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    padding: 8px 0;
+    outline: none;
+  }
+  .find::placeholder { color: #aeaeb2; }
+  .chat { padding: 84px 7vw 12px; border-top: 1px solid var(--line); }
+  .chat h2 {
+    margin: 0;
+    font-size: clamp(36px, 4.4vw, 64px);
+    font-weight: 500;
+    letter-spacing: -0.04em;
+    line-height: 1.02;
+  }
+  .meta {
+    margin: 14px 0 0;
+    color: var(--mute);
+    font-size: 14px;
+    letter-spacing: 0.01em;
+  }
+  .who {
+    margin: 42px 0 0;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: 108px 1fr;
+    gap: 22px;
+    padding: 13px 0;
+    border-bottom: 1px solid rgba(0,0,0,.06);
+  }
+  .time {
+    color: var(--mute);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    padding-top: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .text {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .text.quiet { color: var(--mute); }
+  .mark {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 1px 6px 2px;
+    border: 1px solid var(--ink);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    vertical-align: 2px;
+  }
+  .empty, .miss {
+    padding: 72px 7vw;
+    color: var(--mute);
+    font-size: 17px;
+  }
+  .foot {
+    padding: 88px 7vw 120px;
+    color: var(--mute);
+    font-size: 13px;
+    letter-spacing: 0.08em;
+  }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) {
+    .hero { min-height: auto; padding: 28vh 22px 56px; }
+    .stats { grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 56px; }
+    .bar { flex-direction: column; align-items: stretch; padding: 14px 22px; }
+    .find { width: 100%; }
+    .chat { padding: 56px 22px 8px; }
+    .line { grid-template-columns: 78px 1fr; gap: 12px; }
+    .foot, .empty, .miss { padding-left: 22px; padding-right: 22px; }
+  }
+</style>
+</head>
+<body>
+  <header class="hero">
+    <p class="eyebrow">Two days · Read only</p>
+    <h1>所有群</h1>
+    <p class="lede">{{ since_label }} 至 {{ until_label }}，机器人能看见的群消息都在下面。按群分开，同一个人连着说的收在一处。这一页只给你看，不发飞书。</p>
+    <div class="stats">
+      <div><div class="num">{{ groups }}</div><div class="cap">群</div></div>
+      <div><div class="num">{{ n }}</div><div class="cap">条</div></div>
+      <div><div class="num">{{ people }}</div><div class="cap">人</div></div>
+    </div>
+  </header>
+
+  {% if follows or item_hits %}
+  <section class="chat" id="loop">
+    <h2>后来对上的</h2>
+    <p class="meta">需求对上了会回在原来那条消息下面。过闸条目只记在这里，不发飞书。</p>
+    {% for hit in follows %}
+    <article class="line">
+      <time class="time">{{ hit.speaker_name or "未署名" }}</time>
+      <p class="text">{{ hit.crm_name }}{% if hit.quote %} · {{ hit.quote }}{% endif %}{% if hit.delivery == "sent" %}<span class="mark">已回</span>{% else %}<span class="mark">未发</span>{% endif %}</p>
+    </article>
+    {% endfor %}
+    {% for hit in item_hits %}
+    <article class="line">
+      <time class="time">{{ hit.owner_team or "未指定" }}</time>
+      <p class="text">{{ hit.crm_name }} 出现在 {{ hit.primary_name or hit.issue_slug }}<span class="mark">不发</span></p>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% if chats %}
+  <div class="bar">
+    <ul class="index">
+      {% for chat in chats %}
+      <li><a href="#g{{ loop.index }}">{{ chat.name }}<span class="count">{{ chat.n }}</span></a></li>
+      {% endfor %}
+    </ul>
+    <input class="find" id="find" type="search" placeholder="找一句" autocomplete="off" enterkeyhint="search">
+  </div>
+  {% for chat in chats %}
+  <section class="chat" id="g{{ loop.index }}">
+    <h2>{{ chat.name }}</h2>
+    <p class="meta">{{ chat.speakers|length }} 人 · {{ chat.n }} 条 · {{ chat.first }} — {{ chat.last }}</p>
+    {% for run in chat.runs %}
+    <h3 class="who">{{ run.speaker }}</h3>
+    {% for msg in run.messages %}
+    <article class="line" data-blob="{{ (chat.name ~ ' ' ~ run.speaker ~ ' ' ~ msg.body)|lower }}">
+      <time class="time">{{ msg.clock }}</time>
+      <p class="text{% if msg.quiet %} quiet{% endif %}">{{ msg.body }}{% if msg.mark %}<span class="mark">{{ msg.mark }}</span>{% endif %}</p>
+    </article>
+    {% endfor %}
+    {% endfor %}
+  </section>
+  {% endfor %}
+  <p class="miss" id="miss" hidden>没有这句。</p>
+  {% else %}
+  <p class="empty">这两天还没有群消息。</p>
+  {% endif %}
+  <p class="foot">不推送</p>
+  <script>
+    const find = document.getElementById("find");
+    const miss = document.getElementById("miss");
+    if (find) {
+      find.addEventListener("input", () => {
+        const q = find.value.trim().toLowerCase();
+        let shown = 0;
+        document.querySelectorAll(".chat").forEach((sec) => {
+          let any = false;
+          sec.querySelectorAll(".line").forEach((line) => {
+            const hit = !q || (line.dataset.blob || "").includes(q);
+            line.hidden = !hit;
+            if (hit) { any = true; shown += 1; }
+          });
+          sec.querySelectorAll(".who").forEach((who) => {
+            let node = who.nextElementSibling;
+            let visible = false;
+            while (node && !node.classList.contains("who")) {
+              if (node.classList.contains("line") && !node.hidden) visible = true;
+              node = node.nextElementSibling;
+            }
+            who.hidden = !visible;
+          });
+          sec.hidden = !any;
+        });
+        if (miss) miss.hidden = shown !== 0;
+      });
+    }
+  </script>
+</body>
+</html>

@@ -26,7 +26,13 @@ CREATE TABLE IF NOT EXISTS issues(
   published_items_snapshot TEXT,
   updated_at TEXT,
   published_at TEXT,
-  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+  embedding_status TEXT DEFAULT '',
+  embedding_total INTEGER DEFAULT 0,
+  embedding_done INTEGER DEFAULT 0,
+  embedding_model TEXT DEFAULT '',
+  embedding_at TEXT,
+  embedding_error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sources(
@@ -66,6 +72,8 @@ CREATE TABLE IF NOT EXISTS items(
   channel TEXT DEFAULT 'manual',
   merged_into INTEGER,
   source_labels TEXT,
+  raw_snippet TEXT,                              -- 原文较长去敏摘要，供问答深度成文
+  ask_permission TEXT DEFAULT 'all',             -- 问答可见范围：all=全员（默认）；预留 team/private 等
   created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
 );
 
@@ -76,7 +84,8 @@ CREATE TABLE IF NOT EXISTS entities(
   roles TEXT,
   first_issue TEXT,
   listed INTEGER DEFAULT 0,
-  aliases TEXT
+  aliases TEXT,
+  merged_into INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS cards(
@@ -178,6 +187,7 @@ CREATE TABLE IF NOT EXISTS item_facts(
   text_snippet TEXT,
   source_label TEXT,
   channel TEXT DEFAULT 'manual',
+  ask_permission TEXT DEFAULT 'all',
   toks TEXT,
   meta_json TEXT
 );
@@ -348,8 +358,40 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   answer_snippet TEXT,
   ok INTEGER DEFAULT 1,
   error TEXT,
-  pushed_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+  pushed_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+  mode TEXT,
+  feishu_open_id TEXT,
+  receive_display TEXT,
+  message_id TEXT,
+  audience_kind TEXT,
+  content_kind TEXT,
+  preset_ids TEXT,
+  operator_user_id INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+  id SERIAL PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  message_id TEXT UNIQUE,
+  chat_id TEXT,
+  chat_name TEXT,
+  chat_type TEXT DEFAULT 'group',
+  speaker_open_id TEXT,
+  speaker_name TEXT,
+  speaker_type TEXT,
+  msg_type TEXT,
+  text TEXT,
+  mentions_json TEXT,
+  members_json TEXT,
+  member_count INTEGER DEFAULT 0,
+  bound_team TEXT,
+  bound_label TEXT,
+  raw_json TEXT,
+  msg_create_time TEXT,
+  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+);
+CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at);
 
 CREATE TABLE IF NOT EXISTS mesh_jobs(
   job_kind TEXT NOT NULL,
@@ -373,4 +415,75 @@ CREATE TABLE IF NOT EXISTS mesh_llm_slots(
   slot_id INTEGER PRIMARY KEY,
   holder TEXT,
   taken_at DOUBLE PRECISION
+);
+
+-- Notion CRM 底库（全量/增量同步；周报仍按窗口投影）
+CREATE TABLE IF NOT EXISTS crm_sync_state(
+  kind TEXT PRIMARY KEY,
+  database_id TEXT,
+  database_title TEXT,
+  cursor_last_edited TEXT,
+  last_full_at TEXT,
+  last_incr_at TEXT,
+  row_count INTEGER DEFAULT 0,
+  status TEXT DEFAULT '',
+  error TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crm_companies(
+  id SERIAL PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  name TEXT, aliases TEXT, one_liner TEXT, sector TEXT, stage TEXT, website TEXT,
+  people_ids_json TEXT, people_names TEXT, props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crm_people(
+  id SERIAL PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  display_name TEXT, aliases TEXT, headline TEXT,
+  company_ids_json TEXT, company_names TEXT, sector TEXT, location TEXT,
+  email TEXT, wechat TEXT, linkedin TEXT,
+  interaction_ids_json TEXT, take_ids_json TEXT,
+  interaction_count TEXT, last_touched TEXT,
+  props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_people_name ON crm_people(display_name);
+CREATE INDEX IF NOT EXISTS idx_crm_people_touched ON crm_people(last_touched);
+CREATE INDEX IF NOT EXISTS idx_crm_companies_name ON crm_companies(name);
+CREATE TABLE IF NOT EXISTS crm_interactions(
+  id SERIAL PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  title TEXT, date_start TEXT, interact_type TEXT,
+  people_ids_json TEXT, people_names TEXT, our_side TEXT, output_link TEXT,
+  processed INTEGER DEFAULT 0, props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_ix_date ON crm_interactions(date_start);
+CREATE TABLE IF NOT EXISTS crm_takes(
+  id SERIAL PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  name TEXT, person_ids_json TEXT, person_names TEXT, verdict TEXT,
+  scenario TEXT, owner TEXT, last_reviewed TEXT, is_prospect TEXT,
+  props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_takes_reviewed ON crm_takes(last_reviewed);
+CREATE TABLE IF NOT EXISTS crm_page_blocks(
+  id SERIAL PRIMARY KEY,
+  notion_id TEXT NOT NULL,
+  owner_kind TEXT DEFAULT 'takes',
+  block_id TEXT UNIQUE NOT NULL,
+  parent_block_id TEXT,
+  ord INTEGER,
+  block_type TEXT,
+  text TEXT,
+  page_last_edited TEXT,
+  synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_blocks_page ON crm_page_blocks(notion_id, ord);
+CREATE INDEX IF NOT EXISTS idx_crm_blocks_kind ON crm_page_blocks(owner_kind);
+CREATE TABLE IF NOT EXISTS crm_cross_anchor(
+  id SERIAL PRIMARY KEY,
+  issue_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  anchor_edited TEXT,
+  updated_at TEXT,
+  UNIQUE(issue_id, kind)
 );

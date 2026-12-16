@@ -7,7 +7,7 @@ from . import db_conn
 
 _log = logging.getLogger("mesh.db")
 DB_PATH = db_conn.DB_PATH
-SCHEMA_VERSION = "1.8.2"
+SCHEMA_VERSION = "1.9.4"
 _DB_WRITE_LOCK = threading.RLock()
 
 IntegrityError = db_conn.IntegrityError
@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS issues(
   id INTEGER PRIMARY KEY, slug TEXT UNIQUE, date_start TEXT, date_end TEXT, period_label TEXT,
   version TEXT DEFAULT 'v1.4', status TEXT DEFAULT 'draft',   -- draft | published
   draft_json TEXT, published_json TEXT, published_items_snapshot TEXT,
-  updated_at TEXT, published_at TEXT, created_at TEXT DEFAULT (datetime('now'))
+  updated_at TEXT, published_at TEXT, created_at TEXT DEFAULT (datetime('now')),
+  embedding_status TEXT DEFAULT '', embedding_total INTEGER DEFAULT 0,
+  embedding_done INTEGER DEFAULT 0, embedding_model TEXT DEFAULT '',
+  embedding_at TEXT, embedding_error TEXT
 );
 CREATE TABLE IF NOT EXISTS sources(
   id INTEGER PRIMARY KEY, issue_id INTEGER, stype TEXT, team TEXT, title TEXT, filename TEXT, raw_path TEXT,
@@ -43,6 +46,7 @@ CREATE TABLE IF NOT EXISTS items(
   zone INTEGER, level TEXT, kind TEXT,           -- kind: fact | judgment
   text TEXT, entities TEXT, roles TEXT, signals TEXT, source_label TEXT, pointer TEXT,
   blocked INTEGER DEFAULT 0,                     -- 1 = ⑤区/L3，永不进分发与索引
+  ask_permission TEXT DEFAULT 'all',             -- 问答可见范围：all=全员（默认）；预留 team/private 等
   owner_team TEXT,                               -- 归属团队（条目级判定；聚合文档是混合体，不能按文件挂）
   channel TEXT DEFAULT 'manual',                 -- 继承自 source
   merged_into INTEGER,                           -- 跨通道合并后指向主条目 id；非空者不进后续管线
@@ -50,7 +54,8 @@ CREATE TABLE IF NOT EXISTS items(
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS entities(
-  id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, roles TEXT, first_issue TEXT, listed INTEGER DEFAULT 0, aliases TEXT
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, roles TEXT, first_issue TEXT, listed INTEGER DEFAULT 0, aliases TEXT,
+  merged_into INTEGER
 );
 CREATE TABLE IF NOT EXISTS cards(                -- 各团队要点卡（生成即 approved，供审校展示）
   id INTEGER PRIMARY KEY, issue_id INTEGER, team TEXT, card_json TEXT, status TEXT DEFAULT 'approved', -- approved|rejected
@@ -114,6 +119,7 @@ CREATE TABLE IF NOT EXISTS item_facts(
   text_snippet TEXT,
   source_label TEXT,
   channel TEXT DEFAULT 'manual',
+  ask_permission TEXT DEFAULT 'all',
   toks TEXT,
   meta_json TEXT
 );
@@ -257,6 +263,7 @@ CREATE TABLE IF NOT EXISTS user_ask_presets(
   schedule_time TEXT,
   schedule_dow INTEGER,
   team_scope TEXT,
+  channel TEXT DEFAULT '',
   enabled INTEGER DEFAULT 1,
   created_by INTEGER,
   last_pushed_at TEXT,
@@ -265,6 +272,43 @@ CREATE TABLE IF NOT EXISTS user_ask_presets(
 );
 CREATE INDEX IF NOT EXISTS idx_presets_user ON user_ask_presets(user_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled);
+CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled);
+CREATE TABLE IF NOT EXISTS sv_note_batches(
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'draft',
+  require_review INTEGER NOT NULL DEFAULT 1,
+  audience_kind TEXT DEFAULT 'company',
+  user_ids_json TEXT,
+  n_total INTEGER DEFAULT 0,
+  n_pending INTEGER DEFAULT 0,
+  n_approved INTEGER DEFAULT 0,
+  n_rejected INTEGER DEFAULT 0,
+  n_sent INTEGER DEFAULT 0,
+  n_skipped INTEGER DEFAULT 0,
+  created_by INTEGER,
+  note TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sv_note_drafts(
+  id INTEGER PRIMARY KEY,
+  batch_id INTEGER NOT NULL,
+  user_id INTEGER,
+  feishu_open_id TEXT,
+  display TEXT,
+  team TEXT,
+  preset_ids TEXT,
+  question TEXT,
+  body_md TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  error TEXT,
+  message_id TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status);
+CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at);
 CREATE TABLE IF NOT EXISTS preset_push_log(
   id INTEGER PRIMARY KEY,
   preset_id INTEGER NOT NULL,
@@ -272,7 +316,161 @@ CREATE TABLE IF NOT EXISTS preset_push_log(
   answer_snippet TEXT,
   ok INTEGER DEFAULT 1,
   error TEXT,
-  pushed_at TEXT DEFAULT (datetime('now'))
+  pushed_at TEXT DEFAULT (datetime('now')),
+  mode TEXT,
+  feishu_open_id TEXT,
+  receive_display TEXT,
+  message_id TEXT,
+  audience_kind TEXT,
+  content_kind TEXT,
+  preset_ids TEXT,
+  operator_user_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS feishu_hire_log(
+  id INTEGER PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  event_type TEXT,
+  feishu_open_id TEXT,
+  union_id TEXT,
+  user_id TEXT,
+  display_name TEXT,
+  en_name TEXT,
+  nickname TEXT,
+  employee_no TEXT,
+  employee_type INTEGER,
+  job_title TEXT,
+  join_time INTEGER,
+  department_ids_json TEXT,
+  status_json TEXT,
+  raw_json TEXT,
+  action_status TEXT DEFAULT 'pending',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id);
+CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+  id INTEGER PRIMARY KEY,
+  event_id TEXT UNIQUE,
+  message_id TEXT UNIQUE,
+  chat_id TEXT,
+  chat_name TEXT,
+  chat_type TEXT DEFAULT 'group',
+  speaker_open_id TEXT,
+  speaker_name TEXT,
+  speaker_type TEXT,
+  msg_type TEXT,
+  text TEXT,
+  mentions_json TEXT,
+  members_json TEXT,
+  member_count INTEGER DEFAULT 0,
+  bound_team TEXT,
+  bound_label TEXT,
+  raw_json TEXT,
+  msg_create_time TEXT,
+  parent_id TEXT,
+  root_id TEXT,
+  media_json TEXT,
+  thread_id TEXT,
+  talking_with_json TEXT,
+  talk_infer_method TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_msg_parent ON feishu_group_msg_log(parent_id);
+CREATE INDEX IF NOT EXISTS idx_group_msg_thread ON feishu_group_msg_log(chat_id, thread_id);
+CREATE TABLE IF NOT EXISTS feishu_person_map(
+  open_id TEXT PRIMARY KEY,
+  display_name TEXT,
+  user_id INTEGER,
+  crm_person_id TEXT,
+  note TEXT,
+  union_id TEXT,
+  employee_no TEXT,
+  department_ids_json TEXT,
+  avatar_url TEXT,
+  synced_at TEXT,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_feishu_person_user ON feishu_person_map(user_id);
+CREATE TABLE IF NOT EXISTS feishu_chat_roster(
+  chat_id TEXT NOT NULL,
+  open_id TEXT NOT NULL,
+  display_name TEXT,
+  chat_name TEXT,
+  member_role TEXT,
+  updated_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (chat_id, open_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_roster_open ON feishu_chat_roster(open_id);
+CREATE TABLE IF NOT EXISTS crm_sync_state(
+  kind TEXT PRIMARY KEY,
+  database_id TEXT,
+  database_title TEXT,
+  cursor_last_edited TEXT,
+  last_full_at TEXT,
+  last_incr_at TEXT,
+  row_count INTEGER DEFAULT 0,
+  status TEXT DEFAULT '',
+  error TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crm_companies(
+  id INTEGER PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  name TEXT, aliases TEXT, one_liner TEXT, sector TEXT, stage TEXT, website TEXT,
+  people_ids_json TEXT, people_names TEXT, props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crm_people(
+  id INTEGER PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  display_name TEXT, aliases TEXT, headline TEXT,
+  company_ids_json TEXT, company_names TEXT, sector TEXT, location TEXT,
+  email TEXT, wechat TEXT, linkedin TEXT,
+  interaction_ids_json TEXT, take_ids_json TEXT,
+  interaction_count TEXT, last_touched TEXT,
+  props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_people_name ON crm_people(display_name);
+CREATE INDEX IF NOT EXISTS idx_crm_people_touched ON crm_people(last_touched);
+CREATE INDEX IF NOT EXISTS idx_crm_companies_name ON crm_companies(name);
+CREATE TABLE IF NOT EXISTS crm_interactions(
+  id INTEGER PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  title TEXT, date_start TEXT, interact_type TEXT,
+  people_ids_json TEXT, people_names TEXT, our_side TEXT, output_link TEXT,
+  processed INTEGER DEFAULT 0, props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_ix_date ON crm_interactions(date_start);
+CREATE TABLE IF NOT EXISTS crm_takes(
+  id INTEGER PRIMARY KEY,
+  notion_id TEXT UNIQUE NOT NULL,
+  name TEXT, person_ids_json TEXT, person_names TEXT, verdict TEXT,
+  scenario TEXT, owner TEXT, last_reviewed TEXT, is_prospect TEXT,
+  props_json TEXT, last_edited_time TEXT, synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_takes_reviewed ON crm_takes(last_reviewed);
+CREATE TABLE IF NOT EXISTS crm_page_blocks(
+  id INTEGER PRIMARY KEY,
+  notion_id TEXT NOT NULL,
+  owner_kind TEXT DEFAULT 'takes',
+  block_id TEXT UNIQUE NOT NULL,
+  parent_block_id TEXT,
+  ord INTEGER,
+  block_type TEXT,
+  text TEXT,
+  page_last_edited TEXT,
+  synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_blocks_page ON crm_page_blocks(notion_id, ord);
+CREATE INDEX IF NOT EXISTS idx_crm_blocks_kind ON crm_page_blocks(owner_kind);
+CREATE TABLE IF NOT EXISTS crm_cross_anchor(
+  id INTEGER PRIMARY KEY,
+  issue_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  anchor_edited TEXT,
+  updated_at TEXT,
+  UNIQUE(issue_id, kind)
 );
 """
 
@@ -352,22 +550,233 @@ def _cols(con, table):
 
 def migrate(con):
     """就地升级旧库：老部署直接覆盖代码后启动即可，不丢数据。"""
+    _embedding_cols = [
+        ("issues", "embedding_status", "TEXT DEFAULT ''"),
+        ("issues", "embedding_total", "INTEGER DEFAULT 0"),
+        ("issues", "embedding_done", "INTEGER DEFAULT 0"),
+        ("issues", "embedding_model", "TEXT DEFAULT ''"),
+        ("issues", "embedding_at", "TEXT"),
+        ("issues", "embedding_error", "TEXT"),
+    ]
+    _push_log_cols = [
+        ("preset_push_log", "mode", "TEXT"),
+        ("preset_push_log", "feishu_open_id", "TEXT"),
+        ("preset_push_log", "receive_display", "TEXT"),
+        ("preset_push_log", "message_id", "TEXT"),
+        ("preset_push_log", "audience_kind", "TEXT"),
+        ("preset_push_log", "content_kind", "TEXT"),
+        ("preset_push_log", "preset_ids", "TEXT"),
+        ("preset_push_log", "operator_user_id", "INTEGER"),
+        ("user_ask_presets", "channel", "TEXT DEFAULT ''"),
+    ]
     if is_postgres():
+        # 群聊监听表：旧库可能只有表无 msg_create_time
+        try:
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+                  id SERIAL PRIMARY KEY,
+                  event_id TEXT UNIQUE,
+                  message_id TEXT UNIQUE,
+                  chat_id TEXT,
+                  chat_name TEXT,
+                  chat_type TEXT DEFAULT 'group',
+                  speaker_open_id TEXT,
+                  speaker_name TEXT,
+                  speaker_type TEXT,
+                  msg_type TEXT,
+                  text TEXT,
+                  mentions_json TEXT,
+                  members_json TEXT,
+                  member_count INTEGER DEFAULT 0,
+                  bound_team TEXT,
+                  bound_label TEXT,
+                  raw_json TEXT,
+                  msg_create_time TEXT,
+                  parent_id TEXT,
+                  root_id TEXT,
+                  media_json TEXT,
+                  thread_id TEXT,
+                  talking_with_json TEXT,
+                  talk_infer_method TEXT,
+                  created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+                )"""
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_chat "
+                "ON feishu_group_msg_log(chat_id, created_at)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker "
+                "ON feishu_group_msg_log(speaker_open_id, created_at)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_parent "
+                "ON feishu_group_msg_log(parent_id)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msg_thread "
+                "ON feishu_group_msg_log(chat_id, thread_id)"
+            )
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS feishu_person_map(
+                  open_id TEXT PRIMARY KEY,
+                  display_name TEXT,
+                  user_id INTEGER,
+                  crm_person_id TEXT,
+                  note TEXT,
+                  union_id TEXT,
+                  employee_no TEXT,
+                  department_ids_json TEXT,
+                  avatar_url TEXT,
+                  synced_at TEXT,
+                  updated_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
+                )"""
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_feishu_person_user "
+                "ON feishu_person_map(user_id)"
+            )
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS feishu_chat_roster(
+                  chat_id TEXT NOT NULL,
+                  open_id TEXT NOT NULL,
+                  display_name TEXT,
+                  chat_name TEXT,
+                  member_role TEXT,
+                  updated_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+                  PRIMARY KEY (chat_id, open_id)
+                )"""
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chat_roster_open "
+                "ON feishu_chat_roster(open_id)"
+            )
+        except Exception:
+            pass
         pg_add = [
             ("items", "owner_provenance", "TEXT"),
             ("items", "llm_owner_team_hint", "TEXT"),
-        ]
+            ("items", "ask_permission", "TEXT DEFAULT 'all'"),
+            ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
+            ("feishu_group_msg_log", "msg_create_time", "TEXT"),
+            ("feishu_group_msg_log", "parent_id", "TEXT"),
+            ("feishu_group_msg_log", "root_id", "TEXT"),
+            ("feishu_group_msg_log", "media_json", "TEXT"),
+            ("feishu_group_msg_log", "thread_id", "TEXT"),
+            ("feishu_group_msg_log", "talking_with_json", "TEXT"),
+            ("feishu_group_msg_log", "talk_infer_method", "TEXT"),
+            ("feishu_person_map", "union_id", "TEXT"),
+            ("feishu_person_map", "employee_no", "TEXT"),
+            ("feishu_person_map", "department_ids_json", "TEXT"),
+            ("feishu_person_map", "avatar_url", "TEXT"),
+            ("feishu_person_map", "synced_at", "TEXT"),
+            ("entities", "merged_into", "INTEGER"),
+        ] + _embedding_cols + _push_log_cols
         for table, col, decl in pg_add:
+            # Postgres：一条 ALTER 失败会脏掉整段事务；必须 rollback/savepoint，
+            # 否则后续列（如 user_ask_presets.channel）永远加不上。
+            try:
+                con.execute("SAVEPOINT mesh_pg_add_col")
+            except Exception:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+                try:
+                    con.execute("SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    pass
             try:
                 if col not in _cols(con, table):
                     con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                try:
+                    con.execute("RELEASE SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    pass
+            except Exception:
+                try:
+                    con.execute("ROLLBACK TO SAVEPOINT mesh_pg_add_col")
+                except Exception:
+                    try:
+                        con.rollback()
+                    except Exception:
+                        pass
+        # 问答权限字段默认全员可见（与 SQLite migrate 对齐）
+        try:
+            con.execute(
+                "UPDATE items SET ask_permission='all' "
+                "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+            )
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            con.execute(
+                "UPDATE item_facts SET ask_permission='all' "
+                "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+            )
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            from . import notion_crm
+
+            notion_crm.ensure_crm_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            from . import qa_log
+
+            qa_log.ensure_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            from .agent import usage_prefs as _usage_prefs
+
+            _usage_prefs.ensure_schema(con)
+        except Exception:
+            try:
+                con.rollback()
             except Exception:
                 pass
         try:
             set_setting(con, "schema_version", SCHEMA_VERSION)
         except Exception:
-            pass
-        ensure_search_fts_schema(con)
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            ensure_sv_note_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            ensure_search_fts_schema(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        try:
+            _maybe_normalize_issue_slugs(con)
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
         return
     add = [
         ("sources", "channel", "TEXT DEFAULT 'manual'"),
@@ -377,18 +786,42 @@ def migrate(con):
         ("items", "source_labels", "TEXT"),
         ("items", "owner_provenance", "TEXT"),
         ("items", "llm_owner_team_hint", "TEXT"),
+        ("items", "ask_permission", "TEXT DEFAULT 'all'"),
+        ("item_facts", "ask_permission", "TEXT DEFAULT 'all'"),
         ("users", "avatar_url", "TEXT"),
         ("issues", "published_items_snapshot", "TEXT"),
-    ]
+        ("entities", "merged_into", "INTEGER"),
+    ] + _embedding_cols + _push_log_cols
     for table, col, decl in add:
         try:
             if col not in _cols(con, table):
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except Exception:
             pass
+    # raw_snippet 字段：新 SCHEMA 已包含；旧库补加
+    try:
+        if "raw_snippet" not in _cols(con, "items"):
+            con.execute("ALTER TABLE items ADD COLUMN raw_snippet TEXT")
+    except Exception:
+        pass
     # 旧数据回填：owner_team 缺失时先沿用 team，管理员可在审校台改
     try:
         con.execute("UPDATE items SET owner_team=team WHERE owner_team IS NULL OR owner_team=''")
+    except Exception:
+        pass
+    # 问答权限字段默认全员可见
+    try:
+        con.execute(
+            "UPDATE items SET ask_permission='all' "
+            "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+        )
+    except Exception:
+        pass
+    try:
+        con.execute(
+            "UPDATE item_facts SET ask_permission='all' "
+            "WHERE ask_permission IS NULL OR TRIM(ask_permission)=''"
+        )
     except Exception:
         pass
     # 交叉问答事实表（旧库无 SCHEMA 里新表时补建）
@@ -413,6 +846,7 @@ def migrate(con):
       owner_team TEXT NOT NULL, stype TEXT, zone INTEGER, level TEXT, kind TEXT,
       primary_name TEXT, entities_json TEXT, roles_json TEXT, signals_json TEXT,
       text_snippet TEXT, source_label TEXT, channel TEXT DEFAULT 'manual',
+      ask_permission TEXT DEFAULT 'all',
       toks TEXT, meta_json TEXT)""")
     for idx_sql in (
         "CREATE INDEX IF NOT EXISTS idx_if_slug ON item_facts(issue_slug)",
@@ -459,6 +893,18 @@ def migrate(con):
     con.execute("""CREATE TABLE IF NOT EXISTS feishu_chat_bindings(
       chat_id TEXT PRIMARY KEY, chat_type TEXT DEFAULT 'group', team TEXT, label TEXT,
       created_at TEXT DEFAULT (datetime('now')), updated_at TEXT)""")
+    try:
+        from . import qa_log
+
+        qa_log.ensure_schema(con)
+    except Exception:
+        pass
+    try:
+        from .agent import usage_prefs as _usage_prefs
+
+        _usage_prefs.ensure_schema(con)
+    except Exception:
+        pass
     for ddl in (
         """CREATE TABLE IF NOT EXISTS chunk_index(
           chunk_id TEXT PRIMARY KEY, issue_slug TEXT NOT NULL, issue_id INTEGER, date_end TEXT,
@@ -509,15 +955,101 @@ def migrate(con):
         """CREATE TABLE IF NOT EXISTS user_ask_presets(
           id INTEGER PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'user', user_id INTEGER, target_team TEXT,
           title TEXT NOT NULL, question_template TEXT NOT NULL, schedule TEXT DEFAULT 'manual',
-          schedule_time TEXT, schedule_dow INTEGER, team_scope TEXT, enabled INTEGER DEFAULT 1,
-          created_by INTEGER, last_pushed_at TEXT,
+          schedule_time TEXT, schedule_dow INTEGER, team_scope TEXT, channel TEXT DEFAULT '',
+          enabled INTEGER DEFAULT 1, created_by INTEGER, last_pushed_at TEXT,
           created_at TEXT DEFAULT (datetime('now')), updated_at TEXT)""",
         "CREATE INDEX IF NOT EXISTS idx_presets_user ON user_ask_presets(user_id, enabled)",
         "CREATE INDEX IF NOT EXISTS idx_presets_team ON user_ask_presets(target_team, enabled)",
+        "CREATE INDEX IF NOT EXISTS idx_presets_channel ON user_ask_presets(channel, enabled)",
+        "ALTER TABLE user_ask_presets ADD COLUMN channel TEXT DEFAULT ''",
+        """CREATE TABLE IF NOT EXISTS sv_note_batches(
+          id INTEGER PRIMARY KEY,
+          status TEXT NOT NULL DEFAULT 'draft',
+          require_review INTEGER NOT NULL DEFAULT 1,
+          audience_kind TEXT DEFAULT 'company',
+          user_ids_json TEXT,
+          n_total INTEGER DEFAULT 0,
+          n_pending INTEGER DEFAULT 0,
+          n_approved INTEGER DEFAULT 0,
+          n_rejected INTEGER DEFAULT 0,
+          n_sent INTEGER DEFAULT 0,
+          n_skipped INTEGER DEFAULT 0,
+          created_by INTEGER,
+          note TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT,
+          finished_at TEXT)""",
+        """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+          id INTEGER PRIMARY KEY,
+          batch_id INTEGER NOT NULL,
+          user_id INTEGER,
+          feishu_open_id TEXT,
+          display TEXT,
+          team TEXT,
+          preset_ids TEXT,
+          question TEXT,
+          body_md TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          error TEXT,
+          message_id TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT)""",
+        "CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at)",
         """CREATE TABLE IF NOT EXISTS preset_push_log(
           id INTEGER PRIMARY KEY, preset_id INTEGER NOT NULL, user_id INTEGER,
           answer_snippet TEXT, ok INTEGER DEFAULT 1, error TEXT,
-          pushed_at TEXT DEFAULT (datetime('now')))""",
+          pushed_at TEXT DEFAULT (datetime('now')),
+          mode TEXT, feishu_open_id TEXT, receive_display TEXT, message_id TEXT,
+          audience_kind TEXT, content_kind TEXT, preset_ids TEXT, operator_user_id INTEGER)""",
+        """CREATE TABLE IF NOT EXISTS feishu_hire_log(
+          id INTEGER PRIMARY KEY, event_id TEXT UNIQUE, event_type TEXT,
+          feishu_open_id TEXT, union_id TEXT, user_id TEXT,
+          display_name TEXT, en_name TEXT, nickname TEXT, employee_no TEXT,
+          employee_type INTEGER, job_title TEXT, join_time INTEGER,
+          department_ids_json TEXT, status_json TEXT, raw_json TEXT,
+          action_status TEXT DEFAULT 'pending',
+          created_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_hire_log_open ON feishu_hire_log(feishu_open_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_hire_log_action ON feishu_hire_log(action_status, id)",
+        """CREATE TABLE IF NOT EXISTS feishu_group_msg_log(
+          id INTEGER PRIMARY KEY, event_id TEXT UNIQUE, message_id TEXT UNIQUE,
+          chat_id TEXT, chat_name TEXT, chat_type TEXT DEFAULT 'group',
+          speaker_open_id TEXT, speaker_name TEXT, speaker_type TEXT,
+          msg_type TEXT, text TEXT, mentions_json TEXT, members_json TEXT,
+          member_count INTEGER DEFAULT 0, bound_team TEXT, bound_label TEXT,
+          raw_json TEXT, msg_create_time TEXT, parent_id TEXT, root_id TEXT,
+          media_json TEXT, thread_id TEXT, talking_with_json TEXT,
+          talk_infer_method TEXT,
+          created_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_chat ON feishu_group_msg_log(chat_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_speaker ON feishu_group_msg_log(speaker_open_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_parent ON feishu_group_msg_log(parent_id)",
+        "CREATE INDEX IF NOT EXISTS idx_group_msg_thread ON feishu_group_msg_log(chat_id, thread_id)",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN msg_create_time TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN parent_id TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN root_id TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN media_json TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN thread_id TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN talking_with_json TEXT",
+        "ALTER TABLE feishu_group_msg_log ADD COLUMN talk_infer_method TEXT",
+        """CREATE TABLE IF NOT EXISTS feishu_person_map(
+          open_id TEXT PRIMARY KEY, display_name TEXT, user_id INTEGER,
+          crm_person_id TEXT, note TEXT, union_id TEXT, employee_no TEXT,
+          department_ids_json TEXT, avatar_url TEXT, synced_at TEXT,
+          updated_at TEXT DEFAULT (datetime('now')))""",
+        "CREATE INDEX IF NOT EXISTS idx_feishu_person_user ON feishu_person_map(user_id)",
+        "ALTER TABLE feishu_person_map ADD COLUMN union_id TEXT",
+        "ALTER TABLE feishu_person_map ADD COLUMN employee_no TEXT",
+        "ALTER TABLE feishu_person_map ADD COLUMN department_ids_json TEXT",
+        "ALTER TABLE feishu_person_map ADD COLUMN avatar_url TEXT",
+        "ALTER TABLE feishu_person_map ADD COLUMN synced_at TEXT",
+        """CREATE TABLE IF NOT EXISTS feishu_chat_roster(
+          chat_id TEXT NOT NULL, open_id TEXT NOT NULL,
+          display_name TEXT, chat_name TEXT, member_role TEXT,
+          updated_at TEXT DEFAULT (datetime('now')),
+          PRIMARY KEY (chat_id, open_id))""",
+        "CREATE INDEX IF NOT EXISTS idx_chat_roster_open ON feishu_chat_roster(open_id)",
         """CREATE TABLE IF NOT EXISTS mesh_jobs(
           job_kind TEXT NOT NULL, job_key TEXT NOT NULL,
           token INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,
@@ -535,10 +1067,141 @@ def migrate(con):
         except Exception:
             pass
     try:
+        from . import notion_crm
+
+        notion_crm.ensure_crm_schema(con)
+    except Exception:
+        pass
+    try:
         set_setting(con, "schema_version", SCHEMA_VERSION)
     except Exception:
         pass
+    try:
+        ensure_sv_note_schema(con)
+    except Exception:
+        pass
     ensure_search_fts_schema(con)
+    _maybe_normalize_issue_slugs(con)
+
+
+def ensure_sv_note_schema(con) -> None:
+    """硅谷小纸条批次/草稿表（SQLite + Postgres）。"""
+    if is_postgres():
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_batches(
+              id SERIAL PRIMARY KEY,
+              status TEXT NOT NULL DEFAULT 'draft',
+              require_review INTEGER NOT NULL DEFAULT 1,
+              audience_kind TEXT DEFAULT 'company',
+              user_ids_json TEXT,
+              n_total INTEGER DEFAULT 0,
+              n_pending INTEGER DEFAULT 0,
+              n_approved INTEGER DEFAULT 0,
+              n_rejected INTEGER DEFAULT 0,
+              n_sent INTEGER DEFAULT 0,
+              n_skipped INTEGER DEFAULT 0,
+              created_by INTEGER,
+              note TEXT,
+              created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+              updated_at TEXT,
+              finished_at TEXT)"""
+        )
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+              id SERIAL PRIMARY KEY,
+              batch_id INTEGER NOT NULL,
+              user_id INTEGER,
+              feishu_open_id TEXT,
+              display TEXT,
+              team TEXT,
+              preset_ids TEXT,
+              question TEXT,
+              body_md TEXT,
+              status TEXT NOT NULL DEFAULT 'pending',
+              error TEXT,
+              message_id TEXT,
+              created_at TEXT DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+              updated_at TEXT)"""
+        )
+    else:
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_batches(
+              id INTEGER PRIMARY KEY,
+              status TEXT NOT NULL DEFAULT 'draft',
+              require_review INTEGER NOT NULL DEFAULT 1,
+              audience_kind TEXT DEFAULT 'company',
+              user_ids_json TEXT,
+              n_total INTEGER DEFAULT 0,
+              n_pending INTEGER DEFAULT 0,
+              n_approved INTEGER DEFAULT 0,
+              n_rejected INTEGER DEFAULT 0,
+              n_sent INTEGER DEFAULT 0,
+              n_skipped INTEGER DEFAULT 0,
+              created_by INTEGER,
+              note TEXT,
+              created_at TEXT DEFAULT (datetime('now')),
+              updated_at TEXT,
+              finished_at TEXT)"""
+        )
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS sv_note_drafts(
+              id INTEGER PRIMARY KEY,
+              batch_id INTEGER NOT NULL,
+              user_id INTEGER,
+              feishu_open_id TEXT,
+              display TEXT,
+              team TEXT,
+              preset_ids TEXT,
+              question TEXT,
+              body_md TEXT,
+              status TEXT NOT NULL DEFAULT 'pending',
+              error TEXT,
+              message_id TEXT,
+              created_at TEXT DEFAULT (datetime('now')),
+              updated_at TEXT)"""
+        )
+    try:
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sv_drafts_batch ON sv_note_drafts(batch_id, status)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sv_drafts_user ON sv_note_drafts(user_id, created_at)"
+        )
+    except Exception:
+        pass
+
+
+def _maybe_normalize_issue_slugs(con) -> None:
+    """把 issues.slug 及所有依赖表的 issue_slug 规范为 YYYY-MM-DD。
+    幂等、轻量，每次启动跑一遍无妨。"""
+    from .issue_period import normalize_issue_slug
+
+    try:
+        rows = con.execute("SELECT id, slug FROM issues").fetchall()
+    except Exception:
+        return
+    for r in rows:
+        old = (r["slug"] or "").strip()
+        new = normalize_issue_slug(old) or old
+        if not new or new == old:
+            continue
+        # 级联更新依赖表（不删 issue 本身，保留 id）
+        for table, col in [
+            ("sources", "issue_slug"),
+            ("items", "issue_slug"),
+            ("search_fts", "issue_slug"),
+            ("entity_team_facts", "issue_slug"),
+            ("item_facts", "issue_slug"),
+            ("item_entity_facts", "issue_slug"),
+            ("chunk_index", "issue_slug"),
+            ("crm_cross_anchor", "issue_slug"),
+            ("preview_job_state", "issue_slug"),
+        ]:
+            try:
+                con.execute(f"UPDATE {table} SET {col}=? WHERE {col}=?", (new, old))
+            except Exception:
+                pass
+        con.execute("UPDATE issues SET slug=? WHERE id=?", (new, r["id"]))
 
 
 def _fts_columns(con) -> set[str]:
@@ -555,6 +1218,41 @@ def _init_pg_schema(con) -> None:
     con.executescript(schema_path.read_text(encoding="utf-8"))
 
 
+def ensure_pg_trgm_indexes(con) -> bool:
+    """为 PG 全文检索建 pg_trgm GIN 索引。
+
+    fts_pg 的召回是 `%term%` LIKE，普通 B-tree 用不上；trigram GIN 能让
+    子串匹配走索引，避免语料变大后的全表扫描。失败（无权限/扩展不可用）
+    只记日志，不影响主流程。
+    """
+    if getattr(con, "dialect", "sqlite") == "postgresql":
+        pass
+    else:
+        return False
+    try:
+        con.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_search_fts_toks_trgm ON search_fts USING gin (toks gin_trgm_ops)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_search_fts_title_trgm ON search_fts USING gin (title gin_trgm_ops)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_search_fts_body_trgm ON search_fts USING gin (body gin_trgm_ops)"
+        )
+        with write_lock():
+            commit_retry(con)
+        print("[mesh] pg_trgm indexes ensured", flush=True)
+        return True
+    except Exception as e:
+        print(f"[mesh] pg_trgm index skipped: {e}", flush=True)
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return False
+
+
 def ensure_search_fts_schema(con) -> bool:
     """
     确保 search_fts 含 toks/date_end（中文 MATCH 用）。
@@ -565,6 +1263,8 @@ def ensure_search_fts_schema(con) -> bool:
     if cols >= need:
         return False
     if getattr(con, "dialect", "sqlite") == "postgresql":
+        # PG：不重建表，只确保 trigram 索引存在（让 %term% LIKE 能走索引）
+        ensure_pg_trgm_indexes(con)
         return False
     con.execute("DROP TABLE IF EXISTS search_fts")
     con.execute("""CREATE VIRTUAL TABLE search_fts USING fts5(
@@ -667,17 +1367,33 @@ def set_setting(con, key, value):
 _TEAM_ALIAS_DEFAULT = {
     "Global Partnership": "Global Partnership 团队",
     "GP": "Global Partnership 团队",
+    "GP团队": "Global Partnership 团队",
+    "GP 团队": "Global Partnership 团队",
+    "Global Parknership": "Global Partnership 团队",
+    "Global Parknership 团队": "Global Partnership 团队",
+
     "硅谷 BD": "硅谷 BD 团队",
     "硅谷BD": "硅谷 BD 团队",
+    "硅谷": "硅谷 BD 团队",
+    "硅谷团队": "硅谷 BD 团队",
+    "硅谷的团队": "硅谷 BD 团队",
+    "湾区": "硅谷 BD 团队",
     "Founder Park": "社群",
     "FounderPark": "社群",
     "Founder Park 团队": "社群",
     "Founder's Park": "社群",
     "FP": "社群",
+    "社区内容": "社群",
+    "社区内容团队": "社群",
+    "内容运营": "社群",
     "内容侧": "编辑部",
     "编辑": "编辑部",
     "商业化": "商业化团队",
     "品牌": "品牌创意团队",
+    "公司大会": "公司大会",
+    "大会": "公司大会",
+    "活动档案": "公司大会",
+    "海外拓展": "海外拓展",
     "投资": "投资团队",
     "总裁办": "CEO / 总裁办",
     "播客": "音频播客团队",
@@ -691,6 +1407,13 @@ _TEAM_ALIAS_DEFAULT = {
 
 def _team_alias_map() -> dict:
     m = dict(_TEAM_ALIAS_DEFAULT)
+    # 飞书部门名 → Mesh 业务队（与 dept_team_map 同源）
+    try:
+        from .agent.dept_team_map import feishu_name_aliases
+
+        m.update(feishu_name_aliases())
+    except Exception:
+        pass
     raw = (os.environ.get("MESH_TEAM_ALIASES") or "").strip()
     if raw:
         try:
@@ -747,8 +1470,12 @@ def teams_from_blob(*parts: str) -> list[str]:
                 found.append(n)
     return found
 
-def _item_snippet(it: dict, limit: int = 240) -> str:
+def _item_snippet(it: dict, limit: int = 500) -> str:
     bits = []
+    # 优先用 LLM 生成的完整摘要（若有）
+    summary = str(it.get("summary") or it.get("raw_summary") or "").strip()
+    if summary:
+        bits.append(summary)
     if it.get("sub"):
         bits.append(str(it["sub"]))
     for row in it.get("rows") or []:
@@ -795,13 +1522,14 @@ def _collect_item_teams(it: dict, parent_label: str = "", group_title: str = "")
 
 def reindex_entity_facts(con, issue_id: int):
     """从已发布 JSON 物化 主体×团队×期号；仅 published 写入，草稿不进交叉语料。"""
+    from .issue_period import normalize_issue_slug
     row = con.execute(
         "SELECT slug, status, date_start, date_end, published_json FROM issues WHERE id=?",
         (issue_id,),
     ).fetchone()
     if not row:
         return
-    slug = row["slug"]
+    slug = normalize_issue_slug(row["slug"])
     con.execute("DELETE FROM entity_team_facts WHERE issue_slug=?", (slug,))
     if row["status"] != "published" or not (row["published_json"] or "").strip():
         return
@@ -889,23 +1617,58 @@ def reindex_all_entity_facts(con) -> int:
     return len(ids)
 
 
-def reindex_issue(con, issue_id: int, *, items: bool = True):
-    """仅已上线期进入搜索语料；草稿/未上线先清索引，避免问答/搜索泄露。
-    items=False 时只重建 published_json 层（FTS/entity），不写 live items 到 item_facts。"""
+def _add_issue_digest(add, data: dict) -> None:
+    """把「导语 + KPI + 期次引导问句」写成一条「本期概览」事实。
+
+    这样「最新一期讲了什么 / 本期概览 / 这期周报主要内容」能直接命中一条完整摘要，
+    而不是只捞到零散条目标题。空导语且无 KPI 时不写，避免制造空壳。
+    """
+    lead = str(data.get("lead") or "").strip()
+    kpis = data.get("kpis") or []
+    kpi_txt = "；".join(
+        f"{k.get('n')} {k.get('label')}" for k in kpis
+        if isinstance(k, dict) and (k.get("label") or k.get("n"))
+    )
+    if not lead and not kpi_txt:
+        return
+    slug = str(data.get("slug") or "").strip()
+    label = str(data.get("period_label") or slug).strip()
+    guide = f"本期周报讲了什么？{label} 一期的主要内容与概览。"
+    body = " ".join(filter(None, [
+        f"【{label}】" if label else "",
+        guide,
+        lead,
+        f"本期规模：{kpi_txt}。" if kpi_txt else "",
+    ]))
+    add("本期概览", f"{label} 本期概览" if label else "本期概览", body[:2000])
+
+
+def reindex_issue(con, issue_id: int, *, items: bool = True, rebuild_chunks: bool = True):
+    """重建检索语料。
+
+    - item_facts：任意期次的过闸条目（blocked=0），含草稿；供飞书问答。
+    - search_fts / 周报五块：仅 Published 的 published_json；草稿不写叙事 FTS。
+    - 永不索引 sources 原文或 blocked 条。
+    items=False 时只重建 published_json 层（FTS/entity），不写 items → item_facts。
+    rebuild_chunks=False 时跳过 chunk_index（Publish 可异步补建）。
+    """
     from . import tokenize as tok
+    from .issue_period import normalize_issue_slug
     row = con.execute(
         "SELECT slug, status, date_end, published_json FROM issues WHERE id=?",
         (issue_id,),
     ).fetchone()
     if not row:
         return
-    slug = row["slug"]
+    slug = normalize_issue_slug(row["slug"])
     con.execute("DELETE FROM search_fts WHERE issue_slug=?", (slug,))
     if row["status"] != "published" or not (row["published_json"] or "").strip():
         from . import item_facts, chunk_index
+        # 草稿：无周报叙事 FTS；过闸条目仍进 item_facts 供飞书问答
         item_facts.reindex_item_facts(con, issue_id)
         reindex_entity_facts(con, issue_id)
-        chunk_index.rebuild_issue(con, issue_id, items=False)
+        if rebuild_chunks:
+            chunk_index.rebuild_issue(con, issue_id, items=False)
         return
     date_end = row["date_end"] or ""
     try:
@@ -934,18 +1697,113 @@ def reindex_issue(con, issue_id: int, *, items: bool = True):
                 add(sec_name, it.get("name"), " ".join([it.get("sub",""), it.get("cert",""), g.get("title","")] + [f"{x.get('k')} {x.get('v')}" for x in it.get("rows", [])]))
     for v in data.get("views", []): add("沟通中提到的看法", v.get("topic"), (v.get("text","") + " " + v.get("source","")))
     for g in data.get("gaps", []): add("本期未汇入", g.get("topic"), g.get("text"))
+    # 本期概览：导语 + KPI + 期次引导问句。此前只存在于 published_json，
+    # 从不入索引 → 「最新一期讲了什么」类问法只能取到零散条目标题，答不出内容。
+    _add_issue_digest(add, data)
     for ds in data.get("data_sources") or []:
         add("Data Source", ds.get("team"), ds.get("text") or "")
     from . import item_facts, chunk_index
     if items:
         item_facts.reindex_item_facts(con, issue_id)
     else:
-        slug = row["slug"]
         con.execute("DELETE FROM item_facts WHERE issue_slug=?", (slug,))
         con.execute("DELETE FROM item_entity_facts WHERE issue_slug=?", (slug,))
         item_facts.sync_fts(con)
     reindex_entity_facts(con, issue_id)
-    chunk_index.rebuild_issue(con, issue_id, items=items)
+    if rebuild_chunks:
+        chunk_index.rebuild_issue(con, issue_id, items=items)
+        refresh_issue_embedding_status(con, issue_id)
+
+
+def refresh_issue_embedding_status(
+    con,
+    issue_id: int,
+    *,
+    status: str | None = None,
+    error: str | None = None,
+    running: bool = False,
+) -> dict:
+    """按 chunk_index / chunk_embeddings（当前 model）刷新该期 embedding 进度。"""
+    from . import chunk_index, embeddings
+
+    row = con.execute(
+        "SELECT slug, status, embedding_model FROM issues WHERE id=?", (issue_id,),
+    ).fetchone()
+    if not row:
+        return {}
+    from .issue_period import normalize_issue_slug
+    slug = normalize_issue_slug(row["slug"])
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    model = embeddings.model_name() if embeddings.is_configured() else ""
+    if row["status"] != "published":
+        con.execute(
+            "UPDATE issues SET embedding_status='', embedding_total=0, embedding_done=0, "
+            "embedding_model='', embedding_at=NULL, embedding_error=NULL WHERE id=?",
+            (issue_id,),
+        )
+        return {"slug": slug, "embedding_status": "", "embedding_model": ""}
+    if not embeddings.is_configured():
+        con.execute(
+            "UPDATE issues SET embedding_status='skipped', embedding_total=0, embedding_done=0, "
+            "embedding_model='', embedding_at=?, embedding_error=NULL WHERE id=?",
+            (now, issue_id),
+        )
+        return {"slug": slug, "embedding_status": "skipped", "embedding_model": ""}
+    total, done = chunk_index.embedding_counts_for_slug(con, slug, model=model)
+    stored_model = (row["embedding_model"] or "").strip()
+    err = (error or "").strip() or None
+    if status:
+        st = status
+    elif running:
+        st = "running"
+    elif total <= 0:
+        st = "completed"
+    elif done >= total:
+        st = "completed"
+    elif stored_model and stored_model != model:
+        # 换模型后：旧 completed 不能沿用，按当前 model 缺口重算
+        st = "partial" if done > 0 else "pending"
+    elif err and done <= 0:
+        st = "failed"
+    elif done > 0:
+        st = "partial"
+    else:
+        st = "pending"
+    record_model = model if st in ("completed", "running", "partial", "pending", "failed") else stored_model
+    if st == "completed":
+        record_model = model
+    con.execute(
+        "UPDATE issues SET embedding_status=?, embedding_total=?, embedding_done=?, "
+        "embedding_model=?, embedding_at=?, embedding_error=? WHERE id=?",
+        (st, total, done, record_model, now, err, issue_id),
+    )
+    return {
+        "slug": slug,
+        "embedding_status": st,
+        "embedding_total": total,
+        "embedding_done": done,
+        "embedding_model": record_model,
+        "embedding_error": err,
+    }
+
+
+def issues_needing_embedding(con) -> list[str]:
+    """已发布且向量未齐的期号（供启动回填 / 运维）。"""
+    from . import embeddings
+
+    if not embeddings.is_configured():
+        return []
+    out: list[str] = []
+    for r in con.execute(
+        "SELECT id, slug FROM issues WHERE status='published' ORDER BY date_end DESC"
+    ):
+        slug = r["slug"]
+        if not slug:
+            continue
+        info = refresh_issue_embedding_status(con, r["id"])
+        if info.get("embedding_status") in ("pending", "partial", "failed"):
+            out.append(slug)
+    return out
 
 
 def reindex_all_search(con) -> int:
@@ -988,6 +1846,7 @@ def delete_issue(con, slug: str) -> bool:
     con.execute("DELETE FROM edits WHERE issue_id=?", (iid,))
     con.execute("DELETE FROM mail_log WHERE issue_id=?", (iid,))
     con.execute("DELETE FROM versions WHERE issue_id=?", (iid,))
+    con.execute("DELETE FROM crm_cross_anchor WHERE issue_id=?", (iid,))
     con.execute("DELETE FROM issues WHERE id=?", (iid,))
     return True
 
@@ -1049,7 +1908,7 @@ def snapshot_published_items(con, issue_id: int) -> int:
     rows = [
         dict(x)
         for x in con.execute(
-            """SELECT id, source_id, team, stype, zone, level, kind, text, entities, roles, signals,
+            """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet, entities, roles, signals,
                source_label, pointer, blocked, owner_team, channel, merged_into, source_labels
                FROM items WHERE issue_id=? AND blocked=0 AND merged_into IS NULL""",
             (issue_id,),
@@ -1075,7 +1934,7 @@ def iter_index_items(con, issue_id: int):
         except Exception:
             _log.warning("published_items_snapshot corrupt for issue_id=%s", issue_id)
     for it in con.execute(
-        """SELECT id, source_id, team, stype, zone, level, kind, text, entities, roles, signals,
+        """SELECT id, source_id, team, stype, zone, level, kind, text, raw_snippet, entities, roles, signals,
            source_label, pointer, blocked, owner_team, channel, merged_into, source_labels
            FROM items WHERE issue_id=? AND blocked=0 AND merged_into IS NULL""",
         (issue_id,),
@@ -1116,8 +1975,13 @@ def prune_old_logs(con, *, ask_days: int = 180, push_days: int = 90) -> dict:
     return out
 
 
+# 挖掘或重生成卡片后，强制要求重新「生成周报草稿」。
+# 渐进预览骨架期间：若仍在 building，不打 _stale，避免进页瞬间被 draft_is_ready 判死。
 def mark_draft_stale(con, issue_id: int) -> None:
-    """挖掘或重生成卡片后，强制要求重新「生成周报草稿」。"""
+    """挖掘或重生成卡片后：草稿标 stale，并作废预览门禁（须再点「生成预览」）。
+
+    人工改稿不走这里；只有结构性数据变更才清 gate。
+    """
     row = con.execute("SELECT draft_json FROM issues WHERE id=?", (issue_id,)).fetchone()
     if not row or not row["draft_json"]:
         return
@@ -1125,24 +1989,89 @@ def mark_draft_stale(con, issue_id: int) -> None:
         data = json.loads(row["draft_json"])
     except Exception:
         return
-    if data.get("_stale"):
+    if data.get("_preview_building") or data.get("_preview_partial_ready"):
         return
-    data["_stale"] = True
+    changed = False
+    if not data.get("_stale"):
+        data["_stale"] = True
+        changed = True
+    try:
+        from .preview_gate_state import clear_preview_gate
+
+        before_ok = bool(data.get("_preview_gate_ok"))
+        data = clear_preview_gate(data)
+        if before_ok or data.get("_preview_gate_stale"):
+            changed = True
+    except Exception:
+        pass
+    if not changed:
+        return
     con.execute("UPDATE issues SET draft_json=? WHERE id=?", (json.dumps(data, ensure_ascii=False), issue_id))
 
 # ---------- 主体登记（用于"首次进入记录"）----------
+def _entity_names_from_relation_title(title: str) -> set[str]:
+    """Split relation card titles into endpoint names; avoid registering full 'A · B' strings."""
+    s = (title or "").strip()
+    if not s:
+        return set()
+    parts: set[str] = set()
+    try:
+        from .owner_guard import _title_entities
+
+        parts |= {p for p in _title_entities(s) if p}
+    except Exception:
+        pass
+    for p in re.split(r"[·—\-|/]", s):
+        p = (p or "").strip()
+        if len(p) >= 2:
+            parts.add(p)
+    # Prefer endpoints; never register the raw card title when it looks composite.
+    if any(x in s for x in ("·", "—", "•", "|", "/")):
+        parts.discard(s)
+    if parts:
+        return parts
+    return {s}
+
+
 def register_entities(con, data: dict, slug: str):
-    names = set()
-    for r in data.get("relations", []): names.add(r.get("title", ""))
-    for c in data.get("contacts", []):
-        for g in c.get("groups", []):
-            for it in g.get("items", []): names.add(it.get("name", ""))
-    for g in data.get("keywords", {}).get("groups", []):
-        for it in g.get("items", []): names.add(it.get("name", ""))
+    names: set[str] = set()
+    for r in data.get("relations", []) or []:
+        if not isinstance(r, dict):
+            continue
+        names |= _entity_names_from_relation_title(r.get("title") or "")
+    for c in data.get("contacts", []) or []:
+        if not isinstance(c, dict):
+            continue
+        for g in c.get("groups", []) or []:
+            if not isinstance(g, dict):
+                continue
+            for it in g.get("items", []) or []:
+                if isinstance(it, dict):
+                    names.add((it.get("name") or "").strip())
+    for g in (data.get("keywords") or {}).get("groups", []) or []:
+        if not isinstance(g, dict):
+            continue
+        for it in g.get("items", []) or []:
+            if isinstance(it, dict):
+                names.add((it.get("name") or "").strip())
+
+    try:
+        from .kg.normalize import guess_kind as _guess_kind
+    except Exception:
+        def _guess_kind(name, kind=None, roles=""):  # type: ignore
+            return (kind or "auto") or "auto"
+
     for n in names:
         n = (n or "").strip()
-        if not n: continue
-        con.execute("INSERT INTO entities(name,kind,first_issue) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING", (n, "auto", slug))
+        if not n:
+            continue
+        kind = _guess_kind(n, None, "")
+        if kind in ("", "unknown"):
+            kind = "auto"
+        con.execute(
+            "INSERT INTO entities(name,kind,first_issue) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
+            (n, kind, slug),
+        )
 
 def first_appearances(con, data: dict, slug: str) -> list[str]:
     """返回本期首次出现（此前归档中没有）的主体名"""

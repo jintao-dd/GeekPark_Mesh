@@ -10,18 +10,19 @@ import os
 import threading
 import time
 
-_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "2") or "2"))
+# 默认按全员高峰：进程内与全站同为 128（单 worker 时进程槽=真实上限）。
+_ASK_CONCURRENCY = max(1, int(os.environ.get("MESH_ASK_LLM_CONCURRENCY", "128") or "128"))
 _ASK_GLOBAL = max(
     _ASK_CONCURRENCY,
-    int(os.environ.get("MESH_ASK_LLM_GLOBAL", "4") or "4"),
+    int(os.environ.get("MESH_ASK_LLM_GLOBAL", "128") or "128"),
 )
-_JOB_CONCURRENCY = max(1, int(os.environ.get("MESH_JOB_LLM_CONCURRENCY", "2") or "2"))
+_JOB_CONCURRENCY = max(1, int(os.environ.get("MESH_JOB_LLM_CONCURRENCY", "16") or "16"))
 _JOB_GLOBAL = max(
     _JOB_CONCURRENCY,
-    int(os.environ.get("MESH_JOB_LLM_GLOBAL", "2") or "2"),
+    int(os.environ.get("MESH_JOB_LLM_GLOBAL", "32") or "32"),
 )
-_ASK_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_ASK_QUEUE_TIMEOUT", "120") or "120"))
-_JOB_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_JOB_QUEUE_TIMEOUT", "600") or "600"))
+_ASK_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_ASK_QUEUE_TIMEOUT", "300") or "300"))
+_JOB_QUEUE_TIMEOUT = max(1, int(os.environ.get("MESH_JOB_QUEUE_TIMEOUT", "900") or "900"))
 
 # 兼容旧测试/引用
 _LLM_CONCURRENCY = _ASK_CONCURRENCY

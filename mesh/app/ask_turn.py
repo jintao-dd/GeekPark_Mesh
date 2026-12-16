@@ -173,16 +173,20 @@ def _ground_answer(ans: str, prepared: dict) -> str:
 def generate_answer(q: str, prepared: dict, history: list[dict] | None = None) -> str:
     """history 忽略：禁止历史 Answer 进入成文。"""
     _ = history
+    from .agent.feishu_reply import _with_footer
+
     if prepared.get("direct_answer") is not None:
-        return prepared["direct_answer"]
+        return _with_footer(prepared["direct_answer"])
     ans = llm.answer_question(q, prepared["contexts"], mode=prepared["mode"], history=None)
-    return _ground_answer(ans, prepared)
+    return _with_footer(_ground_answer(ans, prepared))
 
 
 def generate_answer_stream(q: str, prepared: dict, history: list[dict] | None = None):
     _ = history
+    from .agent.feishu_reply import _with_footer
+
     if prepared.get("direct_answer") is not None:
-        ans = prepared["direct_answer"]
+        ans = _with_footer(prepared["direct_answer"])
         if ans:
             yield ans
         return
@@ -190,7 +194,7 @@ def generate_answer_stream(q: str, prepared: dict, history: list[dict] | None = 
     for chunk in llm.answer_question_stream(q, prepared["contexts"], mode=prepared["mode"], history=None):
         if chunk:
             parts.append(chunk)
-    ans = _ground_answer("".join(parts), prepared)
+    ans = _with_footer(_ground_answer("".join(parts), prepared))
     step = 48
     for i in range(0, len(ans), step):
         yield ans[i : i + step]

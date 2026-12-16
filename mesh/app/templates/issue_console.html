@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ issue.display_date }} · 周报后台</title>
 <link rel="icon" href="/static/assets/mesh_logo.png">
-<link rel="stylesheet" href="/static/console.css?v=team-stype-3">
+<link rel="stylesheet" href="/static/console.css?v=upload-queue-2">
 </head>
 <body>
 
@@ -87,9 +87,16 @@
     <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 16V4M12 4l-5 5M12 4l5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg></div>
     <h3>拖到这里，或点击选择</h3>
     <p>放入后按<strong>文件名</strong>自动识别团队；<code>内容聚合报告</code> / <code>数据聚合</code> 等混合包归「内容中心·数据聚合」。命名不准时在下方列表里改选即可</p>
-    <div class="kinds"><span>文档 docx / pdf / txt / csv / ics</span><span>编辑部请选：沟通记录 / 选题表 / 周例会</span><span>录音录屏请先转写后再放入</span></div>
-    <div class="rej" id="rej"></div>
+    <div class="kinds"><span>文档 docx / pdf / txt / csv / ics</span><span>编辑部请选：沟通记录 / 选题表 / 周例会</span><span>大会/活动复盘选：公司大会</span><span>录音录屏请先转写后再放入</span></div>
   </div>
+  <div class="upload-queue" id="uploadQueue" hidden>
+    <div class="uq-head">
+      <div class="uq-sum" id="uqSum">准备上传</div>
+      <button type="button" class="ghost uq-cancel" id="uqCancel" hidden title="已成功放入的会保留；正在传和还在排队的会停掉">取消还未上传的</button>
+    </div>
+    <ul class="uq-list" id="uqList"></ul>
+  </div>
+  <div class="rej" id="rej"></div>
   </form>
 
   <details class="more" style="margin-top:18px">
@@ -109,7 +116,17 @@
   {% endif %}
 
   <div class="files" id="files" style="margin-top:20px">
-    <div class="fh"><h4>已放入 <span id="fcount">{{ sources|length }}</span> 个来源</h4><span class="meta" id="fmeta">条目 {{ n_items }} · 其中硬拦 {{ n_blocked }}</span></div>
+    <div class="fh">
+      <h4>已放入 <span id="fcount">{{ sources|length }}</span> 个来源</h4>
+      <div class="fh-right">
+        <span class="meta" id="fmeta">条目 {{ n_items }} · 其中硬拦 {{ n_blocked }}</span>
+        {% if perms.write %}
+        <form method="post" action="/admin/issue/{{ issue.slug }}/sources/delete_all" class="js-confirm js-ajax js-clear-sources" data-title="全部移除来源" data-body="将删除本期全部来源及其条目，不可恢复。确认？" data-ok="全部移除" style="margin:0{% if not sources %};display:none{% endif %}">
+          <button class="x src-clear-all" type="submit" id="clearAllSources">全部移除</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
     <div id="frows">
       {% for s in sources %}
       <div class="frow" data-source-id="{{ s.id }}">
@@ -145,7 +162,15 @@
   <div class="actions pushed">
     {% if perms.write %}
     <button class="cta" id="to2" {% if not sources %}disabled{% endif %}>生成预览 <span class="arw">→</span></button>
-    <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">将自动生成要点卡与草稿，并进入预览编辑页</span>
+    <button class="ghost" id="remine" type="button" {% if not sources %}disabled{% endif %} style="margin-left:10px"{% if not n_items %} title="尚无挖掘结果时与「生成预览」相同，会先跑挖掘"{% endif %}>重新挖掘</button>
+    {% if issue.status == 'published' %}
+    <form method="post" action="/admin/issue/{{ issue.slug }}/create_revision" id="createRevision" style="display:inline;margin-left:10px">
+      <button class="ghost" type="submit" id="to2rev">用线上稿铺底草稿</button>
+    </form>
+    <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">已上线也可预览改稿；读者与 Ask 仍看线上版，确认上线后才替换</span>
+    {% else %}
+    <span class="hint" style="font-size:13px;color:var(--ink3);margin-left:12px">有挖掘结果时直接出预览；忙时可取消重来，不必等跑完</span>
+    {% endif %}
     {% else %}
     <button class="cta" data-go="2" disabled title="需要编辑权限">生成预览 <span class="arw">→</span></button>
     {% endif %}
@@ -250,7 +275,7 @@
         <li class="{% if cards %}ok{% else %}bad{% endif %}"><span class="m"></span><span>已生成团队要点卡<small>{% if not cards %}请点「生成预览」{% else %}{{ cards|length }} 张{% endif %}</small></span></li>
         <li class="{% if has_draft and not draft_stale %}ok{% else %}bad{% endif %}"><span class="m"></span><span>已生成周报草稿<small>{% if draft_stale %}挖掘/卡片已变更，请重新生成{% elif has_draft %}可预览{% else %}尚未生成{% endif %}</small></span></li>
         <li class="{% if n_noowner==0 %}ok{% else %}bad{% endif %}"><span class="m"></span><span>条目归属团队均已判定<small>{% if n_noowner %}{{ n_noowner }} 条待指定{% else %}无遗留{% endif %}</small></span></li>
-        <li class="{% if not sources_need_review %}ok{% else %}bad{% endif %}"><span class="m"></span><span>拆段归属已确认<small>{% if sources_need_review %}{{ sources_need_review|length }} 条待确认{% else %}无待确认{% endif %}</small></span></li>
+        <li class="{% if not sources_need_review %}ok{% else %}bad{% endif %}"><span class="m"></span><span>内容聚合拆段已确认<small>{% if sources_need_review %}{{ sources_need_review|length }} 条待确认{% else %}无待确认（仅聚合包需要）{% endif %}</small></span></li>
         <li class="{% if not weak_relations %}ok{% else %}bad{% endif %}"><span class="m"></span><span>弱关系已处理<small>{% if weak_relations %}{{ weak_relations|length }} 条待确认/删除{% else %}无弱关系{% endif %}</small></span></li>
       </ul>
       {% if sources_need_review %}
@@ -341,6 +366,9 @@
         <p id="busyHint">模型生成通常需要几十秒到几分钟，请勿关闭或刷新页面。</p>
       </div>
     </div>
+    <div class="busy-actions">
+      <button type="button" class="ghost" id="busyCancelRestart">取消并重新开始</button>
+    </div>
   </div>
 </div>
 
@@ -372,6 +400,6 @@ window.MESHADMIN = {
 };
 </script>
 <script src="/static/dialog.js?v=mesh-dlg-2"></script>
-<script src="/static/console.js?v=team-stype-3"></script>
+<script src="/static/console.js?v=upload-queue-2"></script>
 </body>
 </html>

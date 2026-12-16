@@ -138,10 +138,65 @@ def test_insert_id_sqlite():
             db.DB_PATH = old_path
 
 
+def test_agent_llm_pool_and_busy_answer():
+    from app.agent import runtime
+
+    assert runtime._agent_llm_pool("push") == "job"
+    assert runtime._agent_llm_pool("feishu_dm") == "ask"
+    assert runtime._agent_llm_pool("harness") == "ask"
+    ans = runtime._busy_answer(RuntimeError("当前问答较多，请稍后再试"))
+    assert ans.refused and ans.deny_reason == "busy"
+    assert "问答较多" in ans.text
+
+
+def test_agent_handle_message_busy_when_slot_full(monkeypatch=None):
+    """槽满时 handle_message 应直接 busy，不进大脑。"""
+    import threading
+    from app import ask_concurrency
+    from app.agent.models import AgentEnvelope
+    from app.agent.runtime import handle_message
+
+    old_c = ask_concurrency._ASK_CONCURRENCY
+    old_g = ask_concurrency._ASK_GLOBAL
+    old_t = ask_concurrency._ASK_QUEUE_TIMEOUT
+    old_sem = ask_concurrency._ASK_SEM
+    ask_concurrency._ASK_CONCURRENCY = 1
+    ask_concurrency._ASK_GLOBAL = 1
+    ask_concurrency._ASK_QUEUE_TIMEOUT = 1
+    ask_concurrency._ASK_SEM = threading.Semaphore(1)
+    ask_concurrency._LLM_SEM = ask_concurrency._ASK_SEM
+    held = ask_concurrency._ASK_SEM.acquire(timeout=1)
+    assert held
+    try:
+        # 占满进程槽后，第二路应 AskBusy（不等 DB 也可触发）
+        class _FakeCon:
+            dialect = "sqlite"
+
+            def execute(self, *a, **k):
+                raise RuntimeError("should_not_reach_db_after_sem")
+
+            def close(self):
+                pass
+
+        env = AgentEnvelope(text="hi", channel="harness", feishu_open_id="ou_test")
+        ans = handle_message(_FakeCon(), env)
+        assert ans.refused and ans.deny_reason == "busy"
+        assert "问答较多" in (ans.text or "")
+    finally:
+        ask_concurrency._ASK_SEM.release()
+        ask_concurrency._ASK_CONCURRENCY = old_c
+        ask_concurrency._ASK_GLOBAL = old_g
+        ask_concurrency._ASK_QUEUE_TIMEOUT = old_t
+        ask_concurrency._ASK_SEM = old_sem
+        ask_concurrency._LLM_SEM = old_sem
+
+
 if __name__ == "__main__":
     test_commit_retry_succeeds()
     test_llm_slot_releases()
     test_begin_turn_commits_session()
     test_maintenance_lock_release_only_when_held()
     test_insert_id_sqlite()
+    test_agent_llm_pool_and_busy_answer()
+    test_agent_handle_message_busy_when_slot_full()
     print("ok")

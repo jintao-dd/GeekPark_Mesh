@@ -1,0 +1,32 @@
+{% extends "kg/_shell.html" %}
+{% set kg_nav = 'settings' %}
+{% set kg_title = 'Islands Lab' %}
+{% set kg_crumb = 'Islands Lab' %}
+{% block kg_body %}
+<div class="kg-page-head">
+  <div>
+    <h1>Islands Lab</h1>
+    <p>工程挂载测试页。验证 Vite → <span class="kg-mono">static/kg/islands</span> → Jinja 注入。非正式产品入口。</p>
+  </div>
+  <div class="kg-actions">
+    <a class="kg-btn" href="/admin/kg/settings">返回系统</a>
+  </div>
+</div>
+
+{% if not smoke.ok %}
+<div class="kg-panel" style="padding:1.25rem">
+  <p class="kg-muted">未找到 Island 构建产物。请在 <span class="kg-mono">mesh/frontend/kg-islands</span> 执行 <span class="kg-mono">npm run build</span> 后刷新。</p>
+</div>
+{% endif %}
+
+<div id="kg-island-smoke" data-kg-island="smoke"></div>
+{% endblock %}
+
+{% block kg_scripts %}
+{% if smoke.ok %}
+  {% for href in smoke.css %}
+  <link rel="stylesheet" href="{{ href }}">
+  {% endfor %}
+  <script type="module" src="{{ smoke.js }}"></script>
+{% endif %}
+{% endblock %}

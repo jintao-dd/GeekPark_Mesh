@@ -1,0 +1,872 @@
+{% extends "base.html" %}{% block title %}推送 · GeekPark Mesh{% endblock %}
+{% block head %}
+<style>
+.adm.push-page{max-width:1100px}
+.push-lead{margin:0 0 14px;max-width:780px;color:var(--ink3);font-size:14px;line-height:1.65}
+.push-warn{display:block;margin:0 0 16px;padding:10px 14px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13.5px;line-height:1.5}
+.push-ok{display:none;margin:0 0 14px;padding:8px 12px;border-radius:10px;background:#F4FAEC;color:#3F6E14;font-size:13px}
+.push-err{display:none;margin:0 0 14px;padding:8px 12px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13px}
+.push-ok.show,.push-err.show{display:inline-block}
+.push-sec{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:18px}
+.push-sec h2{margin:0 0 6px;font-size:16px}
+.push-sec .hint{margin:0 0 12px;font-size:13px;color:var(--ink3);line-height:1.55}
+.push-grid{display:grid;gap:10px}
+@media(min-width:720px){.push-grid.cols-2{grid-template-columns:1fr 1fr}}
+.push-grid label{font-size:12.5px;color:var(--ink3);display:flex;flex-direction:column;gap:4px}
+.push-grid input,.push-grid select,.push-grid textarea{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px}
+.push-grid textarea{min-height:64px;resize:vertical}
+.push-row{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.push-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin-top:10px}
+.push-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.push-table th,.push-table td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.push-table th{font-size:12px;color:var(--ink3);font-weight:700;background:#FAFCF7;white-space:nowrap}
+.push-table tr:last-child td{border-bottom:0}
+.push-table .muted{color:var(--ink3);font-size:12px}
+.push-table .q{white-space:pre-wrap;word-break:break-word;max-width:420px}
+.push-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.push-acts .btn{padding:5px 11px;font-size:12.5px}
+.push-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;background:#F3F4F6;color:var(--ink2)}
+.push-tag.on{background:#ECFDF3;color:#166534}
+.push-tag.off{background:#FEF3F2;color:#B42318}
+.btn.is-busy{opacity:.55;pointer-events:none}
+.btn.is-muted{opacity:.72}
+</style>
+{% endblock %}
+{% block body %}
+<div class="adm push-page" id="push-root"
+  data-test-display="{{ test_display }}"
+  data-formal="{{ 1 if formal_enabled else 0 }}">
+{% with nav='push' %}{% include "adm_top.html" %}{% endwith %}
+<h1>推送</h1>
+<p class="push-lead">预设问题按「个人 &gt; 部门 &gt; 公司默认」生效。有个人预设时只用个人；否则部门；再否则公司默认。飞书主动推送仅 owner 可操作。操作不整页刷新。</p>
+<p class="push-warn">测试推送固定发给 <b>{{ test_display }}</b>（open_id 写死），无法改收件人，也不会发给其他人。</p>
+<p class="push-ok" id="push-flash-ok"></p>
+<p class="push-err" id="push-flash-err"></p>
+
+<section class="push-sec" id="company">
+  <h2>公司默认预设</h2>
+  <p class="hint">无人/无部门个人覆盖时使用。可用变量：<code>{user}</code> <code>{team}</code> <code>{today}</code></p>
+  <form id="form-company" class="push-grid cols-2" data-scope="company">
+    <label>标题<input name="title" required placeholder="例如：本周交叉关注"></label>
+    <label>启用
+      <select name="enabled"><option value="1" selected>启用</option><option value="0">停用</option></select>
+    </label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required placeholder="列出其它团队与硅谷BD同时接触的公司或人"></textarea></label>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn pri" type="submit">新增公司默认</button>
+    </div>
+  </form>
+  <div class="push-table-wrap">
+    <table class="push-table"><thead><tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="tbody-company"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="push-sec" id="team">
+  <h2>部门预设</h2>
+  <p class="hint">当前筛选：<b id="team-filter-label">全部部门</b></p>
+  <div class="push-row" style="margin-top:0">
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3)">部门
+      <select id="team-filter">
+        <option value="">全部</option>
+        {% for t in teams %}
+        <option value="{{ t }}"{% if team_filter==t %} selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <form id="form-team" class="push-grid cols-2" style="margin-top:14px" data-scope="team">
+    <label>部门
+      <select name="target_team" id="team-target" required>
+        {% for t in teams %}
+        <option value="{{ t }}"{% if team_filter==t %} selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>标题<input name="title" required></label>
+    <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn pri" type="submit">新增部门预设</button>
+    </div>
+  </form>
+  <div class="push-table-wrap">
+    <table class="push-table"><thead><tr><th>ID</th><th>部门</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="tbody-team"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="push-sec" id="user">
+  <h2>个人预设</h2>
+  <p class="hint">搜人后可为某人配置独立题；有个人题时不再走部门/公司默认。</p>
+  <form id="form-user-search" class="push-row" style="margin-top:0">
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink3);flex:1;min-width:200px">搜人
+      <input name="uq" id="user-q" value="{{ user_q }}" placeholder="显示名 / 用户名 / open_id" autocomplete="off">
+    </label>
+    <button class="btn" type="submit">搜索</button>
+  </form>
+  <p class="hint" id="user-search-hint" style="margin-top:10px;display:none"></p>
+  <div class="push-table-wrap" id="user-hits-wrap" style="display:none">
+    <table class="push-table"><thead><tr><th>用户</th><th>部门</th><th>当前生效</th><th>操作</th></tr></thead>
+      <tbody id="tbody-user-hits"></tbody>
+    </table>
+  </div>
+  <div id="user-focus-wrap" style="display:none">
+    <p class="hint" style="margin-top:14px">正在配置：<b id="focus-user-name"></b>（<span id="focus-user-team"></span>）· 当前生效来源 <b id="focus-source-label"></b></p>
+    <form id="form-user" class="push-grid cols-2" data-scope="user">
+      <input type="hidden" name="user_id" id="focus-user-id" value="">
+      <label>标题<input name="title" required></label>
+      <label style="grid-column:1/-1">问题模板<textarea name="question_template" required></textarea></label>
+      <div class="push-row" style="grid-column:1/-1">
+        <button class="btn pri" type="submit">新增个人预设</button>
+      </div>
+    </form>
+    <div class="push-table-wrap">
+      <table class="push-table"><thead><tr><th>ID</th><th>标题 / 问题</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="tbody-user"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="push-sec" id="send">
+  <h2>飞书推送</h2>
+  <p class="hint">预设问答与飞书 Bot 同一条 Agent 链路。测试推送硬闸仅杜锦涛；正式推送需先预览受众再确认。定时预生成默认关闭（不发飞书）。</p>
+  <form id="form-test-push" class="push-grid">
+    <label>内容类型
+      <select name="content_kind" id="content_kind">
+        <option value="effective_presets" selected>生效预设的问答结果</option>
+        <option value="custom">自定义通知文案</option>
+      </select>
+    </label>
+    <label id="custom_wrap" style="display:none">自定义文案
+      <textarea name="custom_text" id="custom_text" placeholder="自定义通知（测试只发杜锦涛；正式发给所选受众）"></textarea>
+    </label>
+    <div id="preset_pick_wrap" style="grid-column:1/-1">
+      <p class="hint" style="margin:0 0 8px">选用预设（可多选；<strong>不勾选</strong>=每人走当前启用的生效预设。勾选后按题面成文，停用也可选；同标题会自动对齐各人自己的那条）</p>
+      <div id="preset-pick-list" class="push-row" style="margin:0;gap:8px;flex-wrap:wrap"></div>
+      <p class="hint" id="preset-pick-empty" style="margin:8px 0 0;display:none">暂无候选预设（先加公司/个人预设，或指定用户后再刷新）</p>
+    </div>
+    <div class="push-row">
+      <button class="btn pri" type="submit" id="btn-test-push">测试推送（仅杜锦涛）</button>
+      <span class="muted">正式推送：{% if formal_enabled %}已开闸{% else %}未开闸（MESH_PUSH_FORMAL_ENABLED）{% endif %}</span>
+    </div>
+  </form>
+  {% if formal_enabled %}
+  <div class="push-grid cols-2" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
+    <label>正式受众
+      <select id="formal-audience-kind">
+        <option value="company" selected>全员（飞书通讯录）</option>
+        <option value="team">部门（Mesh 用户表）</option>
+        <option value="users">指定用户（可多选）</option>
+      </select>
+    </label>
+    <label id="formal-team-wrap" style="display:none">部门（可多选）
+      <select id="formal-team" multiple size="6" style="min-height:120px">
+        {% for t in teams %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+      </select>
+      <span class="hint" style="margin-top:4px">按住 Ctrl（Windows）或 ⌘（Mac）点选多个部门</span>
+    </label>
+    <label id="formal-company-ack-wrap" style="grid-column:1/-1">
+      <span style="display:flex;align-items:center;gap:8px;margin-top:6px">
+        <input type="checkbox" id="formal-company-ack"> 我确认影响范围为全员（飞书通讯录可见范围）
+      </span>
+    </label>
+    <div id="formal-users-wrap" style="display:none;grid-column:1/-1">
+      <p class="hint" style="margin:0 0 8px">在上方搜人结果点「加入推送」可加多人；名单：</p>
+      <div id="formal-push-recipients" class="push-row" style="margin:0;gap:6px"></div>
+      <p class="hint" style="margin:8px 0 0">「生效预设」= 每人按自己的个人/部门/公司题<strong>分别成文</strong>（内容可能不同）。「自定义文案」= 正文相同，仅称呼不同。</p>
+    </div>
+    <p class="hint" style="grid-column:1/-1;margin:0">步骤：选受众 → 点「预览受众」（全员首次约 20 秒）→ 勾确认（若全员）→ 「正式推送」。未预览时点正式推送会提示。</p>
+    <div class="push-row" style="grid-column:1/-1">
+      <button class="btn" type="button" id="btn-formal-preview">预览受众</button>
+      <button class="btn pri is-muted" type="button" id="btn-formal-send" title="请先点「预览受众」">正式推送（请先预览）</button>
+      <span class="muted" id="formal-preview-summary"></span>
+    </div>
+    <p class="hint" id="formal-preview-list" style="grid-column:1/-1;display:none"></p>
+  </div>
+  {% endif %}
+</section>
+
+<section class="push-sec" id="logs">
+  <h2>最近推送记录</h2>
+  <p class="hint" style="margin-top:0">摘要如下；完整正文与飞书复制请打开 <a href="/admin/push/logs">推送记录页</a>。</p>
+  <div class="push-table-wrap">
+    <table class="push-table"><thead><tr><th>时间</th><th>模式</th><th>收件人</th><th>结果</th><th>摘要</th></tr></thead>
+      <tbody id="tbody-logs"></tbody>
+    </table>
+  </div>
+  <div class="push-row">
+    <a class="btn" href="/admin/push/logs">打开推送记录（可读 / 可复制）</a>
+  </div>
+</section>
+</div>
+<script type="application/json" id="push-boot">{{ {
+  'teams': teams,
+  'team_filter': team_filter or '',
+  'company_presets': company_presets,
+  'team_presets': team_presets,
+  'user_q': user_q or '',
+  'user_hits': user_hits or [],
+  'focus_user': focus_user,
+  'user_presets': user_presets or [],
+  'focus_source_label': focus_source_label or '无',
+  'logs': logs or [],
+  'test_display': test_display,
+  'formal_enabled': 1 if formal_enabled else 0,
+}|tojson }}</script>
+<script>
+(function(){
+  var boot = {};
+  try { boot = JSON.parse(document.getElementById('push-boot').textContent || '{}'); } catch (e) { boot = {}; }
+  var state = {
+    teamFilter: boot.team_filter || '',
+    company: boot.company_presets || [],
+    team: boot.team_presets || [],
+    userQ: boot.user_q || '',
+    userHits: boot.user_hits || [],
+    focusUser: boot.focus_user || null,
+    userPresets: boot.user_presets || [],
+    focusSourceLabel: boot.focus_source_label || '无',
+    pushRecipients: [],
+    logs: boot.logs || [],
+    pickPresets: [],
+    selectedPresetIds: {},
+  };
+
+  function esc(s){
+    return String(s == null ? '' : s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function flash(ok, msg){
+    var okEl = document.getElementById('push-flash-ok');
+    var errEl = document.getElementById('push-flash-err');
+    okEl.classList.remove('show'); errEl.classList.remove('show');
+    okEl.textContent = ''; errEl.textContent = '';
+    if (!msg) return;
+    if (ok) { okEl.textContent = msg; okEl.classList.add('show'); }
+    else { errEl.textContent = msg; errEl.classList.add('show'); }
+  }
+  async function api(url, opts){
+    opts = opts || {};
+    var headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
+    if (opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    var r = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts, { headers: headers }));
+    var data = {};
+    try { data = await r.json(); } catch (_) {}
+    if (!r.ok) {
+      var err = (data && (data.error || data.detail)) || ('HTTP ' + r.status);
+      if (Array.isArray(err)) err = err.map(function(x){ return x.msg || JSON.stringify(x); }).join('; ');
+      throw new Error(typeof err === 'string' ? err : JSON.stringify(err));
+    }
+    return data;
+  }
+  function statusTag(enabled){
+    return enabled
+      ? '<span class="push-tag on">启用</span>'
+      : '<span class="push-tag off">停用</span>';
+  }
+  function actBtns(p, cols){
+    var en = Number(p.enabled) ? 1 : 0;
+    return '<div class="push-acts">'
+      + '<button type="button" class="btn js-toggle" data-id="'+p.id+'" data-enabled="'+(en?0:1)+'">'+(en?'停用':'启用')+'</button>'
+      + '<button type="button" class="btn js-del" data-id="'+p.id+'" data-title="'+esc(p.title||'')+'">删除</button>'
+      + '</div>';
+  }
+  function renderCompany(){
+    var tb = document.getElementById('tbody-company');
+    if (!state.company.length) {
+      tb.innerHTML = '<tr><td colspan="4" class="muted" style="padding:20px">尚无公司默认预设</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.company.map(function(p){
+      return '<tr data-id="'+p.id+'"><td class="muted">#'+p.id+'</td>'
+        + '<td><b>'+esc(p.title)+'</b><div class="q muted">'+esc(p.question_template)+'</div></td>'
+        + '<td>'+statusTag(p.enabled)+'</td><td>'+actBtns(p)+'</td></tr>';
+    }).join('');
+  }
+  function renderTeam(){
+    var label = document.getElementById('team-filter-label');
+    label.textContent = state.teamFilter || '全部部门';
+    var tb = document.getElementById('tbody-team');
+    if (!state.team.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:20px">该筛选下无部门预设</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.team.map(function(p){
+      return '<tr data-id="'+p.id+'"><td class="muted">#'+p.id+'</td><td>'+esc(p.target_team)+'</td>'
+        + '<td><b>'+esc(p.title)+'</b><div class="q muted">'+esc(p.question_template)+'</div></td>'
+        + '<td>'+statusTag(p.enabled)+'</td><td>'+actBtns(p)+'</td></tr>';
+    }).join('');
+  }
+  function renderUserHits(){
+    var wrap = document.getElementById('user-hits-wrap');
+    var hint = document.getElementById('user-search-hint');
+    var tb = document.getElementById('tbody-user-hits');
+    hint.style.display = 'none';
+    if (!state.userQ) { wrap.style.display = 'none'; tb.innerHTML = ''; return; }
+    if (!state.userHits.length) {
+      wrap.style.display = 'none';
+      hint.style.display = '';
+      hint.textContent = '未找到匹配用户「'+state.userQ+'」。请确认对方已在 Mesh「账号」里建档。';
+      return;
+    }
+    wrap.style.display = '';
+    var selected = {};
+    (state.pushRecipients || []).forEach(function(r){ selected[Number(r.id)] = true; });
+    tb.innerHTML = state.userHits.map(function(u){
+      var inList = !!selected[Number(u.id)];
+      return '<tr><td><b>'+esc(u.display||u.username)+'</b><div class="muted">'+esc(u.username)+' · '+esc(u.feishu_open_id||'无 open_id')+'</div></td>'
+        + '<td>'+esc(u.team||'—')+'</td>'
+        + '<td><span class="push-tag">'+esc(u.effective_label||'')+'</span> · '+(u.effective_n||0)+' 条</td>'
+        + '<td class="push-acts">'
+        + '<button type="button" class="btn js-focus-user" data-id="'+u.id+'">配置</button>'
+        + (inList
+          ? '<button type="button" class="btn js-remove-push-user" data-id="'+u.id+'">移出名单</button>'
+          : '<button type="button" class="btn pri js-add-push-user" data-id="'+u.id+'">加入推送</button>')
+        + '</td></tr>';
+    }).join('');
+  }
+  function renderPushRecipients(){
+    var box = document.getElementById('formal-push-recipients');
+    if (!box) return;
+    var list = state.pushRecipients || [];
+    if (!list.length) {
+      box.innerHTML = '<span class="muted">尚未加人。搜人后点「加入推送」。</span>';
+    } else {
+      box.innerHTML = list.map(function(u){
+        return '<span class="push-tag on" style="display:inline-flex;align-items:center;gap:6px">'
+          + esc(u.display||u.username||('#'+u.id))
+          + '<button type="button" class="js-remove-push-user" data-id="'+u.id+'" '
+          + 'style="border:0;background:transparent;cursor:pointer;color:inherit;padding:0;font:inherit" title="移出">×</button>'
+          + '</span>';
+      }).join('') + '<button type="button" class="btn js-clear-push-users" style="padding:4px 10px">清空名单</button>';
+    }
+    var kind = (document.getElementById('formal-audience-kind') || {}).value || '';
+    if (kind === 'users') reloadPresetPicks();
+  }
+  function renderUserFocus(){
+    var wrap = document.getElementById('user-focus-wrap');
+    if (!state.focusUser) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    document.getElementById('focus-user-name').textContent = state.focusUser.display || state.focusUser.username || '';
+    document.getElementById('focus-user-team').textContent = state.focusUser.team || '无部门';
+    document.getElementById('focus-source-label').textContent = state.focusSourceLabel || '无';
+    document.getElementById('focus-user-id').value = state.focusUser.id;
+    var tb = document.getElementById('tbody-user');
+    if (!state.userPresets.length) {
+      tb.innerHTML = '<tr><td colspan="4" class="muted" style="padding:20px">该用户尚无个人预设</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.userPresets.map(function(p){
+      return '<tr data-id="'+p.id+'"><td class="muted">#'+p.id+'</td>'
+        + '<td><b>'+esc(p.title)+'</b><div class="q muted">'+esc(p.question_template)+'</div></td>'
+        + '<td>'+statusTag(p.enabled)+'</td><td>'+actBtns(p)+'</td></tr>';
+    }).join('');
+  }
+  function renderLogs(){
+    var tb = document.getElementById('tbody-logs');
+    if (!state.logs.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="muted" style="padding:20px">暂无记录</td></tr>';
+      return;
+    }
+    tb.innerHTML = state.logs.map(function(L){
+      var snip = String(L.answer_snippet || '').slice(0, 160);
+      return '<tr><td class="muted">'+esc(L.pushed_at||'')+'</td><td>'+esc(L.mode||'—')+'</td>'
+        + '<td>'+esc(L.receive_display||L.user_id||'—')+'<div class="muted">'+esc(L.feishu_open_id||'')+'</div></td>'
+        + '<td>'+(Number(L.ok)? '<span class="push-tag on">成功</span>' : '<span class="push-tag off">失败</span>')
+        +(L.error? '<div class="muted">'+esc(L.error)+'</div>' : '')+'</td>'
+        + '<td class="q muted">'+esc(snip)+'</td></tr>';
+    }).join('');
+  }
+  function renderAll(){
+    renderCompany(); renderTeam(); renderUserHits(); renderUserFocus(); renderPushRecipients(); renderLogs();
+  }
+
+  async function reloadCompany(){
+    var d = await api('/api/admin/push/presets?scope=company');
+    state.company = d.presets || [];
+    renderCompany();
+  }
+  async function reloadTeam(){
+    var q = state.teamFilter ? ('&team='+encodeURIComponent(state.teamFilter)) : '';
+    var d = await api('/api/admin/push/presets?scope=team'+q);
+    state.team = d.presets || [];
+    renderTeam();
+  }
+  async function reloadUserPresets(){
+    if (!state.focusUser) return;
+    var d = await api('/api/admin/push/presets?scope=user&user_id='+state.focusUser.id);
+    state.userPresets = d.presets || [];
+    try {
+      var r = await api('/api/admin/push/resolve?user_id='+state.focusUser.id);
+      state.focusSourceLabel = r.source_label || '无';
+    } catch (_) {}
+    renderUserFocus();
+  }
+  async function reloadLogs(){
+    var d = await api('/api/admin/push/logs?limit=40');
+    state.logs = d.logs || [];
+    renderLogs();
+  }
+  async function reloadAfterMutation(scope){
+    if (scope === 'company') await reloadCompany();
+    else if (scope === 'team') await reloadTeam();
+    else if (scope === 'user') await reloadUserPresets();
+    else { await reloadCompany(); await reloadTeam(); if (state.focusUser) await reloadUserPresets(); }
+  }
+
+  async function createPreset(form){
+    var scope = form.dataset.scope;
+    var fd = new FormData(form);
+    var body = {
+      scope: scope,
+      title: (fd.get('title')||'').toString().trim(),
+      question_template: (fd.get('question_template')||'').toString().trim(),
+      enabled: Number(fd.get('enabled')||1),
+    };
+    if (scope === 'team') body.target_team = (fd.get('target_team')||'').toString().trim();
+    if (scope === 'user') body.user_id = Number(fd.get('user_id')||0);
+    await api('/api/admin/push/presets', { method: 'POST', body: body });
+    form.reset();
+    if (scope === 'user' && state.focusUser) {
+      document.getElementById('focus-user-id').value = state.focusUser.id;
+    }
+    if (scope === 'team' && state.teamFilter) {
+      document.getElementById('team-target').value = state.teamFilter;
+    }
+    await reloadAfterMutation(scope);
+    flash(true, '已保存');
+  }
+
+  async function togglePreset(id, enabled){
+    await api('/api/admin/push/presets/'+id+'/toggle', { method: 'POST', body: { enabled: enabled } });
+    await reloadCompany(); await reloadTeam(); if (state.focusUser) await reloadUserPresets();
+    flash(true, '已更新');
+  }
+  async function deletePreset(id, title){
+    var ok = await MeshDialog.confirm({
+      title: '删除预设',
+      body: '删除预设 #'+id+(title? '「'+title+'」' : '')+'？',
+      okText: '删除',
+    });
+    if (!ok) return;
+    await api('/api/admin/push/presets/'+id, { method: 'DELETE' });
+    await reloadCompany(); await reloadTeam(); if (state.focusUser) await reloadUserPresets();
+    flash(true, '已删除');
+  }
+
+  document.getElementById('form-company').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var btn = e.target.querySelector('[type=submit]');
+    try { if (btn) btn.classList.add('is-busy'); await createPreset(e.target); }
+    catch (err) { flash(false, String(err.message||err)); }
+    finally { if (btn) btn.classList.remove('is-busy'); }
+  });
+  document.getElementById('form-team').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var btn = e.target.querySelector('[type=submit]');
+    try { if (btn) btn.classList.add('is-busy'); await createPreset(e.target); }
+    catch (err) { flash(false, String(err.message||err)); }
+    finally { if (btn) btn.classList.remove('is-busy'); }
+  });
+  document.getElementById('form-user').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var btn = e.target.querySelector('[type=submit]');
+    try { if (btn) btn.classList.add('is-busy'); await createPreset(e.target); }
+    catch (err) { flash(false, String(err.message||err)); }
+    finally { if (btn) btn.classList.remove('is-busy'); }
+  });
+
+  document.getElementById('team-filter').addEventListener('change', async function(){
+    state.teamFilter = this.value || '';
+    var tt = document.getElementById('team-target');
+    if (state.teamFilter && tt) tt.value = state.teamFilter;
+    try { await reloadTeam(); flash(true, ''); }
+    catch (err) { flash(false, String(err.message||err)); }
+  });
+
+  document.getElementById('form-user-search').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var q = (document.getElementById('user-q').value || '').trim();
+    state.userQ = q;
+    var btn = e.target.querySelector('[type=submit]');
+    try {
+      if (btn) btn.classList.add('is-busy');
+      if (!q) { state.userHits = []; renderUserHits(); return; }
+      var d = await api('/api/admin/push/users?q='+encodeURIComponent(q));
+      state.userHits = d.users || [];
+      renderUserHits();
+      flash(true, '');
+    } catch (err) { flash(false, String(err.message||err)); }
+    finally { if (btn) btn.classList.remove('is-busy'); }
+  });
+
+  document.getElementById('push-root').addEventListener('click', async function(e){
+    var t = e.target.closest('.js-toggle');
+    if (t) {
+      try { t.classList.add('is-busy'); await togglePreset(Number(t.dataset.id), Number(t.dataset.enabled)); }
+      catch (err) { flash(false, String(err.message||err)); }
+      finally { t.classList.remove('is-busy'); }
+      return;
+    }
+    t = e.target.closest('.js-del');
+    if (t) {
+      try { t.classList.add('is-busy'); await deletePreset(Number(t.dataset.id), t.dataset.title||''); }
+      catch (err) { flash(false, String(err.message||err)); }
+      finally { t.classList.remove('is-busy'); }
+      return;
+    }
+    t = e.target.closest('.js-focus-user');
+    if (t) {
+      var id = Number(t.dataset.id);
+      var u = (state.userHits || []).find(function(x){ return Number(x.id) === id; });
+      if (!u) return;
+      state.focusUser = u;
+      try {
+        t.classList.add('is-busy');
+        var d = await api('/api/admin/push/presets?scope=user&user_id='+id);
+        state.userPresets = d.presets || [];
+        var r = await api('/api/admin/push/resolve?user_id='+id);
+        state.focusSourceLabel = r.source_label || u.effective_label || '无';
+        renderUserFocus();
+        flash(true, '');
+      } catch (err) { flash(false, String(err.message||err)); }
+      finally { t.classList.remove('is-busy'); }
+      return;
+    }
+    t = e.target.closest('.js-add-push-user');
+    if (t) {
+      var addId = Number(t.dataset.id);
+      var addU = (state.userHits || []).find(function(x){ return Number(x.id) === addId; });
+      if (!addU) return;
+      if (!(state.pushRecipients || []).some(function(x){ return Number(x.id) === addId; })) {
+        state.pushRecipients = (state.pushRecipients || []).concat([{
+          id: addU.id,
+          display: addU.display || addU.username || '',
+          username: addU.username || '',
+          team: addU.team || '',
+          feishu_open_id: addU.feishu_open_id || '',
+        }]);
+      }
+      var kindEl = document.getElementById('formal-audience-kind');
+      if (kindEl && kindEl.value !== 'users') {
+        kindEl.value = 'users';
+        syncFormalAudienceUI();
+      }
+      renderUserHits();
+      renderPushRecipients();
+      flash(true, '已加入推送名单（'+state.pushRecipients.length+' 人）');
+      return;
+    }
+    t = e.target.closest('.js-remove-push-user');
+    if (t) {
+      var rmId = Number(t.dataset.id);
+      state.pushRecipients = (state.pushRecipients || []).filter(function(x){ return Number(x.id) !== rmId; });
+      renderUserHits();
+      renderPushRecipients();
+      flash(true, state.pushRecipients.length ? ('已移出（剩 '+state.pushRecipients.length+' 人）') : '名单已空');
+      return;
+    }
+    t = e.target.closest('.js-clear-push-users');
+    if (t) {
+      state.pushRecipients = [];
+      renderUserHits();
+      renderPushRecipients();
+      flash(true, '已清空推送名单');
+    }
+  });
+
+  var sel = document.getElementById('content_kind');
+  var wrap = document.getElementById('custom_wrap');
+  var pickWrap = document.getElementById('preset_pick_wrap');
+  function syncCustom(){
+    var custom = sel && sel.value === 'custom';
+    if (wrap) wrap.style.display = custom ? '' : 'none';
+    if (pickWrap) pickWrap.style.display = custom ? 'none' : '';
+  }
+  function selectedPresetIdList(){
+    return Object.keys(state.selectedPresetIds || {}).map(Number).filter(Boolean);
+  }
+  function renderPresetPicks(){
+    var box = document.getElementById('preset-pick-list');
+    var empty = document.getElementById('preset-pick-empty');
+    if (!box) return;
+    var rows = state.pickPresets || [];
+    if (!rows.length) {
+      box.innerHTML = '';
+      if (empty) empty.style.display = '';
+      return;
+    }
+    if (empty) empty.style.display = 'none';
+    box.innerHTML = rows.map(function(p){
+      var id = Number(p.id);
+      var checked = !!state.selectedPresetIds[id];
+      var en = Number(p.enabled) === 1;
+      var label = esc(p.title || ('#'+id))
+        + ' · ' + esc(p.owner_label || p.scope || '')
+        + (en ? '' : '（停用）');
+      return '<label class="push-tag" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:6px 10px">'
+        + '<input type="checkbox" class="js-pick-preset" data-id="'+id+'"'+(checked?' checked':'')+'>'
+        + '<span>'+label+'</span></label>';
+    }).join('');
+  }
+  async function reloadPresetPicks(){
+    var kindEl = document.getElementById('formal-audience-kind');
+    var kind = (kindEl && kindEl.value) || 'company';
+    var q = 'kind=' + encodeURIComponent(kind);
+    if (kind === 'team') {
+      var team = (document.getElementById('formal-team') || {}).value || '';
+      q += '&team=' + encodeURIComponent(team);
+    } else if (kind === 'users') {
+      var ids = (state.pushRecipients || []).map(function(u){ return Number(u.id); }).filter(Boolean);
+      if (!ids.length && state.focusUser && state.focusUser.id) ids = [Number(state.focusUser.id)];
+      // 测试推送默认也把锦涛个人预设放进候选
+      if (!ids.length) {
+        /* keep company-only */
+      } else {
+        q += '&user_ids=' + ids.join(',');
+      }
+    }
+    try {
+      var d = await api('/api/admin/push/preset-picks?' + q);
+      state.pickPresets = d.presets || [];
+      // 丢掉已不在候选里的勾选
+      var allow = {};
+      state.pickPresets.forEach(function(p){ allow[Number(p.id)] = true; });
+      Object.keys(state.selectedPresetIds).forEach(function(k){
+        if (!allow[Number(k)]) delete state.selectedPresetIds[k];
+      });
+      renderPresetPicks();
+    } catch (err) {
+      state.pickPresets = [];
+      renderPresetPicks();
+    }
+  }
+  if (sel) { sel.addEventListener('change', syncCustom); syncCustom(); }
+
+  document.getElementById('form-test-push').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var btn = document.getElementById('btn-test-push');
+    var ok = await MeshDialog.confirm({
+      title: '测试推送',
+      body: '将仅向杜锦涛发送飞书消息，不会发给其他人。确认？',
+      okText: '推送',
+    });
+    if (!ok) return;
+    var fd = new FormData(e.target);
+    try {
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.textContent = '推送中…'; }
+      var data = await api('/api/admin/push/send', {
+        method: 'POST',
+        body: {
+          mode: 'test',
+          content_kind: (fd.get('content_kind')||'effective_presets').toString(),
+          custom_text: (fd.get('custom_text')||'').toString(),
+          preset_ids: selectedPresetIdList(),
+        },
+      });
+      if (!data.ok) throw new Error(data.error || '推送失败');
+      await reloadLogs();
+      flash(true, '已推送给杜锦涛');
+      document.getElementById('logs').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      flash(false, String(err.message||err));
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); btn.textContent = '测试推送（仅杜锦涛）'; }
+    }
+  });
+
+  var formalState = { token: '', audience: null, summary: '' };
+  document.addEventListener('change', function(e){
+    var t = e.target && e.target.closest ? e.target.closest('.js-pick-preset') : null;
+    if (!t) return;
+    var id = Number(t.getAttribute('data-id'));
+    if (!id) return;
+    if (t.checked) state.selectedPresetIds[id] = true;
+    else delete state.selectedPresetIds[id];
+    formalState.token = '';
+    setFormalSendReady(false);
+  });
+  function setFormalSendReady(ready){
+    var sendBtn = document.getElementById('btn-formal-send');
+    if (!sendBtn) return;
+    sendBtn.disabled = false; // 始终可点，未预览时点一下会提示
+    if (ready) {
+      sendBtn.classList.remove('is-muted');
+      sendBtn.textContent = '正式推送';
+      sendBtn.title = '';
+    } else {
+      sendBtn.classList.add('is-muted');
+      sendBtn.textContent = '正式推送（请先预览）';
+      sendBtn.title = '请先点「预览受众」';
+    }
+  }
+  function syncFormalAudienceUI(){
+    var kindEl = document.getElementById('formal-audience-kind');
+    if (!kindEl) return;
+    var kind = kindEl.value;
+    var teamWrap = document.getElementById('formal-team-wrap');
+    var ackWrap = document.getElementById('formal-company-ack-wrap');
+    var usersWrap = document.getElementById('formal-users-wrap');
+    if (teamWrap) teamWrap.style.display = kind === 'team' ? '' : 'none';
+    if (ackWrap) ackWrap.style.display = kind === 'company' ? '' : 'none';
+    if (usersWrap) usersWrap.style.display = kind === 'users' ? '' : 'none';
+    if (kind === 'users') renderPushRecipients();
+    formalState.token = '';
+    formalState.audience = null;
+    setFormalSendReady(false);
+    var sum = document.getElementById('formal-preview-summary');
+    if (sum) sum.textContent = '';
+    var list = document.getElementById('formal-preview-list');
+    if (list) { list.style.display = 'none'; list.textContent = ''; }
+    reloadPresetPicks();
+  }
+  function buildFormalAudience(){
+    var kind = (document.getElementById('formal-audience-kind') || {}).value || 'team';
+    if (kind === 'company') return { kind: 'company', team: '', user_ids: [] };
+    if (kind === 'users') {
+      var ids = (state.pushRecipients || []).map(function(u){ return Number(u.id); }).filter(Boolean);
+      if (!ids.length && state.focusUser && state.focusUser.id) {
+        ids = [Number(state.focusUser.id)];
+      }
+      if (!ids.length) throw new Error('请先搜人并点「加入推送」加人（可多选）');
+      return { kind: 'users', team: '', user_ids: ids };
+    }
+    var teamSel = document.getElementById('formal-team');
+    var teams = [];
+    if (teamSel) {
+      teams = Array.prototype.slice.call(teamSel.selectedOptions || [])
+        .map(function(o){ return String(o.value || '').trim(); })
+        .filter(Boolean);
+    }
+    if (!teams.length) throw new Error('请至少选择一个部门（可多选）');
+    return { kind: 'team', team: teams[0], teams: teams, user_ids: [] };
+  }
+  var kindSel = document.getElementById('formal-audience-kind');
+  if (kindSel) {
+    kindSel.addEventListener('change', syncFormalAudienceUI);
+    syncFormalAudienceUI();
+  }
+  var teamSel = document.getElementById('formal-team');
+  if (teamSel) teamSel.addEventListener('change', function(){
+    formalState.token = '';
+    setFormalSendReady(false);
+    reloadPresetPicks();
+  });
+  var btnPrev = document.getElementById('btn-formal-preview');
+  if (btnPrev) btnPrev.addEventListener('click', async function(){
+    try {
+      btnPrev.disabled = true; btnPrev.classList.add('is-busy');
+      var audience = buildFormalAudience();
+      var ck = (document.getElementById('content_kind') || {}).value || 'effective_presets';
+      if (audience.kind === 'company') {
+        btnPrev.textContent = '预览中（全员通讯录约 20 秒）…';
+        flash(true, '正在拉飞书通讯录，请稍候…');
+      } else {
+        btnPrev.textContent = '预览中…';
+      }
+      var data = await api('/api/admin/push/preview', {
+        method: 'POST',
+        body: { audience: audience, content_kind: ck, preset_ids: selectedPresetIdList() },
+      });
+      if (!data.ok) throw new Error(data.error || '预览失败');
+      formalState.token = data.confirm_token || '';
+      formalState.audience = data.audience || audience;
+      var sum = document.getElementById('formal-preview-summary');
+      if (sum) {
+        var src = data.audience_source || '';
+        var extra = '';
+        if (src === 'feishu_directory') {
+          extra = ' · 飞书通讯录'
+            + (data.n_matched_mesh != null ? ('（Mesh 已绑 ' + data.n_matched_mesh
+              + '，仅通讯录 ' + (data.n_directory_only || 0) + '）') : '');
+        }
+        sum.textContent = '共 ' + data.n_users + ' 人，可推 ' + data.n_with_open_id
+          + '，跳过无 open_id ' + data.n_skip_no_open_id + extra
+          + '（token ' + (data.expires_in_s||600) + 's 内有效）';
+      }
+      var list = document.getElementById('formal-preview-list');
+      if (list) {
+        var names = (data.preview || []).map(function(p){
+          return (p.display || ('#'+p.id)) + (p.has_open_id ? '' : '（无open_id）');
+        });
+        list.textContent = names.length ? ('前 ' + names.length + ' 人：' + names.join('、')) : '受众为空';
+        list.style.display = '';
+      }
+      setFormalSendReady(!!formalState.token && (data.n_with_open_id > 0));
+      flash(true, '受众已预览，可点正式推送');
+    } catch (err) {
+      setFormalSendReady(false);
+      flash(false, String(err.message||err));
+    } finally {
+      btnPrev.disabled = false; btnPrev.classList.remove('is-busy');
+      btnPrev.textContent = '预览受众';
+    }
+  });
+  var btnFormal = document.getElementById('btn-formal-send');
+  if (btnFormal) btnFormal.addEventListener('click', async function(){
+    if (!formalState.token || !formalState.audience) {
+      flash(false, '请先点「预览受众」，再正式推送');
+      var prevBtn = document.getElementById('btn-formal-preview');
+      if (prevBtn) prevBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    var kind = formalState.audience.kind || '';
+    var ackEl = document.getElementById('formal-company-ack');
+    if (kind === 'company' && !(ackEl && ackEl.checked)) {
+      flash(false, '全员推送请勾选确认影响范围');
+      if (ackEl) ackEl.focus();
+      return;
+    }
+    var bodyLines = (document.getElementById('formal-preview-summary') || {}).textContent || '';
+    var ok = await MeshDialog.confirm({
+      title: '正式推送',
+      body: '将向预览受众发送飞书消息（每人按其生效预设成文）。' + (bodyLines ? ('<br>' + esc(bodyLines)) : '') + '<br>确认？',
+      okText: '正式推送',
+    });
+    if (!ok) return;
+    try {
+      btnFormal.disabled = true; btnFormal.classList.add('is-busy'); btnFormal.textContent = '推送中…';
+      flash(true, '正式推送进行中（每人单独成文，可能较久）…');
+      var ck = (document.getElementById('content_kind') || {}).value || 'effective_presets';
+      var data = await api('/api/admin/push/send', {
+        method: 'POST',
+        body: {
+          mode: 'formal',
+          content_kind: ck,
+          custom_text: ((document.getElementById('custom_text') || {}).value || ''),
+          audience: formalState.audience,
+          confirm_token: formalState.token,
+          company_ack: !!(ackEl && ackEl.checked),
+          preset_ids: selectedPresetIdList(),
+        },
+      });
+      // token 服务端已消费；无论成败都需重新预览
+      formalState.token = '';
+      setFormalSendReady(false);
+      await reloadLogs();
+      if (!data.ok) throw new Error(data.error || '正式推送失败');
+      syncFormalAudienceUI();
+      flash(true, '正式推送完成：成功 ' + (data.n_sent||0) + '，跳过 ' + (data.n_skipped||0) + '，失败 ' + (data.n_failed||0));
+      document.getElementById('logs').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      setFormalSendReady(false);
+      flash(false, String(err.message||err) + '（请重新预览后再推）');
+    } finally {
+      btnFormal.disabled = false; btnFormal.classList.remove('is-busy');
+      if (!formalState.token) setFormalSendReady(false);
+      else { btnFormal.textContent = '正式推送'; btnFormal.classList.remove('is-muted'); }
+    }
+  });
+
+  renderAll();
+  reloadPresetPicks();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,83 @@
+/* Mesh KG design + motion tokens — Quiet Luxury / Spatial Intelligence */
+
+:root {
+  /* Paper surfaces */
+  --kg-bg: #f6f5f1;
+  --kg-bg-deep: #eeebe4;
+  --kg-surface: #ffffff;
+  --kg-surface-2: #faf9f6;
+  --kg-surface-3: #f3f1eb;
+
+  /* Ink */
+  --kg-ink: #1c2420;
+  --kg-ink2: #3d4842;
+  --kg-muted: #7a847c;
+  --kg-faint: #a3aaa5;
+
+  /* Lines */
+  --kg-line: #e6e3db;
+  --kg-line2: #d8d4cb;
+  --kg-hair: rgba(28, 36, 32, 0.06);
+
+  /* Brand + accents (low saturation) */
+  --kg-brand: #174b3d;
+  --kg-brand-2: #5d9277;
+  --kg-brand-soft: rgba(23, 75, 61, 0.08);
+  --kg-gold: #a6843a;
+  --kg-gold-soft: rgba(166, 132, 58, 0.12);
+  --kg-slate: #5b6e78;
+  --kg-slate-soft: rgba(91, 110, 120, 0.1);
+
+  /* Status */
+  --kg-ok: #3a5f40;
+  --kg-ok-bg: #eef3ee;
+  --kg-warn: #8a6a1f;
+  --kg-warn-bg: #f7f1df;
+  --kg-err: #8f3a38;
+  --kg-err-bg: #f8eceb;
+  --kg-info: #4a6570;
+  --kg-info-bg: #e9eef1;
+
+  /* Stage (graph) */
+  --kg-stage: #0a100e;
+  --kg-stage-2: #101815;
+  --kg-stage-grid: rgba(255, 255, 255, 0.035);
+  --kg-stage-ink: #e8efe9;
+  --kg-stage-muted: rgba(232, 239, 233, 0.55);
+  --kg-stage-line: rgba(255, 255, 255, 0.08);
+
+  /* Geometry */
+  --kg-side: 14.5rem;
+  --kg-side-sm: 4rem;
+  --kg-top: 3.25rem;
+  --kg-r: 12px;
+  --kg-r-sm: 8px;
+  --kg-r-pill: 999px;
+
+  /* Type */
+  --kg-font: "Switzer", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --kg-display: "Newsreader", "Noto Serif SC", Georgia, serif;
+  --kg-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Motion */
+  --kg-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --kg-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --kg-motion-micro: 120ms;
+  --kg-motion-ui: 220ms;
+  --kg-motion-panel: 300ms;
+  --kg-motion-camera: 400ms;
+
+  /* Elevation */
+  --kg-shadow: 0 1px 0 rgba(28, 36, 32, 0.03), 0 10px 30px rgba(28, 36, 32, 0.05);
+  --kg-shadow-float: 0 1px 0 rgba(28, 36, 32, 0.04), 0 18px 48px rgba(28, 36, 32, 0.1);
+  --kg-shadow-stage: 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --kg-motion-micro: 1ms;
+    --kg-motion-ui: 1ms;
+    --kg-motion-panel: 1ms;
+    --kg-motion-camera: 1ms;
+  }
+}

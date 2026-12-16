@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
-<title>GeekPark Mesh · 周报 · {{ issue.display_date }}</title>
+<title>GeekPark Mesh · {{ issue.display_date }}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#F7FBF2;font-family:-apple-system,'PingFang SC','Noto Sans SC','Microsoft YaHei',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#0B0B0C;-webkit-text-size-adjust:100%;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F7FBF2" style="background-color:#F7FBF2;">
@@ -100,15 +100,6 @@
   {% endif %}
 </div>
 {% endfor %}
-
-{# —— 预搜索 —— #}
-<div style="font-size:34px;line-height:1.25;font-weight:800;color:#14382F;border-left:4px solid #0AA79F;padding-left:10px;margin-bottom:12px;">在 Mesh 里搜问查</div>
-<div style="margin-bottom:56px;font-size:15px;line-height:1.85;color:#3F4650;">
-{% for s in hooks.search_links %}
-{% if not loop.first %}<span style="color:#D1D5DB;"> · </span>{% endif %}
-<a href="{{ base_url }}/{{ issue.slug }}?ask=1&amp;q={{ s.q }}" style="color:#0AA79F;font-weight:600;text-decoration:underline;word-wrap:break-word;">{{ s.label }}</a>
-{% endfor %}
-</div>
 
 {# —— 主 CTA —— #}
 <div style="margin-bottom:24px;">

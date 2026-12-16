@@ -1,0 +1,506 @@
+/**
+ * Mesh KG Graph Explorer — product surface v2 (Island only)
+ * Spatial Intelligence × Swiss Editorial × Quiet Luxury
+ * Scoped under .kgx.kgx--v2 so legacy ESM keeps previous chrome.
+ */
+
+.kgx.kgx--v2 {
+  --gx-paper: #f7f6f2;
+  --gx-paper-2: #ffffff;
+  --gx-ink: #1c2420;
+  --gx-ink2: #3d4842;
+  --gx-muted: #7a847c;
+  --gx-hair: rgba(28, 36, 32, 0.08);
+  --gx-brand: #174b3d;
+  --gx-gold: #a6843a;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 23.5rem);
+  height: 100%;
+  min-height: calc(100vh - 0px);
+  background: var(--gx-paper);
+  font-family: var(--kg-font, "Switzer", "Noto Sans SC", sans-serif);
+}
+
+.kgx.kgx--v2.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  height: 100vh;
+}
+
+/* —— Stage: quieter spatial plane —— */
+.kgx.kgx--v2 .kgx-stage {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 40%, rgba(22, 40, 32, 0.35), transparent 70%),
+    radial-gradient(ellipse 100% 80% at 50% 100%, rgba(0, 0, 0, 0.45), transparent 55%),
+    linear-gradient(180deg, #0c1210 0%, #0a100e 42%, #070b09 100%);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 55% at 50% 38%, rgba(45, 80, 62, 0.14), transparent 68%),
+    radial-gradient(ellipse 100% 70% at 50% 110%, rgba(0, 0, 0, 0.55), transparent 50%),
+    linear-gradient(180deg, #0c1210 0%, #0a100e 45%, #060908 100%);
+  background-size: 48px 48px, 48px 48px, auto, auto, auto;
+}
+
+.kgx.kgx--v2 #kgCy {
+  position: absolute;
+  inset: 0;
+}
+
+/* —— Top chrome: editorial, not glass dashboard —— */
+.kgx.kgx--v2 .kgx-chrome {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.15rem 1.25rem 0;
+  pointer-events: none;
+}
+.kgx.kgx--v2 .kgx-chrome > * {
+  pointer-events: auto;
+}
+
+.kgx.kgx--v2 .kgx-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: #e8efe9;
+}
+.kgx.kgx--v2 .kgx-identity > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding-left: 0.15rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding-left: 0.75rem;
+  margin-left: 0.1rem;
+}
+.kgx.kgx--v2 .kgx-kicker {
+  font-size: 0.58rem;
+  font-weight: 650;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(232, 239, 233, 0.48);
+}
+.kgx.kgx--v2 .kgx-identity h1 {
+  margin: 0;
+  font-family: var(--kg-display, "Newsreader", "Noto Serif SC", Georgia, serif);
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  color: #f4f7f4;
+  line-height: 1.05;
+}
+.kgx.kgx--v2 .kgx-iconbtn {
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(8, 12, 10, 0.45);
+  color: #e8efe9;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background var(--kg-motion-micro) var(--kg-ease),
+    border-color var(--kg-motion-micro) var(--kg-ease),
+    transform var(--kg-motion-micro) var(--kg-ease);
+}
+.kgx.kgx--v2 .kgx-iconbtn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.kgx.kgx--v2 .kgx-iconbtn:active {
+  transform: scale(0.96);
+}
+
+.kgx.kgx--v2 .kgx-metrics {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+  color: #e8efe9;
+}
+.kgx.kgx--v2 .kgx-metrics div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 3.2rem;
+  padding: 0.45rem 0.85rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+.kgx.kgx--v2 .kgx-metrics div:first-child {
+  border-left: 0;
+}
+.kgx.kgx--v2 .kgx-metrics strong {
+  font-family: var(--kg-mono, "JetBrains Mono", monospace);
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: #f2f7f3;
+}
+.kgx.kgx--v2 .kgx-metrics span {
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(232, 239, 233, 0.45);
+  font-weight: 600;
+}
+.kgx.kgx--v2 .kgx-metrics .is-live strong {
+  color: #c9d9b4;
+}
+
+/* —— Floating instrument bar —— */
+.kgx.kgx--v2 .kgx-floatbar {
+  position: absolute;
+  top: auto;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  max-width: min(920px, calc(100% - 11rem));
+  padding: 0.4rem 0.45rem;
+  border-radius: 14px;
+  background: rgba(247, 246, 242, 0.94);
+  border: 1px solid rgba(28, 36, 32, 0.07);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 18px 48px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(18px);
+}
+.kgx.kgx--v2 .kgx-sep {
+  width: 1px;
+  height: 1.35rem;
+  background: rgba(28, 36, 32, 0.1);
+  margin: 0 0.2rem;
+}
+.kgx.kgx--v2 .kgx-search {
+  height: 2.05rem;
+  padding: 0 0.2rem 0 0.6rem;
+  border-radius: 10px;
+  background: #efeee8;
+  border: 1px solid transparent;
+}
+.kgx.kgx--v2 .kgx-search:focus-within {
+  border-color: rgba(23, 75, 61, 0.28);
+  box-shadow: 0 0 0 3px rgba(23, 75, 61, 0.08);
+  background: #fff;
+}
+.kgx.kgx--v2 .kgx-search input {
+  width: 9.5rem;
+  font-size: 0.8rem;
+}
+.kgx.kgx--v2 .kgx-search button {
+  height: 1.7rem;
+  border-radius: 8px;
+  background: var(--gx-brand);
+  font-size: 0.7rem;
+  letter-spacing: 0.02em;
+}
+.kgx.kgx--v2 .kgx-floatbar select {
+  height: 2.05rem;
+  border-radius: 10px;
+  background: #efeee8;
+  font-size: 0.74rem;
+  color: var(--gx-ink2);
+  border: 0;
+  padding: 0 0.6rem;
+}
+.kgx.kgx--v2 .kgx-seg {
+  background: #efeee8;
+  border-radius: 10px;
+  padding: 2px;
+}
+.kgx.kgx--v2 .kgx-seg button {
+  height: 1.75rem;
+  min-width: 2rem;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--gx-muted);
+}
+.kgx.kgx--v2 .kgx-seg button.is-on {
+  background: #fff;
+  color: var(--gx-brand);
+  box-shadow: 0 1px 2px rgba(28, 36, 32, 0.06);
+}
+.kgx.kgx--v2 .kgx-tool {
+  height: 2.05rem;
+  padding: 0 0.7rem;
+  border-radius: 10px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--gx-ink2);
+}
+.kgx.kgx--v2 .kgx-tool:hover {
+  background: #efeee8;
+}
+.kgx.kgx--v2 .kgx-tool.is-on {
+  background: rgba(23, 75, 61, 0.1);
+  color: var(--gx-brand);
+}
+.kgx.kgx--v2 .kgx-tool:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.kgx.kgx--v2 .kgx-group-label {
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gx-muted);
+  padding: 0 0.25rem;
+  font-weight: 650;
+}
+
+/* Path / mode chip above toolbar */
+.kgx.kgx--v2 .kgx-pathchip {
+  top: auto;
+  bottom: 4.35rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(247, 246, 242, 0.95);
+  color: var(--gx-gold);
+  border: 1px solid rgba(166, 132, 58, 0.28);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.kgx.kgx--v2 .kgx-toast {
+  bottom: 4.5rem;
+  left: 50%;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(247, 246, 242, 0.95);
+  border: 1px solid rgba(28, 36, 32, 0.08);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--gx-ink2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+.kgx.kgx--v2 .kgx-pathchip:not([hidden]) ~ .kgx-toast.is-on,
+.kgx.kgx--v2 .kgx-toast.is-on {
+  bottom: 4.5rem;
+}
+
+/* Hover card — quiet editorial tip */
+.kgx.kgx--v2 .kgx-hovercard {
+  min-width: 10.5rem;
+  max-width: 15rem;
+  padding: 0.7rem 0.8rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(247, 246, 242, 0.97);
+  border: 1px solid rgba(28, 36, 32, 0.08);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+}
+.kgx.kgx--v2 .kgx-hovercard .t {
+  font-family: var(--kg-display, Newsreader, Georgia, serif);
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  color: var(--gx-ink);
+}
+.kgx.kgx--v2 .kgx-hovercard .m {
+  margin-top: 0.3rem;
+  font-size: 0.7rem;
+  color: var(--gx-muted);
+  letter-spacing: 0.01em;
+}
+
+.kgx.kgx--v2 .kgx-minimap {
+  left: 1.15rem;
+  bottom: 1.25rem;
+  width: 148px;
+  height: 96px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(6, 10, 8, 0.72);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.kgx.kgx--v2 .kgx-hint {
+  right: 1.15rem;
+  bottom: 1.35rem;
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  color: rgba(232, 239, 233, 0.38);
+  max-width: 14rem;
+  text-align: right;
+}
+
+/* Mode pill on stage */
+.kgx.kgx--v2 .kgx-mode {
+  position: absolute;
+  top: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(232, 239, 233, 0.7);
+  background: rgba(8, 12, 10, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+.kgx.kgx--v2 .kgx-mode.is-path {
+  color: #e8c56a;
+  border-color: rgba(232, 197, 106, 0.28);
+}
+.kgx.kgx--v2 .kgx-mode.is-busy {
+  color: #c9d9b4;
+}
+
+/* —— Inspector: Swiss Editorial paper —— */
+.kgx.kgx--v2 .kgx-inspector {
+  background: var(--gx-paper);
+  border-left: 1px solid var(--gx-hair);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kgx.kgx--v2 .kgx-inspector-inner {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--gx-paper-2);
+  min-height: 0;
+}
+.kgx.kgx--v2 .kgx-insp-head {
+  flex: 0 0 auto;
+  padding: 1.15rem 1.35rem 0.85rem;
+  border-bottom: 1px solid var(--gx-hair);
+}
+.kgx.kgx--v2 .kgx-insp-head .eyebrow {
+  font-size: 0.58rem;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gx-muted);
+}
+.kgx.kgx--v2 .kgx-insp-head h2 {
+  margin: 0.2rem 0 0;
+  font-family: var(--kg-display, Newsreader, Georgia, serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--gx-ink);
+  line-height: 1.15;
+}
+.kgx.kgx--v2 .kgx-insp-head .sub {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: var(--gx-muted);
+  line-height: 1.4;
+}
+
+.kgx.kgx--v2 .kg-inspector-root,
+.kgx.kgx--v2 .kg-detail-card {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 1.15rem 1.35rem 1.25rem;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.kgx.kgx--v2 .kgx-legend {
+  flex: 0 0 auto;
+  padding: 0.85rem 1.35rem 1.15rem;
+  border-top: 1px solid var(--gx-hair);
+  background: var(--gx-paper);
+}
+.kgx.kgx--v2 .kgx-legend-h {
+  font-size: 0.58rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gx-muted);
+  margin-bottom: 0.55rem;
+}
+.kgx.kgx--v2 .kg-legend-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+}
+.kgx.kgx--v2 .kg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--gx-ink2);
+}
+.kgx.kgx--v2 .kg-legend-item i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  display: inline-block;
+}
+.kgx.kgx--v2 .kg-footnote {
+  margin: 0.65rem 0 0;
+  font-size: 0.68rem;
+  color: var(--gx-muted);
+  line-height: 1.4;
+}
+
+.kgx.kgx--v2 .kg-graph-overlay {
+  background: rgba(6, 10, 8, 0.78);
+  color: #e8efe9;
+  font-family: var(--kg-display, Newsreader, Georgia, serif);
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+
+@media (max-width: 1200px) {
+  .kgx.kgx--v2 {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(24rem, 1fr) minmax(18rem, 42vh);
+  }
+  .kgx.kgx--v2 .kgx-inspector {
+    border-left: 0;
+    border-top: 1px solid var(--gx-hair);
+  }
+  .kgx.kgx--v2 .kgx-floatbar {
+    max-width: calc(100% - 2rem);
+  }
+  .kgx.kgx--v2 .kgx-mode {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kgx.kgx--v2 * {
+    scroll-behavior: auto;
+  }
+}
